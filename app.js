@@ -530,6 +530,7 @@
         sens: ['alta', 'normal', 'baja'].includes(d.sens) ? d.sens : '',
         radar: d.radar ? 1 : 0,
         doble: d.doble === undefined ? null : (d.doble ? 1 : 0),
+        conSirena: d.conSirena === undefined ? null : (d.conSirena ? 1 : 0),
         pirN: typeof d.pirN === 'number' ? d.pirN : null,
         pirUlt: typeof d.pirHace === 'number' ? (d.pirHace >= 0 ? Date.now() - d.pirHace * 1000 : 0) : null,
         radarUlt: typeof d.radarHace === 'number' ? (d.radarHace >= 0 ? Date.now() - d.radarHace * 1000 : 0) : null,
@@ -813,12 +814,15 @@
       case 'vigilando':
         centro = icono('escudoCheck');
         titulo = 'Vigilando';
-        texto = 'Te avisa si alguien pasa frente al sensor.';
+        texto = a.conSirena === 0
+          ? 'Te avisa al celular si alguien pasa frente al sensor. La sirena está en silencio.'
+          : 'Te avisa si alguien pasa frente al sensor.';
         break;
       case 'alarma':
         centro = icono('escudoAlerta');
         titulo = '¡Movimiento detectado!';
-        texto = a.sirena ? 'La sirena está sonando.' : 'La sirena ya se apagó, pero sigue en alarma.';
+        texto = a.conSirena === 0 ? 'La sirena está en silencio: solo te avisó al celular.'
+          : a.sirena ? 'La sirena está sonando.' : 'La sirena ya se apagó, pero sigue en alarma.';
         break;
     }
     if (viejo) {
@@ -1059,6 +1063,25 @@
       </section>`;
   }
 
+  // Ajustes → Sirena: sonar o quedarse en silencio (solo si la alarma lo informa, 2.6 en adelante)
+  function seccionSirena() {
+    const a = st.alarma;
+    if (prefs.modo !== 'real' || !a || a.conSirena == null) return '';
+    const deshabilitado = st.conexion !== 'en_linea' || !!st.pendiente;
+    return `<section class="grupo">
+        <h2 class="rotulo-seccion">Sirena</h2>
+        <div class="lista">
+          <label class="fila" for="swSirena">
+            <span class="fila-texto"><span class="fila-titulo">Sirena</span><span class="fila-sub">${a.conSirena
+              ? 'Suena cuando detecta a alguien.'
+              : 'En silencio: si detecta a alguien, la app se pone en rojo y te avisa al celular, pero no suena.'}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swSirena"${a.conSirena ? ' checked' : ''}${deshabilitado ? ' disabled' : ''}>
+          </label>
+        </div>
+        <p class="ayuda-lista">Apágala si quieres que la alarma te avise sin hacer ruido. Todo lo demás funciona igual. «Probar sirena» suena siempre, para revisar que funciona.</p>
+      </section>`;
+  }
+
   function seccionSensor() {
     const real = prefs.modo === 'real';
     const actual = sensibilidadActual();
@@ -1144,6 +1167,8 @@
         ${ayudaAvisos ? `<p class="ayuda-lista">${ayudaAvisos}</p>` : ''}
         ${conPush ? boton({ accion: 'aviso-prueba', texto: 'Mandarme un aviso de prueba', tipo: 'suave', ic: 'campana', deshabilitado: !!st.pendiente }) : ''}
       </section>
+
+      ${seccionSirena()}
 
       ${seccionSensores()}
 
@@ -1698,6 +1723,12 @@
       prefs.letraGrande = e.target.checked;
       guardarPrefs();
       aplicarLetra();
+      return;
+    }
+
+    if (e.target.id === 'swSirena') {
+      enviar('sirena:' + (e.target.checked ? '1' : '0'));
+      nota(e.target.checked ? 'Sirena activada: va a sonar si detecta a alguien.' : 'Sirena en silencio: solo te va a avisar al celular.');
       return;
     }
 
