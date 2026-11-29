@@ -1,5 +1,5 @@
 /*
-  Mi Alarma · app del teléfono (PWA)
+  BloK · app del teléfono (PWA)
 
   Habla con el ESP32 por MQTT (un servidor de mensajes gratuito):
     seguridad/<código>/estado     ← el ESP32 publica cómo está (JSON, retenido)
@@ -777,7 +777,7 @@
         return aviso('wifiOff', 'Sin internet', 'Este teléfono no llega al servidor. Revisa tus datos o tu WiFi: la app se vuelve a conectar sola.');
       case 'alarma_fuera':
         return aviso('wifiOff', 'Tu alarma no está conectada',
-          `Revisa que esté enchufada y que su WiFi funcione. ¿Cambiaste de WiFi o de casa? Conecta tu celular a la red que empieza con <strong>«MiAlarma»</strong> (la contraseña es tu código: <strong>${esc(prefs.codigo)}</strong>) y elige tu WiFi nuevo.`, true);
+          `Revisa que esté enchufada y que su WiFi funcione. ¿Cambiaste de WiFi o de casa? Conecta tu celular a la red que empieza con <strong>«BloK»</strong> (la contraseña es tu código: <strong>${esc(prefs.codigo)}</strong>) y elige tu WiFi nuevo.`, true);
       default:
         return '';
     }
