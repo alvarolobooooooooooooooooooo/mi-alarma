@@ -1,0 +1,41 @@
+/* Vista de la cámara en vivo. Usa las mismas variables de color que estilos.css. */
+
+.camara {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 16px;
+}
+
+.camara-video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: 20px;
+  object-fit: contain;
+}
+
+.camara-estado {
+  margin: 0;
+  font-size: 15px;
+  color: var(--tinta, #0A0A0A);
+  opacity: 0.8;
+}
+
+.camara-boton {
+  min-height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tinta, #0A0A0A);
+  color: var(--superficie, #FFFFFF);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.camara-boton:focus-visible {
+  outline: 3px solid #30D158;
+  outline-offset: 3px;
+}

@@ -999,13 +999,78 @@
     return partes.join('');
   }
 
+  /* ---------- Cámara en vivo (HLS desde el servidor de video de la estación) ---------- */
+
+  // La app se sirve desde la misma PC que el servidor de video (MediaMTX, puerto 8888),
+  // así que el video sale del mismo host que abrió la app.
+  const CAMARA_RUTA = 'tapo/index.m3u8';
+  const CAMARA_PUERTO = 8888;
+  let camaraHls = null;   // instancia de hls.js activa
+  let camaraEl = null;    // <video> al que está enganchado el reproductor
+  let camaraTimer = null; // reintento tras un corte
+
+  function camaraUrl() {
+    return `http://${location.hostname}:${CAMARA_PUERTO}/${CAMARA_RUTA}`;
+  }
+
   function vistaCamara() {
     return [
       volverInicio(),
-      titular('Cámara', 'Mira tu casa desde el teléfono'),
-      vacio('camara', 'Aún no tienes cámara', 'Cuando conectes una cámara, aquí la vas a ver en vivo.')
+      titular('Cámara', 'En vivo · red local'),
+      `<section class="camara">
+        <video id="video" class="camara-video" controls muted playsinline autoplay></video>
+        <p class="camara-estado" id="camaraEstado" role="status">Conectando…</p>
+        <button type="button" class="camara-boton" id="camaraReconectar">Reconectar</button>
+      </section>`
     ].join('');
   }
+
+  function pararCamara() {
+    clearTimeout(camaraTimer);
+    camaraTimer = null;
+    if (camaraHls) { camaraHls.destroy(); camaraHls = null; }
+    camaraEl = null;
+  }
+
+  function montarCamara() {
+    const v = $('#video');
+    if (!v) { pararCamara(); return; }
+    if (v === camaraEl) return; // ya está enganchado a este elemento
+    pararCamara();
+    camaraEl = v;
+
+    const pon = (texto) => { const e = $('#camaraEstado'); if (e) e.textContent = texto; };
+    const url = camaraUrl();
+
+    // Safari y iOS reproducen HLS sin librería
+    if (v.canPlayType('application/vnd.apple.mpegurl')) {
+      v.src = url;
+      v.addEventListener('playing', () => pon('En vivo'), { once: true });
+      v.play().catch(() => {});
+      return;
+    }
+    if (!window.Hls || !window.Hls.isSupported()) {
+      pon('Este navegador no puede reproducir el video');
+      return;
+    }
+    const h = new window.Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 });
+    camaraHls = h;
+    h.loadSource(url);
+    h.attachMedia(v);
+    h.on(window.Hls.Events.MANIFEST_PARSED, () => { pon('En vivo'); v.play().catch(() => {}); });
+    h.on(window.Hls.Events.ERROR, (_, datos) => {
+      if (!datos.fatal) return;
+      pon('Sin señal. Reintentando…');
+      pararCamara();
+      camaraTimer = setTimeout(() => { if (st.vista === 'camara') montarCamara(); }, 3000);
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest || !e.target.closest('#camaraReconectar')) return;
+    pararCamara();
+    montarCamara();
+  });
 
   function vistaAlarma() {
     const a = st.alarma;
@@ -1489,6 +1554,8 @@
         requestAnimationFrame(() => requestAnimationFrame(() => $('#indicador').classList.add('listo')));
       }
     }
+    if (st.vista === 'camara') montarCamara();
+    else pararCamara();
   }
 
   // Cada número nuevo de la cuenta regresiva entra desde abajo
