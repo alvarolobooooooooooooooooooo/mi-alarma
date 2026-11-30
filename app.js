@@ -25,6 +25,8 @@
   const ESPERA_RESPUESTA_MS = 7000; // si la alarma no contesta un comando
   const ESPERA_ALARMA_MS = 6000;    // si el servidor no sabe nada de la alarma
   const VISTAS = ['inicio', 'historial', 'ajustes'];
+  // Pantallas hijas del menú de inicio (no están en la barra de abajo)
+  const HIJAS = ['alarma', 'camara'];
   const ESTADOS = ['desarmada', 'armando', 'vigilando', 'alarma'];
 
   const $ = (s) => document.querySelector(s);
@@ -45,6 +47,7 @@
     wifiOff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
     campana: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
     enviar: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
+    camara: '<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>',
     casa: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     historial: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
     reloj: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
@@ -630,7 +633,7 @@
     const hora = a.ultimo ? fmtHora.format(a.ultimo * 1000) : '';
     try { if (navigator.vibrate) navigator.vibrate([500, 200, 500, 200, 900]); } catch (e) { /* sin vibración */ }
 
-    if (st.vista !== 'inicio') nota(`¡Movimiento detectado${hora ? ' · ' + hora : ''}! Ve a Inicio para apagar la alarma.`, 'error');
+    if (st.vista !== 'alarma') nota(`¡Movimiento detectado${hora ? ' · ' + hora : ''}! Ve a Alarma para apagarla.`, 'error');
 
     if (prefs.avisos && document.visibilityState !== 'visible' && 'Notification' in window &&
         Notification.permission === 'granted' && 'serviceWorker' in navigator) {
@@ -966,10 +969,48 @@
     return `${n} ${n === 1 ? 'evento' : 'eventos'} hoy`;
   }
 
+  function volverInicio() {
+    return `<a class="volver" href="#inicio">${icono('derecha')}<span>Inicio</span></a>`;
+  }
+
+  function textoEstado(a) {
+    if (!a) return 'Esperando conexión';
+    return { desarmada: 'Desarmada', armando: 'Armando…', vigilando: 'Vigilando', alarma: '¡Sonando!' }[a.estado] || 'Sin datos';
+  }
+
   function vistaInicio() {
     const a = st.alarma;
     const real = prefs.modo === 'real';
-    const partes = [titular(prefs.nombre, eventosDeHoy() + (real ? '' : ' · datos de ejemplo'))];
+    const partes = [titular('Tu casa', eventosDeHoy() + (real ? '' : ' · datos de ejemplo'))];
+    partes.push(`<section class="mosaico menu">
+      <a class="tarjeta${a && a.estado === 'alarma' ? ' tarjeta--alerta' : a ? ' tarjeta--negra' : ''}" href="#alarma">
+        <span class="tarjeta-icono">${icono('escudo')}</span>
+        <span class="tarjeta-titulo">Alarma</span>
+        <span class="tarjeta-sub">${textoEstado(a)}</span>
+      </a>
+      <a class="tarjeta" href="#camara">
+        <span class="tarjeta-icono">${icono('camara')}</span>
+        <span class="tarjeta-titulo">Cámara</span>
+        <span class="tarjeta-sub">Sin conectar</span>
+      </a>
+    </section>`);
+    if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
+    partes.push(ultimos());
+    return partes.join('');
+  }
+
+  function vistaCamara() {
+    return [
+      volverInicio(),
+      titular('Cámara', 'Mira tu casa desde el teléfono'),
+      vacio('camara', 'Aún no tienes cámara', 'Cuando conectes una cámara, aquí la vas a ver en vivo.')
+    ].join('');
+  }
+
+  function vistaAlarma() {
+    const a = st.alarma;
+    const real = prefs.modo === 'real';
+    const partes = [volverInicio(), titular('Alarma', textoEstado(a) + (real ? '' : ' · datos de ejemplo'))];
 
     if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
 
@@ -1418,15 +1459,18 @@
     const sonando = !!(st.alarma && st.alarma.estado === 'alarma');
     document.title = sonando ? '¡Alarma! · BloK' : 'BloK';
     $('#insigniaInicio').hidden = !sonando;
+    const pestana = HIJAS.includes(st.vista) ? 'inicio' : st.vista;
     document.querySelectorAll('.pestana').forEach((p) => {
-      if (p.dataset.vista === st.vista) p.setAttribute('aria-current', 'page');
+      if (p.dataset.vista === pestana) p.setAttribute('aria-current', 'page');
       else p.removeAttribute('aria-current');
     });
-    $('#indicador').style.transform = `translateX(${VISTAS.indexOf(st.vista) * 100}%)`;
+    $('#indicador').style.transform = `translateX(${VISTAS.indexOf(pestana) * 100}%)`;
 
     const html =
       st.vista === 'historial' ? vistaHistorial() :
       st.vista === 'ajustes' ? vistaAjustes() :
+      st.vista === 'alarma' ? vistaAlarma() :
+      st.vista === 'camara' ? vistaCamara() :
       vistaInicio();
     const c = $('#contenido');
 
@@ -1480,7 +1524,7 @@
 
   function vistaDelEnlace() {
     const v = location.hash.slice(1);
-    return VISTAS.includes(v) ? v : 'inicio';
+    return VISTAS.includes(v) || HIJAS.includes(v) ? v : 'inicio';
   }
 
   window.addEventListener('hashchange', () => {

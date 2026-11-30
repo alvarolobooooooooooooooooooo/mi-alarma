@@ -1279,3 +1279,56 @@ button.fila, label.fila { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .opcion::after { transition: none; }
 }
+
+/* Menú de inicio: tarjetas grandes con el mismo lenguaje de BloK */
+.menu { margin-top: var(--e-4); }
+
+.tarjeta {
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--e-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--e-2);
+  border-radius: var(--c-24);
+  background: var(--superficie);
+  box-shadow: var(--sombra);
+  color: var(--tinta);
+  text-decoration: none;
+  transition: transform 160ms var(--ease-out);
+}
+.tarjeta:active { transform: scale(0.97); }
+
+.tarjeta-icono {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--superficie-2);
+  color: var(--tinta);
+}
+.tarjeta-icono .ic { width: 24px; height: 24px; }
+
+.tarjeta-titulo { font-size: var(--t-20); font-weight: 600; margin-top: var(--e-2); }
+.tarjeta-sub { font-size: var(--t-14); color: var(--tinta-2); }
+
+.tarjeta--negra { background: var(--heroe); color: var(--sobre-heroe); }
+.tarjeta--negra .tarjeta-icono { background: var(--vidrio); color: var(--sobre-heroe); }
+.tarjeta--negra .tarjeta-sub { color: var(--sobre-heroe-2); }
+
+.tarjeta--alerta { background: var(--rojo); color: var(--blanco); }
+.tarjeta--alerta .tarjeta-icono { background: rgba(255, 255, 255, .2); color: var(--blanco); }
+.tarjeta--alerta .tarjeta-sub { color: var(--blanco); }
+
+.volver {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--e-1);
+  color: var(--tinta);
+  font-weight: 500;
+  text-decoration: none;
+}
+.volver .ic { width: 20px; height: 20px; transform: rotate(180deg); }
