@@ -100,11 +100,22 @@
 .alerta-cabeza--familia .alerta-icono { background: var(--verde); color: var(--negro); }
 .alerta-texto { margin: 0; align-self: center; font-size: var(--t-16); line-height: 1.4; }
 
-/* Botones para llamar: grandes, uno debajo del otro */
+/* Botones para llamar: grandes, uno debajo del otro. 911 en rojo (peligro); la caseta en naranja (pedido del
+   usuario). Texto negro sobre el naranja: blanco no llega al contraste AA. */
 .emergencia {
   display: flex;
   flex-direction: column;
   gap: var(--e-3);
+}
+.boton--naranja {
+  justify-content: space-between;
+  padding: 0 var(--e-2) 0 var(--e-6);
+  background: #FF8A1F;
+  color: var(--negro);
+}
+.boton--naranja .boton-circulo { background: var(--negro); color: #FF8A1F; }
+@media (hover: hover) and (pointer: fine) {
+  .boton--naranja:not(:disabled):hover { filter: brightness(1.08); }
 }
 
 /* Botones redondos dentro de una fila (escanear otra vez, borrar) */
