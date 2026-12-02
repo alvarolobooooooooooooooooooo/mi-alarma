@@ -4,7 +4,7 @@
   internet. Los mensajes con la alarma (MQTT) nunca pasan por aquí.
   Al cambiar cualquier archivo de la app, sube el número de CACHE.
 */
-const CACHE = 'mi-alarma-v24';
+const CACHE = 'mi-alarma-v25';
 
 const ARCHIVOS = [
   './',
@@ -27,7 +27,9 @@ const ARCHIVOS = [
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE)
-      .then((c) => c.addAll(ARCHIVOS))
+      // «reload»: siempre de GitHub, no de la memoria del navegador. GitHub Pages deja guardar cada archivo 10 min,
+      // y sin esto una versión nueva podía instalarse con el app.js viejo y quedarse así.
+      .then((c) => c.addAll(ARCHIVOS.map((a) => new Request(a, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -52,10 +54,10 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Lo demás: lo guardado al instante, y se actualiza por detrás.
+  // Lo demás: lo guardado al instante, y se actualiza por detrás (preguntando a GitHub si cambió: «no-cache»).
   e.respondWith(
     caches.match(pedido).then((guardado) => {
-      const deLaRed = fetch(pedido)
+      const deLaRed = fetch(pedido, { cache: 'no-cache' })
         .then((resp) => {
           if (resp.ok) {
             const copia = resp.clone();

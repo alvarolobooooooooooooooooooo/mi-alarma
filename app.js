@@ -128,9 +128,12 @@
       vapid: null,         // clave pública de los avisos push de la cámara
       clave: null,         // clave pública para cifrar el escaneo de caras
       avisos: null,        // {telefonos, ultimo, motivo}
-      ajustes: { avisar: 'siempre', familiares: false },
+      ajustes: { avisar: 'siempre', familiares: false, sirena: true },
     };
   }
+  // La sirena de la Tapo, si la PC la maneja: lista · aviso · alarma · familia · silenciada · apagada
+  const sirenaCamara = () => (cam.estado && typeof cam.estado.sirena === 'string' ? cam.estado.sirena : null);
+  const sirenaSonando = () => sirenaCamara() === 'alarma';
   let cam = camaraVacia();
 
   const EVENTOS = {
@@ -1062,12 +1065,13 @@
         <span class="tarjeta-sub">${textoEstado(a)}</span>
       </a>` : '';
     partes.push(`<section class="mosaico menu">${tarjetaAlarma}
-      <a class="tarjeta${usaAlarma() ? '' : ' tarjeta--sola'}${alertaActiva() ? ' tarjeta--alerta' : camaraEnLinea() ? ' tarjeta--negra' : ''}" href="${alertaActiva() ? '#alerta' : '#camara'}">
-        <span class="tarjeta-icono">${icono(alertaActiva() ? 'escudoAlerta' : 'camara')}</span>
+      <a class="tarjeta${usaAlarma() ? '' : ' tarjeta--sola'}${alertaActiva() || sirenaSonando() ? ' tarjeta--alerta' : camaraEnLinea() ? ' tarjeta--negra' : ''}" href="${alertaActiva() ? '#alerta' : '#camara'}">
+        <span class="tarjeta-icono">${icono(alertaActiva() || sirenaSonando() ? 'escudoAlerta' : 'camara')}</span>
         <span class="tarjeta-titulo">Cámara</span>
         <span class="tarjeta-sub">${textoCamara()}</span>
       </a>
     </section>`);
+    partes.push(botonApagarSirena());
     if (alertaActiva()) partes.push(botonesEmergencia());
     if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
     partes.push(ultimos(true));
@@ -1093,7 +1097,7 @@
   const videoEnCasa = () => location.protocol === 'http:';
 
   function vistaCamara() {
-    const partes = [volverInicio(), titular('Cámara', textoCamara())];
+    const partes = [volverInicio(), titular('Cámara', textoCamara()), botonApagarSirena()];
     if (videoEnCasa()) {
       partes.push(`<section class="camara">
         <video id="video" class="camara-video" controls muted playsinline autoplay></video>
@@ -1176,8 +1180,10 @@
     if (prefs.modo !== 'real') return 'Demostración';
     if (!conectadoAlServidor()) return 'Sin conexión';
     if (cam.conexion !== 'en_linea') return cam.conexion ? 'Apagada' : 'Buscando…';
+    if (sirenaSonando()) return '¡Sirena sonando!';
     if (alertaActiva()) return '¡Persona desconocida!';
     if (cam.estado && cam.estado.senal === false) return 'Sin señal de la cámara';
+    if (sirenaCamara() === 'aviso') return 'Vio a alguien: esperando una cara de la familia';
     return 'Vigilando' + (cam.estado && cam.estado.noche ? ' · de noche' : '');
   }
 
@@ -1231,7 +1237,7 @@
       case 'avisos': cam.avisos = jsonDe(datos); break;
       case 'ajustes': {
         const a = jsonDe(datos);
-        if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares };
+        if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares, sirena: a.sirena !== false };
         break;
       }
       case 'registro': recibirRegistro(jsonDe(datos)); return;
@@ -1282,9 +1288,16 @@
     </section>`;
   }
 
+  // Mientras suena la sirena de la Tapo: un botón rojo arriba de todo para callarla
+  function botonApagarSirena() {
+    if (!sirenaSonando()) return '';
+    return `<div class="acciones">${boton({ accion: 'apagar-sirena', texto: 'Apagar sirena', tipo: 'peligro', ic: 'volumenX', deshabilitado: !camaraEnLinea() })}
+      <p class="ayuda">La sirena de la cámara está sonando.</p></div>`;
+  }
+
   function vistaAlerta() {
     const a = cam.alerta;
-    const partes = [volverInicio()];
+    const partes = [volverInicio(), botonApagarSirena()];
     if (!a) {
       partes.push(titular('Alertas de la cámara', 'Sin alertas'));
       partes.push(vacio('escudoCheck', 'Todo tranquilo',
@@ -1655,6 +1668,17 @@
       </section>`;
   }
 
+  function textoSirena() {
+    if (!cam.ajustes.sirena) return 'Apagada: la cámara solo te avisa al celular.';
+    const tapo = (cam.estado && cam.estado.tapo) || '';
+    if (tapo === 'contraseña incorrecta') return 'La PC no pudo entrar a la Tapo: revisa la contraseña de la app Tapo en Menu.bat → Configurar cámaras.';
+    if (tapo.startsWith('bloqueada')) return 'La Tapo bloqueó el acceso un rato por intentos fallidos. La PC vuelve a intentar sola.';
+    if (tapo !== 'conectada') return 'Conectando con la Tapo…';
+    if (sirenaSonando()) return '¡Está sonando! Se calla si reconoce a alguien de la familia o con «Apagar sirena».';
+    if (sirenaCamara() === 'familia') return 'En pausa: hay alguien de la familia a la vista.';
+    return 'Pita 1 s al ver a alguien. Si en 10 s no reconoce una cara de la familia, suena como alarma.';
+  }
+
   function seccionCamara() {
     if (prefs.modo !== 'real') return '';
     const deshabilitado = camaraEnLinea() ? '' : ' disabled';
@@ -1687,6 +1711,11 @@
             <span class="fila-texto"><span class="fila-titulo">Avisos de la cámara</span><span class="fila-sub">${prefs.avisosCamara ? 'Te llegan aunque la app esté cerrada' : 'Para enterarte si ve a un desconocido'}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swAvisosCamara"${prefs.avisosCamara ? ' checked' : ''}${deshabilitado}>
           </label>
+          ${sirenaCamara() !== null ? `<label class="fila" for="swSirenaCamara">
+            <span class="fila-icono${sirenaSonando() ? ' fila-icono--peligro' : ''}">${icono('volumen')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Sirena de la cámara</span><span class="fila-sub">${textoSirena()}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swSirenaCamara"${cam.ajustes.sirena ? ' checked' : ''}${deshabilitado}>
+          </label>` : ''}
         </div>
         ${usaAlarma() ? `<div class="lista" role="radiogroup" aria-label="Cuándo avisa la cámara">${opciones}
         </div>` : ''}
@@ -2206,6 +2235,7 @@
       if (st.conexion === 'sin_servidor') return ['punto--aviso', 'Sin internet'];
       if (st.conexion === 'sin_permiso') return ['punto--aviso', 'Revisa la contraseña'];
       if (!conectadoAlServidor()) return ['punto--cargando', 'Conectando…'];
+      if (sirenaSonando()) return ['punto--peligro', '¡Sirena!'];
       if (alertaActiva()) return ['punto--peligro', '¡Desconocido!'];
       if (cam.conexion === 'en_linea') return ['punto--ok', 'Cámara en línea'];
       return cam.conexion ? ['punto--aviso', 'Cámara apagada'] : ['punto--cargando', 'Buscando la cámara…'];
@@ -2401,6 +2431,14 @@
         break;
       case 'contactos':
         hojaContactos();
+        break;
+      case 'apagar-sirena':
+        if (cliente && cliente.connected) {
+          cliente.publish(base() + 'camara/cmd', 'sirena:apagar', { qos: 1 });
+          nota('Apagando la sirena…');
+        } else {
+          nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
+        }
         break;
       case 'alerta-vista':
         if (cam.alerta && cliente && cliente.connected) {
@@ -2710,10 +2748,12 @@
       return;
     }
 
-    if (e.target.name === 'avisar' || e.target.id === 'swFamiliares') {
+    if (e.target.name === 'avisar' || e.target.id === 'swFamiliares' || e.target.id === 'swSirenaCamara') {
       if (e.target.name === 'avisar') cam.ajustes.avisar = e.target.value;
+      else if (e.target.id === 'swSirenaCamara') cam.ajustes.sirena = e.target.checked;
       else cam.ajustes.familiares = e.target.checked;
       if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
+      else if (e.target.id === 'swSirenaCamara') nota(e.target.checked ? 'Sirena activada.' : 'Sirena apagada: la cámara solo te avisa al celular.');
       else nota(e.target.name === 'avisar'
         ? (e.target.value === 'armada' ? 'La cámara va a avisar solo con la alarma armada.' : 'La cámara va a avisar siempre.')
         : (e.target.checked ? 'Te va a avisar cuando llegue alguien de la familia.' : 'Ya no avisa cuando llega alguien de la familia.'));
@@ -2857,6 +2897,15 @@
 
   const origenSeguro = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if ('serviceWorker' in navigator && origenSeguro) {
+    // Si se instala una versión nueva con la app abierta, se recarga una vez para usarla ya (si no, hacía falta
+    // cerrarla y abrirla). No la primera vez que se instala, ni a mitad de un escaneo.
+    const teniaVersion = !!navigator.serviceWorker.controller;
+    let recargando = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!teniaVersion || recargando || escaneando()) return;
+      recargando = true;
+      location.reload();
+    });
     navigator.serviceWorker.register('sw.js').catch(() => { /* sin modo sin conexión */ });
 
     // Avisos ya activados (o activados en una versión anterior): se asegura la
