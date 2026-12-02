@@ -111,8 +111,10 @@
     La cámara de la casa: el PC que mira la Tapo (camara.py --blok) publica en seguridad/<código>/camara/…
     Lo que llega aquí es lo último que se sabe; nada de esto lo manda el ESP32.
   */
-  const TEMAS_CAMARA = ['conexion', 'estado', 'alerta', 'foto', 'historial', 'familia', 'vapid', 'clave', 'avisos',
-    'ajustes', 'instantanea', 'registro'].map((t) => 'camara/' + t).concat(['contactos']);
+  // Con comodín: el servidor (EMQX gratuito) acepta como máximo 10 suscripciones por conexión y rechaza el resto
+  // sin avisar. Con un tema por mensaje eran 17 y se perdían la foto de ahora, el escaneo y los contactos.
+  // camara/+ cubre un solo nivel: no trae de vuelta los cuadros del escaneo (camara/registro/foto).
+  const TEMAS_CAMARA = ['camara/+', 'contactos'];
   function camaraVacia() {
     return {
       conexion: null,      // 'en_linea' · 'desconectada' · null (todavía no se sabe)
