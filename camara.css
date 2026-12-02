@@ -52,6 +52,8 @@
 
 /* Tarjeta de alerta a lo ancho (en la pantalla de la cámara) */
 .tarjeta--ancha { min-height: 0; }
+/* Solo cámara (sin alarma): la tarjeta de la cámara ocupa toda la fila de Inicio */
+.tarjeta--sola { grid-column: 1 / -1; }
 
 /* Alerta de la cámara: franja con el estado bajo el título */
 .alerta-cabeza {

@@ -89,9 +89,11 @@
     { nombre: 'Casa', modo: 'demo', codigo: '', clave: '', servidor: SERVIDOR_POR_DEFECTO, avisos: false, letraGrande: false,
       // Teléfonos de emergencia: se comparten con la familia por la alarma (tema «contactos») y quedan aquí también
       contactos: { casetaNombre: 'Caseta de seguridad', caseta: '', emergencias: '911' },
-      avisosCamara: false },
+      avisosCamara: false,
+      conAlarma: true },  // false: la casa solo tiene la cámara y la app esconde todo lo de la alarma
     leerPrefs()
   );
+  const usaAlarma = () => prefs.conAlarma !== false;
   // Quien venía usando el servidor público pasa al privado (ahí está ahora su alarma)
   if (prefs.servidor === SERVIDOR_PUBLICO) prefs.servidor = SERVIDOR_POR_DEFECTO;
   const pideClave = () => prefs.servidor !== SERVIDOR_PUBLICO;
@@ -420,7 +422,7 @@
     sonido.detener();
 
     if (!reanudar) {
-      const ultimo = leerUltimo();
+      const ultimo = usaAlarma() ? leerUltimo() : null;
       st.alarma = ultimo ? ultimo.alarma : null;
       st.historial = ultimo ? ultimo.historial : [];
       cam = camaraVacia();
@@ -479,8 +481,10 @@
           intentos = [c];
         }
         clearTimeout(gracia);
-        c.subscribe([b + 'conexion', b + 'estado', b + 'historial', b + 'vapid'].concat(TEMAS_CAMARA.map((t) => b + t)), { qos: 1 });
-        registrarTelefono(c); // se repite en cada conexión: si la alarma lo olvidó, lo vuelve a anotar
+        // Solo cámara: no se escucha a la alarma (lo que quedó guardado de ella en el servidor no debe sonar aquí)
+        const temasAlarma = usaAlarma() ? [b + 'conexion', b + 'estado', b + 'historial', b + 'vapid'] : [];
+        c.subscribe(temasAlarma.concat(TEMAS_CAMARA.map((t) => b + t)), { qos: 1 });
+        if (usaAlarma()) registrarTelefono(c); // en cada conexión: si la alarma lo olvidó, lo vuelve a anotar
         registrarTelefonoCamara(c);
         if (prefs.contactosPendientes) { // cambiados sin conexión: el servidor manda primero los viejos y luego estos
           c.publish(b + 'contactos', JSON.stringify(prefs.contactos), { qos: 1, retain: true });
@@ -814,6 +818,8 @@
   function avisoConexion() {
     // Si ya se sabe algo de la alarma, reconectar no merece un aviso: basta «Actualizando…» arriba
     if (EN_CAMINO.includes(st.conexion) && st.alarma) return '';
+    // Solo cámara: lo de la alarma no aplica; los problemas de servidor y contraseña, sí
+    if (!usaAlarma() && ['esperando', 'alarma_fuera', 'reconectando'].includes(st.conexion)) return '';
     switch (st.conexion) {
       case 'conectando':
       case 'reconectando':
@@ -1006,7 +1012,7 @@
 
   // La alarma y la cámara juntas, de lo más nuevo a lo más viejo
   function todosLosEventos() {
-    return st.historial.concat(cam.historial.map((ev) => Object.assign({ camara: true }, ev)))
+    return (usaAlarma() ? st.historial : []).concat(cam.historial.map((ev) => Object.assign({ camara: true }, ev)))
       .sort((a, b) => (b.t || 0) - (a.t || 0));
   }
 
@@ -1047,13 +1053,14 @@
     const a = st.alarma;
     const real = prefs.modo === 'real';
     const partes = [titular('Tu casa', eventosDeHoy() + (real ? '' : ' · datos de ejemplo'))];
-    partes.push(`<section class="mosaico menu">
+    const tarjetaAlarma = usaAlarma() ? `
       <a class="tarjeta${a && a.estado === 'alarma' ? ' tarjeta--alerta' : a ? ' tarjeta--negra' : ''}" href="#alarma">
         <span class="tarjeta-icono">${icono('escudo')}</span>
         <span class="tarjeta-titulo">Alarma</span>
         <span class="tarjeta-sub">${textoEstado(a)}</span>
-      </a>
-      <a class="tarjeta${alertaActiva() ? ' tarjeta--alerta' : camaraEnLinea() ? ' tarjeta--negra' : ''}" href="${alertaActiva() ? '#alerta' : '#camara'}">
+      </a>` : '';
+    partes.push(`<section class="mosaico menu">${tarjetaAlarma}
+      <a class="tarjeta${usaAlarma() ? '' : ' tarjeta--sola'}${alertaActiva() ? ' tarjeta--alerta' : camaraEnLinea() ? ' tarjeta--negra' : ''}" href="${alertaActiva() ? '#alerta' : '#camara'}">
         <span class="tarjeta-icono">${icono(alertaActiva() ? 'escudoAlerta' : 'camara')}</span>
         <span class="tarjeta-titulo">Cámara</span>
         <span class="tarjeta-sub">${textoCamara()}</span>
@@ -1093,7 +1100,7 @@
       </section>`);
     }
     if (prefs.modo !== 'real') {
-      partes.push(vacio('camara', 'Conecta tu alarma', 'La cámara usa la misma conexión que la alarma. En Ajustes → Conexión escribe el código y la contraseña.'));
+      partes.push(vacio('camara', 'Conecta BloK', 'En Ajustes → Conexión escribe el código y la contraseña de BloK. Son los mismos para toda tu familia.'));
       return partes.join('');
     }
     if (!camaraEnLinea()) {
@@ -1321,7 +1328,7 @@
   function vistaFamilia() {
     const partes = [volverInicio(), titular('Familia', 'Por ellos la cámara no avisa')];
     if (prefs.modo !== 'real') {
-      partes.push(vacio('usuarios', 'Conecta tu alarma', 'La familia se guarda en la PC que mira la cámara. Primero conecta tu alarma en Ajustes.'));
+      partes.push(vacio('usuarios', 'Conecta BloK', 'La familia se guarda en la PC que mira la cámara. Primero conéctate en Ajustes → Conexión.'));
       return partes.join('');
     }
     if (!camaraEnLinea()) {
@@ -1642,7 +1649,7 @@
             ${icono('derecha', 'ic--20 fila-flecha')}
           </button>
         </div>
-        <p class="ayuda-lista">Cuando la alarma suena o la cámara ve a un desconocido, la app te muestra un botón para llamar a cada uno con un toque.${prefs.modo === 'real' ? ' Se comparten con tu familia.' : ''}</p>
+        <p class="ayuda-lista">Cuando ${usaAlarma() ? 'la alarma suena o ' : ''}la cámara ve a un desconocido, la app te muestra un botón para llamar a cada uno con un toque.${prefs.modo === 'real' ? ' Se comparten con tu familia.' : ''}</p>
       </section>`;
   }
 
@@ -1679,8 +1686,8 @@
             <input type="checkbox" role="switch" class="interruptor" id="swAvisosCamara"${prefs.avisosCamara ? ' checked' : ''}${deshabilitado}>
           </label>
         </div>
-        <div class="lista" role="radiogroup" aria-label="Cuándo avisa la cámara">${opciones}
-        </div>
+        ${usaAlarma() ? `<div class="lista" role="radiogroup" aria-label="Cuándo avisa la cámara">${opciones}
+        </div>` : ''}
         <div class="lista">
           <label class="fila" for="swFamiliares">
             <span class="fila-texto"><span class="fila-titulo">Avisar cuando llega alguien de la familia</span><span class="fila-sub">Por ejemplo: «Faby está en casa».</span></span>
@@ -1694,7 +1701,7 @@
   function hojaContactos() {
     const c = prefs.contactos;
     abrirHoja('Teléfonos de emergencia', `<form class="formulario" id="formContactos" novalidate>
-      <p class="hoja-texto">Aparecen como botones para llamar cuando suena la alarma o la cámara ve a un desconocido.${prefs.modo === 'real' ? ' Toda tu familia los va a ver.' : ''}</p>
+      <p class="hoja-texto">Aparecen como botones para llamar cuando ${usaAlarma() ? 'suena la alarma o ' : ''}la cámara ve a un desconocido.${prefs.modo === 'real' ? ' Toda tu familia los va a ver.' : ''}</p>
       <div class="campo">
         <label for="inCasetaNombre">Nombre</label>
         <input id="inCasetaNombre" name="casetaNombre" maxlength="40" autocomplete="off" value="${esc(c.casetaNombre || 'Caseta de seguridad')}">
@@ -1812,8 +1819,12 @@
 
   function vistaHistorial() {
     const h = todosLosEventos();
-    const cabeza = titular('Historial', 'Lo que ha pasado con tu alarma y tu cámara');
+    const cabeza = titular('Historial', usaAlarma() ? 'Lo que ha pasado con tu alarma y tu cámara' : 'Lo que ha visto tu cámara');
     if (!h.length) {
+      if (!usaAlarma()) {
+        return cabeza + vacio('historial', 'Todavía no hay eventos',
+          'Cuando la cámara vea a alguien desconocido o llegue alguien de la familia, va a aparecer aquí.');
+      }
       const sinAlarma = prefs.modo === 'real' && st.conexion !== 'en_linea';
       return cabeza + vacio('historial', 'Todavía no hay eventos',
         sinAlarma ? 'Cuando la alarma se conecte, aquí vas a ver lo que ha pasado.'
@@ -1831,9 +1842,9 @@
       actual.eventos.push(ev);
     });
 
-    const pie = prefs.modo === 'demo'
-      ? 'Datos de ejemplo del modo demostración.'
-      : 'La alarma guarda sus últimos 15 eventos y la cámara, los últimos 30.';
+    const pie = prefs.modo === 'demo' ? 'Datos de ejemplo del modo demostración.'
+      : usaAlarma() ? 'La alarma guarda sus últimos 15 eventos y la cámara, los últimos 30.'
+      : 'La cámara guarda sus últimos 30 eventos.';
 
     return cabeza + grupos.map((g) => `<section class="grupo">
         <h2 class="rotulo-seccion">${esc(g.dia)}</h2>
@@ -1949,35 +1960,10 @@
       ? `${telefonos}${textoUltimoAviso(a)}`
       : 'Actívalos para que te llegue una notificación cuando la alarma detecte a alguien.';
 
-    return `
-      ${titular('Ajustes', 'Tu alarma y este teléfono')}
-
+    const conAlarma = usaAlarma();
+    const seccionAvisosAlarma = `
       <section class="grupo">
-        <h2 class="rotulo-seccion">Tu alarma</h2>
-        <div class="lista">
-          <button type="button" class="fila" data-accion="nombre">
-            <span class="fila-icono">${icono('casa')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Nombre</span><span class="fila-sub">${esc(prefs.nombre)}</span></span>
-            ${icono('derecha', 'ic--20 fila-flecha')}
-          </button>
-          <button type="button" class="fila" data-accion="conectar">
-            <span class="fila-icono">${icono(real ? 'wifi' : 'escudo')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Conexión</span><span class="fila-sub">${real ? 'Código ' + esc(prefs.codigo) : 'Modo demostración'}</span></span>
-            ${icono('derecha', 'ic--20 fila-flecha')}
-          </button>
-          ${real && a && a.fw ? `<div class="fila">
-            <span class="fila-icono">${icono('descargar')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Programa de la alarma</span><span class="fila-sub">Versión ${esc(a.fw)}${textoActualizacion(a) ? ' · ' + textoActualizacion(a) : ''}</span></span>
-          </div>` : ''}
-        </div>
-        ${real && a && a.fw && st.conexion === 'en_linea'
-          ? boton({ cmd: 'actualizar', texto: 'Buscar actualización', tipo: 'suave', ic: 'descargar',
-                    deshabilitado: !!st.pendiente || (a.ota || '').startsWith('descargando') })
-          : ''}
-      </section>
-
-      <section class="grupo">
-        <h2 class="rotulo-seccion">Avisos</h2>
+        <h2 class="rotulo-seccion">Avisos de la alarma</h2>
         <div class="lista">
           <label class="fila" for="swAvisos">
             <span class="fila-icono">${icono('campana')}</span>
@@ -1991,17 +1977,45 @@
         </div>
         ${ayudaAvisos ? `<p class="ayuda-lista">${ayudaAvisos}</p>` : ''}
         ${conPush ? boton({ accion: 'aviso-prueba', texto: 'Mandarme un aviso de prueba', tipo: 'suave', ic: 'campana', deshabilitado: !!st.pendiente }) : ''}
-      </section>
+      </section>`;
 
-      ${seccionEmergencias()}
+    return `
+      ${titular('Ajustes', conAlarma ? 'Tu alarma, tu cámara y este teléfono' : 'Tu cámara y este teléfono')}
+
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Tu casa</h2>
+        <div class="lista">
+          <button type="button" class="fila" data-accion="nombre">
+            <span class="fila-icono">${icono('casa')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Nombre</span><span class="fila-sub">${esc(prefs.nombre)}</span></span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </button>
+          <button type="button" class="fila" data-accion="conectar">
+            <span class="fila-icono">${icono(real ? 'wifi' : 'escudo')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Conexión</span><span class="fila-sub">${real ? 'Código ' + esc(prefs.codigo) : 'Modo demostración'}</span></span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </button>
+          <label class="fila" for="swAlarma">
+            <span class="fila-icono">${icono('escudo')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Alarma BloK</span><span class="fila-sub">${conAlarma ? 'Se muestra junto con la cámara' : 'Apagada: la app muestra solo la cámara'}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swAlarma"${conAlarma ? ' checked' : ''}>
+          </label>
+          ${conAlarma && real && a && a.fw ? `<div class="fila">
+            <span class="fila-icono">${icono('descargar')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Programa de la alarma</span><span class="fila-sub">Versión ${esc(a.fw)}${textoActualizacion(a) ? ' · ' + textoActualizacion(a) : ''}</span></span>
+          </div>` : ''}
+        </div>
+        ${conAlarma && real && a && a.fw && st.conexion === 'en_linea'
+          ? boton({ cmd: 'actualizar', texto: 'Buscar actualización', tipo: 'suave', ic: 'descargar',
+                    deshabilitado: !!st.pendiente || (a.ota || '').startsWith('descargando') })
+          : ''}
+      </section>
 
       ${seccionCamara()}
 
-      ${seccionSirena()}
+      ${seccionEmergencias()}
 
-      ${seccionSensores()}
-
-      ${seccionSensor()}
+      ${conAlarma ? seccionAvisosAlarma + seccionSirena() + seccionSensores() + seccionSensor() : ''}
 
       <section class="grupo">
         <h2 class="rotulo-seccion">Pantalla</h2>
@@ -2139,8 +2153,8 @@
 
   function hojaConexion() {
     const real = prefs.modo === 'real';
-    abrirHoja('Conectar con tu alarma', `<form class="formulario" id="formConexion" novalidate>
-      <p class="hoja-texto">Escribe el código y la contraseña de tu alarma. Son los mismos para toda tu familia.</p>
+    abrirHoja('Conectar BloK', `<form class="formulario" id="formConexion" novalidate>
+      <p class="hoja-texto">Escribe el código y la contraseña de BloK${usaAlarma() ? ' (los de tu alarma)' : ''}. Son los mismos para toda tu familia y para la PC de la cámara.</p>
       <div class="campo">
         <label for="inCodigo">Código de la alarma</label>
         <input id="inCodigo" name="codigo" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
@@ -2165,7 +2179,7 @@
         </div>
       </details>
       <div class="formulario-botones">
-        <button type="submit" class="boton boton--fuerte"><span>Conectar con mi alarma</span><span class="boton-circulo">${icono('adelante', 'ic--20')}</span></button>
+        <button type="submit" class="boton boton--fuerte"><span>Conectar</span><span class="boton-circulo">${icono('adelante', 'ic--20')}</span></button>
         ${real ? '<button type="button" class="boton boton--suave" data-accion="usar-demo">Usar el modo demostración</button>' : ''}
       </div>
     </form>`);
@@ -2186,6 +2200,14 @@
   /* ---------- Dibujar ---------- */
 
   function chipDe() {
+    if (prefs.modo === 'real' && !usaAlarma()) { // solo cámara: el estado que importa es el de la cámara
+      if (st.conexion === 'sin_servidor') return ['punto--aviso', 'Sin internet'];
+      if (st.conexion === 'sin_permiso') return ['punto--aviso', 'Revisa la contraseña'];
+      if (!conectadoAlServidor()) return ['punto--cargando', 'Conectando…'];
+      if (alertaActiva()) return ['punto--peligro', '¡Desconocido!'];
+      if (cam.conexion === 'en_linea') return ['punto--ok', 'Cámara en línea'];
+      return cam.conexion ? ['punto--aviso', 'Cámara apagada'] : ['punto--cargando', 'Buscando la cámara…'];
+    }
     switch (st.conexion) {
       case 'demo': return ['punto--accion', 'Demostración'];
       case 'en_linea': return ['punto--ok', 'En línea'];
@@ -2244,7 +2266,7 @@
     const [clase, texto] = chipDe();
     pintar($('#chip'), `<span class="chip-cuerpo"><span class="punto ${clase}"></span>${texto}</span><span class="sr">. Toca para cambiar la conexión</span>`);
 
-    const sonando = !!(st.alarma && st.alarma.estado === 'alarma');
+    const sonando = usaAlarma() && !!(st.alarma && st.alarma.estado === 'alarma');
     document.title = sonando ? '¡Alarma! · BloK' : alertaActiva() ? '¡Desconocido! · BloK' : 'BloK';
     $('#insigniaInicio').hidden = !sonando && !alertaActiva();
     const pestana = HIJAS.includes(st.vista) ? 'inicio' : st.vista;
@@ -2670,6 +2692,19 @@
     if (e.target.id === 'swDoble') {
       enviar('doble:' + (e.target.checked ? '1' : '0'));
       nota(e.target.checked ? 'Doble confirmación activada: suena con el sensor de calor y el radar.' : 'Doble confirmación apagada: suena solo con el sensor de calor.');
+      return;
+    }
+
+    if (e.target.id === 'swAlarma') {
+      prefs.conAlarma = e.target.checked;
+      // Sin alarma no existe «solo con la alarma armada»: la cámara pasa a avisar siempre
+      if (!prefs.conAlarma && cam.ajustes.avisar === 'armada') {
+        cam.ajustes.avisar = 'siempre';
+        publicarAjustesCamara();
+      }
+      guardarPrefs();
+      conectar(); // se vuelve a suscribir con o sin los temas de la alarma
+      nota(prefs.conAlarma ? 'Alarma activada: aparece junto con la cámara.' : 'Listo: la app muestra solo la cámara.');
       return;
     }
 
