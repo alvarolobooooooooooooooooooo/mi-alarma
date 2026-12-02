@@ -1176,7 +1176,13 @@
     reiniciando: 'Reiniciando: vuelve en un minuto',
     'contraseña incorrecta': 'Rechazó la contraseña de la cuenta Tapo',
     'sin conexión': 'La PC no la encuentra en la red',
+    'cambiando de red': 'Cambiando de red WiFi…',
   };
+
+  // Señal de una red que ve la cámara (scanApList da 0 a 3)
+  function textoSenal(n) {
+    return n >= 3 ? 'Señal muy buena' : n === 2 ? 'Señal buena' : n === 1 ? 'Señal débil' : 'Señal muy débil';
+  }
 
   function textoConexionDisp(c) {
     if (!c) return 'Sin datos todavía';
@@ -1204,21 +1210,28 @@
   }
 
   function enviarAjusteCamara(ajuste, valor) {
+    pedirAjuste(ajuste, valor, idSesion(), 15000);
+  }
+
+  // espera: cuánto se espera la respuesta. Cambiar de red tarda más: la cámara se desconecta y vuelve (~1-2 min).
+  function pedirAjuste(ajuste, valor, id, espera) {
     if (!cliente || !cliente.connected || !camaraEnLinea()) {
       nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
       render();
       return;
     }
-    const id = idSesion();
-    cam.dispPendiente = { id, ajuste, valor };
+    // Lo que se muestra mientras tanto (de un cambio de red, solo el nombre: la contraseña no se guarda)
+    cam.dispPendiente = { id, ajuste, valor: ajuste === 'wifi_conectar' ? valor.ssid : valor };
     cliente.publish(base() + 'camara/cmd', 'disp:' + JSON.stringify({ ajuste, valor, id }), { qos: 1 });
     setTimeout(() => {
       if (cam.dispPendiente && cam.dispPendiente.id === id) {
         cam.dispPendiente = null;
-        nota('La cámara no respondió. Inténtalo otra vez.', 'error');
+        nota(ajuste === 'wifi_conectar'
+          ? 'La cámara no terminó de cambiar de red. Revisa en unos minutos en qué red quedó.'
+          : 'La cámara no respondió. Inténtalo otra vez.', 'error');
         render();
       }
-    }, 15000);
+    }, espera);
     render();
   }
 
@@ -1227,7 +1240,26 @@
     const p = cam.dispPendiente;
     const u = cam.dispositivo && cam.dispositivo.ultimo;
     if (p && u && u.id === p.id) {
+      // Cambio de red en curso: la PC avisa que lo mandó; el resultado llega cuando la cámara vuelve (o no)
+      if (u.ajuste === 'wifi_conectar' && u.estado === 'cambiando') {
+        if (!p.avisado) {
+          p.avisado = true;
+          nota(`Cambiando a «${u.red}»: la cámara se desconecta unos segundos.`);
+        }
+        return;
+      }
       cam.dispPendiente = null;
+      if (u.ajuste === 'wifi_buscar') {
+        if (u.ok) hojaRedesWifi();
+        else nota(`No se pudo buscar redes: ${u.error || 'error de la cámara'}.`, 'error');
+        return;
+      }
+      if (u.ajuste === 'wifi_conectar') {
+        if (!u.ok) nota(`No se cambió de red: ${u.error || 'error de la cámara'}.`, 'error');
+        else if (u.fuera) nota(`La cámara dejó esta red: debe estar en «${u.red}». Esta PC ya no la ve: revisa en la app Tapo que esté en línea.`);
+        else nota(`Listo: la cámara está en «${u.red}».`);
+        return;
+      }
       if (!u.ok) nota(`No se pudo cambiar: ${u.error || 'error de la cámara'}.`, 'error');
       else if (u.ajuste === 'reiniciar') nota('Reiniciando la cámara: vuelve en un minuto.');
       else nota('Listo, guardado en la cámara.');
@@ -1316,6 +1348,19 @@
           ${interruptor('swPrivacidad', 'escudo', 'Modo privacidad', 'Tapa la imagen. Mientras esté activado, BloK no vigila.', 'privacidad')}
         </div>
       </section>`);
+    const cambiando = cam.dispPendiente && cam.dispPendiente.ajuste === 'wifi_conectar';
+    const buscando = cam.dispPendiente && cam.dispPendiente.ajuste === 'wifi_buscar';
+    partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">WiFi</h2>
+        <div class="lista">
+          ${dato('wifi', 'Conectada a', cambiando ? `Cambiando a «${cam.dispPendiente.valor}»…` : (d.red || 'Sin datos'))}
+          <button type="button" class="fila" data-accion="wifi-buscar"${dis}>
+            <span class="fila-icono">${icono('wifi')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Cambiar de red WiFi</span><span class="fila-sub">${buscando ? 'Buscando redes…' : 'Elige otra red, sin la app Tapo.'}</span></span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </button>
+        </div>
+      </section>`);
     partes.push(`<section class="grupo">
         <h2 class="rotulo-seccion">Estado</h2>
         <div class="lista">
@@ -1330,6 +1375,80 @@
     partes.push(`<div class="acciones">${boton({ accion: 'reiniciar-camara', texto: cam.dispPendiente && cam.dispPendiente.ajuste === 'reiniciar' ? 'Reiniciando…' : 'Reiniciar la cámara', tipo: 'suave', ic: 'reiniciar', deshabilitado: ocupado })}</div>`);
     partes.push('<p class="pie">Estos ajustes los aplica la PC de tu casa directo en la cámara: no hace falta la app Tapo.</p>');
     return partes.join('');
+  }
+
+  /* ---------- Cambiar de red WiFi (como «Conexión de red → Cambiar Wi-Fi» de la app Tapo) ----------
+     1. wifi_buscar: la cámara busca redes y la PC publica la lista en camara/dispositivo (redes).
+     2. Se elige una y se escribe la contraseña. Va cifrada para la PC (ECDH con camara/clave, HKDF con el id del
+        pedido, AES-GCM): el servidor de BloK no puede leerla. La PC la cifra otra vez para la cámara.
+     3. wifi_conectar: la cámara se desconecta y se cambia. La PC avisa «cambiando» y, cuando vuelve a verla, en qué
+        red quedó. Si no vuelve, se fue a una red que esta PC no alcanza (otro router u otra casa). */
+
+  function hojaRedesWifi() {
+    const d = cam.dispositivo || {};
+    const redes = Array.isArray(d.redes) ? d.redes : [];
+    const filas = redes.map((r) => `<button type="button" class="fila" data-accion="wifi-elegir" data-ssid="${esc(r.ssid)}" data-segura="${r.segura ? 1 : 0}">
+          <span class="fila-icono">${icono('wifi')}</span>
+          <span class="fila-texto"><span class="fila-titulo">${esc(r.ssid)}${r.ssid === d.red ? ' · la actual' : ''}</span><span class="fila-sub">${textoSenal(r.senal)}${r.segura ? '' : ' · sin contraseña'}</span></span>
+          ${icono('derecha', 'ic--20 fila-flecha')}
+        </button>`).join('');
+    abrirHoja('Redes que ve la cámara', `<div class="formulario">
+      ${filas ? `<div class="lista">${filas}</div>` : '<p class="hoja-texto">La cámara no encontró redes. Acércala al router e inténtalo otra vez.</p>'}
+      <p class="hoja-texto">Solo aparecen redes de 2.4 GHz: la cámara no ve las de 5 GHz.</p>
+      <div class="formulario-botones">
+        <button type="button" class="boton boton--suave" data-accion="wifi-buscar">Buscar otra vez</button>
+      </div>
+    </div>`);
+  }
+
+  function hojaClaveWifi(ssid, segura) {
+    const d = cam.dispositivo || {};
+    const misma = ssid === d.red;
+    abrirHoja(`Conectar a «${esc(ssid)}»`, `<form class="formulario" id="formWifi" data-ssid="${esc(ssid)}" data-segura="${segura ? 1 : 0}" novalidate>
+      ${segura ? `<div class="campo">
+        <label for="inClaveWifi">Contraseña de la red</label>
+        <input id="inClaveWifi" name="clave" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="63" aria-describedby="errClaveWifi">
+        <p class="campo-error" id="errClaveWifi" hidden></p>
+      </div>` : ''}
+      <p class="hoja-texto">${misma
+        ? 'Es la red en la que ya está: sirve para probar que el cambio funciona. Se desconecta unos segundos y vuelve.'
+        : 'La cámara se desconecta unos segundos para cambiarse. Si no logra conectarse, debería volver sola a la red de ahora; BloK te dice cómo terminó.'}</p>
+      ${misma ? '' : '<p class="hoja-texto">Si la red nueva es de otro router o de otra casa, esta PC deja de ver la cámara (no vigila ni suena la sirena) hasta que esa red tenga su conexión con BloK.</p>'}
+      <p class="hoja-texto">La contraseña viaja cifrada: solo la PC de tu casa puede leerla.</p>
+      <div class="formulario-botones">
+        <button type="submit" class="boton boton--fuerte"><span>Conectar</span><span class="boton-circulo">${icono('wifi', 'ic--20')}</span></button>
+        <button type="button" class="boton boton--suave" data-accion="cerrar-hoja">Cancelar</button>
+      </div>
+    </form>`);
+  }
+
+  async function enviarWifi(ssid, clave) {
+    if (!cliente || !cliente.connected || !camaraEnLinea() || !cam.clave) {
+      nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
+      return;
+    }
+    const id = idSesion();
+    const valor = { ssid };
+    if (clave) {
+      try {
+        const par = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+        const pc = await crypto.subtle.importKey('raw', claveABytes(cam.clave), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+        const secreto = await crypto.subtle.deriveBits({ name: 'ECDH', public: pc }, par.privateKey, 256);
+        const hkdf = await crypto.subtle.importKey('raw', secreto, 'HKDF', false, ['deriveKey']);
+        const aes = await crypto.subtle.deriveKey(
+          { name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode(id), info: new TextEncoder().encode('blok-wifi-v1') },
+          hkdf, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const dato = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, new TextEncoder().encode(clave)));
+        valor.pub = bytesAClave(new Uint8Array(await crypto.subtle.exportKey('raw', par.publicKey)));
+        valor.iv = bytesAClave(iv);
+        valor.dato = bytesAClave(dato);
+      } catch (e) {
+        nota('Este teléfono no pudo cifrar la contraseña. Abre BloK desde el ícono de la pantalla de inicio.', 'error');
+        return;
+      }
+    }
+    pedirAjuste('wifi_conectar', valor, id, 200000);
   }
 
   function hojaReiniciarCamara() {
@@ -3272,6 +3391,13 @@
       case 'reiniciar-camara':
         hojaReiniciarCamara();
         break;
+      case 'wifi-buscar':
+        cerrarHoja(true);
+        enviarAjusteCamara('wifi_buscar', true);
+        break;
+      case 'wifi-elegir':
+        hojaClaveWifi(el.dataset.ssid, el.dataset.segura === '1');
+        break;
       case 'confirmar-reiniciar':
         cerrarHoja();
         enviarAjusteCamara('reiniciar', true);
@@ -3517,6 +3643,20 @@
       cerrarHoja();
       render();
       nota(prefs.contactosPendientes ? 'Guardados en este teléfono. Se compartirán con tu familia al volver la conexión.' : 'Teléfonos guardados.');
+    }
+
+    if (f.id === 'formWifi') {
+      const ssid = f.dataset.ssid;
+      const input = f.elements.clave;
+      const clave = input ? input.value : '';
+      if (f.dataset.segura === '1' && (clave.length < 8 || clave.length > 63)) {
+        marcarError(input, 'errClaveWifi', 'La contraseña del WiFi tiene entre 8 y 63 caracteres.');
+        input.focus();
+        return;
+      }
+      cerrarHoja(true);
+      enviarWifi(ssid, clave);
+      return;
     }
 
     if (f.id === 'formQuienSoy') {
