@@ -128,7 +128,7 @@
       vapid: null,         // clave pública de los avisos push de la cámara
       clave: null,         // clave pública para cifrar el escaneo de caras
       avisos: null,        // {telefonos, ultimo, motivo}
-      ajustes: { avisar: 'siempre', familiares: false, sirena: true },
+      ajustes: { avisar: 'siempre', familiares: false, sirena: true, saludo: true },
       perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
       dispositivo: null,   // estado y ajustes de la cámara que publica la PC (camara/dispositivo)
       dispPendiente: null, // {id, ajuste, valor}: un ajuste que la PC todavía no confirma
@@ -1462,7 +1462,7 @@
       case 'dispositivo': recibirDispositivo(jsonDe(datos)); break;
       case 'ajustes': {
         const a = jsonDe(datos);
-        if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares, sirena: a.sirena !== false };
+        if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares, sirena: a.sirena !== false, saludo: a.saludo !== false };
         break;
       }
       case 'registro': recibirRegistro(jsonDe(datos)); return;
@@ -1772,9 +1772,11 @@
   function vistaAlerta() {
     const a = cam.alerta;
     const partes = [volverInicio(), botonApagarSirena()];
-    // Reconoció a la familia o se desactivó con Face ID: en pausa hasta que no quede nadie a la vista
-    if (!a && (sirenaCamara() === 'familia' || sirenaCamara() === 'silenciada')) {
-      partes.push(titular('En pausa', 'Las alertas vuelven cuando no quede nadie a la vista'));
+    // Reconoció a la familia o se desactivó con Face ID: en pausa hasta que no quede nadie a la vista. También si
+    // queda guardada una alerta ya cerrada: antes, al reconocerte, la pantalla mostraba esa alerta vieja
+    if (!(a && a.estado === 'activa') && (sirenaCamara() === 'familia' || sirenaCamara() === 'silenciada')) {
+      const quien = cam.estado && typeof cam.estado.quien === 'string' ? cam.estado.quien : '';
+      partes.push(titular(quien ? `Te reconoció: ${esc(quien)}` : 'En pausa', 'Las alertas vuelven cuando no quede nadie a la vista'));
       partes.push(`<div class="principal">${heroeCamara('#camara')}</div>`);
       return partes.join('');
     }
@@ -2460,6 +2462,11 @@
             <span class="fila-icono${sirenaSonando() ? ' fila-icono--peligro' : ''}">${icono('volumen')}</span>
             <span class="fila-texto"><span class="fila-titulo">Sirena de la cámara</span><span class="fila-sub">${textoSirena()}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swSirenaCamara"${cam.ajustes.sirena ? ' checked' : ''}${deshabilitado}>
+          </label>
+          <label class="fila" for="swSaludoCamara">
+            <span class="fila-icono">${icono('casa')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Saludo al reconocer</span><span class="fila-sub">${cam.ajustes.saludo ? 'La bocina dice «<em>nombre</em>, te he reconocido. Bienvenido.»' : 'Apagado: la cámara reconoce en silencio.'}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swSaludoCamara"${cam.ajustes.saludo ? ' checked' : ''}${deshabilitado}>
           </label>
           <button type="button" class="fila" data-accion="quien-soy">
             <span class="fila-icono">${icono('escanear')}</span>
@@ -3606,12 +3613,14 @@
       return;
     }
 
-    if (e.target.name === 'avisar' || e.target.id === 'swFamiliares' || e.target.id === 'swSirenaCamara') {
+    if (e.target.name === 'avisar' || e.target.id === 'swFamiliares' || e.target.id === 'swSirenaCamara' || e.target.id === 'swSaludoCamara') {
       if (e.target.name === 'avisar') cam.ajustes.avisar = e.target.value;
       else if (e.target.id === 'swSirenaCamara') cam.ajustes.sirena = e.target.checked;
+      else if (e.target.id === 'swSaludoCamara') cam.ajustes.saludo = e.target.checked;
       else cam.ajustes.familiares = e.target.checked;
       if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
       else if (e.target.id === 'swSirenaCamara') nota(e.target.checked ? 'Sirena activada.' : 'Sirena apagada: la cámara solo te avisa al celular.');
+      else if (e.target.id === 'swSaludoCamara') nota(e.target.checked ? 'Listo: la cámara te va a saludar al reconocerte.' : 'Saludo apagado: la cámara reconoce en silencio.');
       else nota(e.target.name === 'avisar'
         ? (e.target.value === 'armada' ? 'La cámara va a avisar solo con la alarma armada.' : 'La cámara va a avisar siempre.')
         : (e.target.checked ? 'Te va a avisar cuando llegue alguien de la familia.' : 'Ya no avisa cuando llega alguien de la familia.'));
