@@ -39,3 +39,131 @@
   outline: 3px solid #30D158;
   outline-offset: 3px;
 }
+
+/* Foto de la alerta y «foto de ahora» */
+.camara-foto {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: var(--negro);
+  border-radius: var(--c-24);
+}
+
+/* Tarjeta de alerta a lo ancho (en la pantalla de la cámara) */
+.tarjeta--ancha { min-height: 0; }
+
+/* Alerta de la cámara: franja con el estado bajo el título */
+.alerta-cabeza {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--e-3);
+  padding: var(--e-4);
+  border-radius: var(--c-24);
+  background: var(--rojo);
+  color: var(--blanco);
+}
+.alerta-cabeza--vista { background: var(--superficie); color: var(--tinta); }
+.alerta-cabeza--familia { background: var(--heroe); color: var(--sobre-heroe); }
+.alerta-icono {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .2);
+}
+.alerta-cabeza--vista .alerta-icono { background: var(--superficie-2); }
+.alerta-cabeza--familia .alerta-icono { background: var(--verde); color: var(--negro); }
+.alerta-texto { margin: 0; align-self: center; font-size: var(--t-16); line-height: 1.4; }
+
+/* Botones para llamar: grandes, uno debajo del otro */
+.emergencia {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-3);
+}
+
+/* Botones redondos dentro de una fila (escanear otra vez, borrar) */
+a.fila { color: inherit; text-decoration: none; }
+.fila-boton {
+  width: var(--toque);
+  height: var(--toque);
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--superficie-2);
+  color: var(--tinta);
+  cursor: pointer;
+  transition: transform 160ms var(--ease-out);
+}
+.fila-boton:not(:disabled):active { transform: scale(.92); }
+.fila-boton:disabled { opacity: .4; cursor: not-allowed; }
+.fila-boton:focus-visible { outline: 3px solid var(--verde); outline-offset: 2px; }
+
+/* Escáner de caras con la cámara del celular */
+.escaner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-3);
+}
+.escaner-marco {
+  position: relative;
+  width: min(100%, 36vh);   /* 3:4 → como mucho 48 % del alto: la instrucción y los botones caben a la vista */
+  margin: 0 auto;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: var(--c-32);
+  background: var(--negro);
+}
+.escaner-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* La cámara de adelante se ve como un espejo (lo que se manda a la PC va sin voltear) */
+.escaner-marco--espejo .escaner-video { transform: scaleX(-1); }
+.escaner-ovalo {
+  position: absolute;
+  inset: 12% 18% 18%;
+  border: 3px solid rgba(255, 255, 255, .85);
+  border-radius: 50%;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, .35);
+  transition: border-color 250ms var(--ease-out);
+}
+.escaner-ovalo--bien { border-color: var(--verde); }
+.progreso {
+  height: 8px;
+  border-radius: var(--pildora);
+  background: var(--superficie-2);
+  overflow: hidden;
+}
+.progreso-barra {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--verde);
+  transition: width 250ms var(--ease-out);
+}
+.escaner-texto {
+  margin: 0;
+  min-height: 2.8em;           /* reserva dos líneas: el video no salta cuando cambia el texto */
+  display: flex;
+  justify-content: space-between;
+  gap: var(--e-3);
+  font-size: var(--t-16);
+  line-height: 1.4;
+}
+.escaner-cuenta { flex: none; color: var(--tinta-2); font-variant-numeric: tabular-nums; }
+.escaner-botones {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progreso-barra, .escaner-ovalo, .fila-boton { transition: none; }
+}

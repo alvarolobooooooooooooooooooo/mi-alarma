@@ -6,6 +6,10 @@
     seguridad/<código>/historial  ← sus últimos 15 eventos (JSON, retenido)
     seguridad/<código>/conexion   ← "en_linea" / "desconectada" (retenido)
     seguridad/<código>/cmd        → la app manda: armar · desarmar · probar
+    seguridad/<código>/contactos  ↔ teléfonos de la caseta y de emergencias (retenido, lo comparte la familia)
+    seguridad/<código>/camara/…   ↔ la cámara de la casa: la PC que mira la Tapo (camara.py --blok, ver blok.py)
+                                    publica alertas con foto, la familia y avisos push propios; la app escanea
+                                    caras con la cámara del celular y se las manda cifradas a esa PC.
 
   Sin código, la app funciona en «modo demostración»: simula la alarma
   completa para poder mostrarla sin tener las piezas.
@@ -26,7 +30,7 @@
   const ESPERA_ALARMA_MS = 6000;    // si el servidor no sabe nada de la alarma
   const VISTAS = ['inicio', 'historial', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
-  const HIJAS = ['alarma', 'camara'];
+  const HIJAS = ['alarma', 'camara', 'alerta', 'familia', 'escanear'];
   const ESTADOS = ['desarmada', 'armando', 'vigilando', 'alarma'];
 
   const $ = (s) => document.querySelector(s);
@@ -59,6 +63,12 @@
     diagonal: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    telefono: '<path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"/>',
+    usuarios: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    escanear: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
+    basura: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+    imagen: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
   };
 
   function icono(nombre, clase) {
@@ -76,7 +86,10 @@
   }
 
   const prefs = Object.assign(
-    { nombre: 'Casa', modo: 'demo', codigo: '', clave: '', servidor: SERVIDOR_POR_DEFECTO, avisos: false, letraGrande: false },
+    { nombre: 'Casa', modo: 'demo', codigo: '', clave: '', servidor: SERVIDOR_POR_DEFECTO, avisos: false, letraGrande: false,
+      // Teléfonos de emergencia: se comparten con la familia por la alarma (tema «contactos») y quedan aquí también
+      contactos: { casetaNombre: 'Caseta de seguridad', caseta: '', emergencias: '911' },
+      avisosCamara: false },
     leerPrefs()
   );
   // Quien venía usando el servidor público pasa al privado (ahí está ahora su alarma)
@@ -91,6 +104,30 @@
 
   // conexion: demo · conectando · esperando · en_linea · alarma_fuera · sin_servidor
   const st = { vista: 'inicio', conexion: 'demo', alarma: null, historial: [], pendiente: null };
+
+  /*
+    La cámara de la casa: el PC que mira la Tapo (camara.py --blok) publica en seguridad/<código>/camara/…
+    Lo que llega aquí es lo último que se sabe; nada de esto lo manda el ESP32.
+  */
+  const TEMAS_CAMARA = ['conexion', 'estado', 'alerta', 'foto', 'historial', 'familia', 'vapid', 'clave', 'avisos',
+    'ajustes', 'instantanea', 'registro'].map((t) => 'camara/' + t).concat(['contactos']);
+  function camaraVacia() {
+    return {
+      conexion: null,      // 'en_linea' · 'desconectada' · null (todavía no se sabe)
+      estado: null,        // {camara, senal, noche}
+      alerta: null,        // {id, t, personas, estado: activa|vista|familia, nombres, via, aviso}
+      fotoUrl: null,       // foto de la última alerta (blob:)
+      instantaneaUrl: null,
+      instantaneaPedida: 0,
+      historial: [],
+      familia: null,       // [{id, nombre, color, nocturna, otras}] o null si todavía no llegó
+      vapid: null,         // clave pública de los avisos push de la cámara
+      clave: null,         // clave pública para cifrar el escaneo de caras
+      avisos: null,        // {telefonos, ultimo, motivo}
+      ajustes: { avisar: 'siempre', familiares: false },
+    };
+  }
+  let cam = camaraVacia();
 
   const EVENTOS = {
     movimiento: { titulo: 'Movimiento detectado', icono: 'persona', tono: 'peligro' },
@@ -386,6 +423,7 @@
       const ultimo = leerUltimo();
       st.alarma = ultimo ? ultimo.alarma : null;
       st.historial = ultimo ? ultimo.historial : [];
+      cam = camaraVacia();
     }
 
     if (!window.mqtt) {
@@ -441,8 +479,14 @@
           intentos = [c];
         }
         clearTimeout(gracia);
-        c.subscribe([b + 'conexion', b + 'estado', b + 'historial', b + 'vapid'], { qos: 1 });
+        c.subscribe([b + 'conexion', b + 'estado', b + 'historial', b + 'vapid'].concat(TEMAS_CAMARA.map((t) => b + t)), { qos: 1 });
         registrarTelefono(c); // se repite en cada conexión: si la alarma lo olvidó, lo vuelve a anotar
+        registrarTelefonoCamara(c);
+        if (prefs.contactosPendientes) { // cambiados sin conexión: el servidor manda primero los viejos y luego estos
+          c.publish(b + 'contactos', JSON.stringify(prefs.contactos), { qos: 1, retain: true });
+          prefs.contactosPendientes = false;
+          guardarPrefs();
+        }
         if (ordenEnEspera) {
           c.publish(b + 'cmd', ordenEnEspera, { qos: 1, retain: false });
           ordenEnEspera = null;
@@ -462,7 +506,10 @@
 
       c.on('message', (tema, datos) => {
         if (gen !== generacion || c !== cliente || !tema.startsWith(b)) return;
-        recibir(tema.slice(b.length), datos.toString());
+        const corto = tema.slice(b.length);
+        if (corto.startsWith('camara/')) recibirCamara(corto.slice(7), datos); // las fotos llegan en binario
+        else if (corto === 'contactos') recibirContactos(datos.toString());
+        else recibir(corto, datos.toString());
       });
 
       c.on('error', (err) => {
@@ -935,8 +982,20 @@
     </section>`;
   }
 
+  // Eventos de la cámara (historial que publica la PC): el título depende de quién era
+  function infoEventoCamara(ev) {
+    const nombres = Array.isArray(ev.nombres) ? ev.nombres.join(' y ') : '';
+    switch (ev.e) {
+      case 'desconocido': return { titulo: ev.n > 1 ? `${ev.n} personas desconocidas` : 'Persona desconocida', icono: 'persona', tono: 'peligro' };
+      case 'vista': return { titulo: 'Persona desconocida · revisada', icono: 'persona', tono: '' };
+      case 'era_familia': return { titulo: `Cámara: era ${nombres || 'alguien de la familia'}`, icono: 'escudoCheck', tono: 'ok' };
+      case 'familia': return { titulo: `${ev.nombre || 'Alguien de la familia'} llegó`, icono: 'casa', tono: '' };
+      default: return { titulo: ev.e, icono: 'camara', tono: '' };
+    }
+  }
+
   function filaEvento(ev, conDia) {
-    const info = EVENTOS[ev.e] || { titulo: ev.e, icono: 'info', tono: '' };
+    const info = ev.camara ? infoEventoCamara(ev) : EVENTOS[ev.e] || { titulo: ev.e, icono: 'info', tono: '' };
     const hora = !ev.t ? 'Hora desconocida' : conDia ? cuando(ev.t) : fmtHora.format(ev.t * 1000);
     return `<div class="fila">
       <span class="fila-icono${info.tono ? ' fila-icono--' + info.tono : ''}">${icono(info.icono)}</span>
@@ -945,8 +1004,14 @@
     </div>`;
   }
 
-  function ultimos() {
-    const h = st.historial.slice(0, 3);
+  // La alarma y la cámara juntas, de lo más nuevo a lo más viejo
+  function todosLosEventos() {
+    return st.historial.concat(cam.historial.map((ev) => Object.assign({ camara: true }, ev)))
+      .sort((a, b) => (b.t || 0) - (a.t || 0));
+  }
+
+  function ultimos(conCamara) {
+    const h = (conCamara ? todosLosEventos() : st.historial).slice(0, 3);
     if (!h.length) return '';
     return `<section class="grupo">
       <h2 class="rotulo-seccion">Últimos eventos</h2>
@@ -964,7 +1029,7 @@
   }
 
   function eventosDeHoy() {
-    const n = st.historial.filter((ev) => ev.t && etiquetaDia(ev.t * 1000) === 'Hoy').length;
+    const n = todosLosEventos().filter((ev) => ev.t && etiquetaDia(ev.t * 1000) === 'Hoy').length;
     if (!n) return 'Sin eventos hoy';
     return `${n} ${n === 1 ? 'evento' : 'eventos'} hoy`;
   }
@@ -988,14 +1053,15 @@
         <span class="tarjeta-titulo">Alarma</span>
         <span class="tarjeta-sub">${textoEstado(a)}</span>
       </a>
-      <a class="tarjeta" href="#camara">
-        <span class="tarjeta-icono">${icono('camara')}</span>
+      <a class="tarjeta${alertaActiva() ? ' tarjeta--alerta' : camaraEnLinea() ? ' tarjeta--negra' : ''}" href="${alertaActiva() ? '#alerta' : '#camara'}">
+        <span class="tarjeta-icono">${icono(alertaActiva() ? 'escudoAlerta' : 'camara')}</span>
         <span class="tarjeta-titulo">Cámara</span>
-        <span class="tarjeta-sub">Sin conectar</span>
+        <span class="tarjeta-sub">${textoCamara()}</span>
       </a>
     </section>`);
+    if (alertaActiva()) partes.push(botonesEmergencia());
     if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
-    partes.push(ultimos());
+    partes.push(ultimos(true));
     return partes.join('');
   }
 
@@ -1013,16 +1079,668 @@
     return `http://${location.hostname}:${CAMARA_PUERTO}/${CAMARA_RUTA}`;
   }
 
+  // El video en vivo sale de la PC por http: solo se puede ver con la app abierta desde la red de la casa.
+  // Desde la app instalada (https) se usa la «foto de ahora», que llega por el servidor de mensajes.
+  const videoEnCasa = () => location.protocol === 'http:';
+
   function vistaCamara() {
-    return [
-      volverInicio(),
-      titular('Cámara', 'En vivo · red local'),
-      `<section class="camara">
+    const partes = [volverInicio(), titular('Cámara', textoCamara())];
+    if (videoEnCasa()) {
+      partes.push(`<section class="camara">
         <video id="video" class="camara-video" controls muted playsinline autoplay></video>
         <p class="camara-estado" id="camaraEstado" role="status">Conectando…</p>
         <button type="button" class="camara-boton" id="camaraReconectar">Reconectar</button>
-      </section>`
-    ].join('');
+      </section>`);
+    }
+    if (prefs.modo !== 'real') {
+      partes.push(vacio('camara', 'Conecta tu alarma', 'La cámara usa la misma conexión que la alarma. En Ajustes → Conexión escribe el código y la contraseña.'));
+      return partes.join('');
+    }
+    if (!camaraEnLinea()) {
+      partes.push(aviso('wifiOff', 'La cámara no está conectada',
+        cam.conexion === 'desconectada'
+          ? 'La PC que mira la cámara se apagó o perdió internet. Enciéndela y abre «Vigilar_Casa».'
+          : 'Buscando la PC que mira la cámara…'));
+    }
+    if (cam.alerta && cam.alerta.estado === 'activa') {
+      partes.push(`<a class="tarjeta tarjeta--alerta tarjeta--ancha" href="#alerta">
+        <span class="tarjeta-icono">${icono('escudoAlerta')}</span>
+        <span class="tarjeta-titulo">${esc(tituloAlerta(cam.alerta))}</span>
+        <span class="tarjeta-sub">${cuando(cam.alerta.t)} · Toca para ver la foto y llamar</span>
+      </a>`);
+    }
+    partes.push(`<section class="grupo">
+      <h2 class="rotulo-seccion">Lo que ve ahora</h2>
+      ${cam.instantaneaUrl ? `<img class="camara-foto" src="${cam.instantaneaUrl}" alt="Lo que ve la cámara ahora">` : ''}
+      ${boton({ accion: 'instantanea', tipo: 'suave', ic: 'imagen',
+                texto: cam.instantaneaPedida ? 'Pidiendo la foto…' : cam.instantaneaUrl ? 'Actualizar la foto' : 'Ver foto de ahora',
+                deshabilitado: !camaraEnLinea() || !!cam.instantaneaPedida })}
+    </section>`);
+    const eventos = cam.historial.slice(0, 5);
+    if (eventos.length) {
+      partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">Últimos de la cámara</h2>
+        <div class="lista">${eventos.map((ev) => filaEvento(Object.assign({ camara: true }, ev), true)).join('')}</div>
+      </section>`);
+    }
+    partes.push(`<section class="grupo"><div class="lista">
+        <a class="fila" href="#familia">
+          <span class="fila-icono">${icono('usuarios')}</span>
+          <span class="fila-texto"><span class="fila-titulo">Familia</span><span class="fila-sub">${textoFamilia()}</span></span>
+          ${icono('derecha', 'ic--20 fila-flecha')}
+        </a>
+      </div></section>`);
+    return partes.join('');
+  }
+
+  /* ---------- Cámara de la casa: alertas, familia y teléfonos de emergencia ---------- */
+
+  const conectadoAlServidor = () => prefs.modo === 'real' && !!(cliente && cliente.connected);
+  const camaraEnLinea = () => conectadoAlServidor() && cam.conexion === 'en_linea';
+  // Una alerta pide atención si sigue activa y la PC avisó (con «solo con la alarma armada», desarmada no avisa)
+  const alertaActiva = () => !!(cam.alerta && cam.alerta.estado === 'activa' && cam.alerta.aviso);
+
+  function textoDe(datos) {
+    return typeof datos === 'string' ? datos : new TextDecoder().decode(datos);
+  }
+
+  function jsonDe(datos) {
+    try {
+      const t = textoDe(datos);
+      return t ? JSON.parse(t) : null;
+    } catch (e) { return null; }
+  }
+
+  function urlDeImagen(anterior, datos) {
+    if (anterior) URL.revokeObjectURL(anterior);
+    if (!datos || !datos.length) return null;
+    return URL.createObjectURL(new Blob([datos], { type: 'image/jpeg' }));
+  }
+
+  function bytesAClave(bytes) {
+    let s = '';
+    bytes.forEach((b) => { s += String.fromCharCode(b); });
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function textoCamara() {
+    if (prefs.modo !== 'real') return 'Demostración';
+    if (!conectadoAlServidor()) return 'Sin conexión';
+    if (cam.conexion !== 'en_linea') return cam.conexion ? 'Apagada' : 'Buscando…';
+    if (alertaActiva()) return '¡Persona desconocida!';
+    if (cam.estado && cam.estado.senal === false) return 'Sin señal de la cámara';
+    return 'Vigilando' + (cam.estado && cam.estado.noche ? ' · de noche' : '');
+  }
+
+  function textoFamilia() {
+    if (!cam.familia) return camaraEnLinea() ? 'Cargando…' : 'La PC de la cámara no está conectada';
+    const n = cam.familia.length;
+    return n ? `${n} ${n === 1 ? 'persona' : 'personas'}` : 'Nadie todavía: escanéalos';
+  }
+
+  function tituloAlerta(a) {
+    if (a.estado === 'familia') return `Era ${(a.nombres || []).join(' y ') || 'alguien de la familia'}`;
+    const n = a.personas || 1;
+    return n === 1 ? 'Persona desconocida' : `${n} personas desconocidas`;
+  }
+
+  function recibirCamara(tema, datos) {
+    switch (tema) {
+      case 'conexion': cam.conexion = textoDe(datos) || null; break;
+      case 'estado': cam.estado = jsonDe(datos); break;
+      case 'alerta': {
+        const a = jsonDe(datos);
+        cam.alerta = a && typeof a.id === 'string' ? Object.assign({ nombres: [], personas: 1 }, a) : null;
+        if (cam.alerta) avisarCamara(cam.alerta);
+        break;
+      }
+      case 'foto': cam.fotoUrl = urlDeImagen(cam.fotoUrl, datos); break;
+      case 'instantanea':
+        cam.instantaneaUrl = urlDeImagen(cam.instantaneaUrl, datos);
+        cam.instantaneaPedida = 0;
+        break;
+      case 'historial': {
+        const h = jsonDe(datos);
+        cam.historial = Array.isArray(h) ? h.filter((ev) => ev && typeof ev.e === 'string') : [];
+        break;
+      }
+      case 'familia': {
+        const f = jsonDe(datos);
+        cam.familia = Array.isArray(f) ? f.filter((p) => p && typeof p.id === 'string') : [];
+        break;
+      }
+      case 'vapid': {
+        const v = textoDe(datos);
+        if (/^[A-Za-z0-9_-]{80,}$/.test(v)) {
+          cam.vapid = v;
+          // La PC cambió de claves (o todavía no había suscripción): se vuelve a suscribir
+          if (prefs.avisosCamara && prefs.camVapidUsada !== v) suscribirAvisosCamara().catch(() => {});
+        }
+        break;
+      }
+      case 'clave': cam.clave = textoDe(datos) || null; break;
+      case 'avisos': cam.avisos = jsonDe(datos); break;
+      case 'ajustes': {
+        const a = jsonDe(datos);
+        if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares };
+        break;
+      }
+      case 'registro': recibirRegistro(jsonDe(datos)); return;
+      default: return;
+    }
+    render();
+  }
+
+  // Alerta nueva con la app abierta: vibra y la muestra (el aviso push lo manda la PC aparte)
+  function avisarCamara(a) {
+    if (a.estado !== 'activa' || !a.aviso || prefs.alertaAvisada === a.id) return;
+    prefs.alertaAvisada = a.id;
+    guardarPrefs();
+    if (Date.now() / 1000 - a.t > 600) return; // una alerta vieja que quedó guardada en el servidor
+    try { if (navigator.vibrate) navigator.vibrate([500, 200, 500, 200, 900]); } catch (e) { /* sin vibración */ }
+    const ocupado = st.vista === 'escanear' || !$('#hoja').hidden;
+    if (!ocupado && st.vista !== 'alerta') location.hash = '#alerta';
+    else if (st.vista !== 'alerta') nota('¡Persona desconocida en la cámara! Ve a Inicio → Cámara.', 'error');
+  }
+
+  function recibirContactos(texto) {
+    let c;
+    try { c = JSON.parse(texto); } catch (e) { return; }
+    if (!c || typeof c !== 'object') return;
+    prefs.contactos = {
+      casetaNombre: typeof c.casetaNombre === 'string' && c.casetaNombre.trim() ? c.casetaNombre.trim().slice(0, 40) : 'Caseta de seguridad',
+      caseta: telefonoValido(c.caseta) ? c.caseta.trim() : '',
+      emergencias: telefonoValido(c.emergencias) ? c.emergencias.trim() : '911',
+    };
+    guardarPrefs();
+    render();
+  }
+
+  const telefonoValido = (t) => typeof t === 'string' && /^\+?[\d\s().-]{3,24}$/.test(t.trim()) && /\d{3}/.test(t.replace(/\D/g, ''));
+  const marcable = (t) => String(t || '').replace(/[^\d+]/g, '');
+
+  // Los botones de llamar: la llamada la hace la persona, con un toque (una app web no puede llamar sola)
+  function botonesEmergencia() {
+    const c = prefs.contactos;
+    const caseta = marcable(c.caseta);
+    const sos = marcable(c.emergencias) || '911';
+    const llamarCaseta = caseta
+      ? `<a class="boton boton--fuerte" href="tel:${caseta}"><span>Llamar a la caseta</span><span class="boton-circulo">${icono('telefono', 'ic--20')}</span></a>`
+      : `<button type="button" class="boton boton--suave" data-accion="contactos">${icono('telefono', 'ic--20')}<span>Agregar el teléfono de la caseta</span></button>`;
+    return `<section class="emergencia" aria-label="Llamadas de emergencia">
+      ${llamarCaseta}
+      <a class="boton boton--peligro" href="tel:${sos}"><span>Llamar al ${esc(c.emergencias || '911')}</span><span class="boton-circulo">${icono('telefono', 'ic--20')}</span></a>
+    </section>`;
+  }
+
+  function vistaAlerta() {
+    const a = cam.alerta;
+    const partes = [volverInicio()];
+    if (!a) {
+      partes.push(titular('Alertas de la cámara', 'Sin alertas'));
+      partes.push(vacio('escudoCheck', 'Todo tranquilo',
+        'Si la cámara ve a alguien que no es de la familia, aquí vas a ver su foto y a quién llamar.'));
+      partes.push(botonesEmergencia());
+      return partes.join('');
+    }
+    const textos = {
+      activa: 'La cámara no la reconoce como de la familia. Puede equivocarse: mira la foto antes de llamar.',
+      vista: 'Alguien de la familia ya revisó esta alerta.',
+      familia: `La cámara lo reconoció${a.via === 'ropa' ? ' por la ropa' : ''}: no hay peligro.`,
+    };
+    partes.push(titular(tituloAlerta(a), cuando(a.t)));
+    partes.push(`<section class="alerta-cabeza alerta-cabeza--${esc(a.estado)}">
+      <span class="alerta-icono">${icono(a.estado === 'familia' ? 'escudoCheck' : 'escudoAlerta', 'ic--20')}</span>
+      <p class="alerta-texto">${textos[a.estado] || textos.activa}</p>
+    </section>`);
+    if (cam.fotoUrl) {
+      partes.push(`<img class="camara-foto" src="${cam.fotoUrl}" alt="Foto de la cámara en el momento de la alerta, con la persona marcada en rojo">`);
+    }
+    if (a.estado !== 'familia') partes.push(botonesEmergencia());
+    const mas = [];
+    if (a.estado === 'activa') mas.push(boton({ accion: 'alerta-vista', texto: 'Ya lo revisé, todo bien', tipo: 'suave', ic: 'check' }));
+    mas.push(`<a class="enlace" href="#camara">Ver la cámara ${icono('derecha', 'ic--20')}</a>`);
+    partes.push(`<section class="grupo">${mas.join('')}</section>`);
+    return partes.join('');
+  }
+
+  function filaFamiliar(p) {
+    const n = (p.color || 0) + (p.nocturna || 0) + (p.otras || 0);
+    const detalle = `${n} ${n === 1 ? 'muestra' : 'muestras'}${p.nocturna ? ` · ${p.nocturna} de noche` : ''}`;
+    const deshabilitado = camaraEnLinea() ? '' : ' disabled';
+    return `<div class="fila">
+      <span class="fila-icono">${icono('persona')}</span>
+      <span class="fila-texto"><span class="fila-titulo">${esc(p.nombre)}</span><span class="fila-sub">${detalle}</span></span>
+      <button type="button" class="fila-boton" data-accion="escanear-otra-vez" data-nombre="${esc(p.nombre)}"
+              aria-label="Escanear otra vez a ${esc(p.nombre)}"${deshabilitado}>${icono('escanear', 'ic--20')}</button>
+      <button type="button" class="fila-boton" data-accion="borrar-familiar" data-id="${esc(p.id)}" data-nombre="${esc(p.nombre)}"
+              aria-label="Borrar a ${esc(p.nombre)}"${deshabilitado}>${icono('basura', 'ic--20')}</button>
+    </div>`;
+  }
+
+  function vistaFamilia() {
+    const partes = [volverInicio(), titular('Familia', 'Por ellos la cámara no avisa')];
+    if (prefs.modo !== 'real') {
+      partes.push(vacio('usuarios', 'Conecta tu alarma', 'La familia se guarda en la PC que mira la cámara. Primero conecta tu alarma en Ajustes.'));
+      return partes.join('');
+    }
+    if (!camaraEnLinea()) {
+      partes.push(aviso('wifiOff', 'La PC de la cámara no está conectada', 'Para escanear o borrar a alguien, la PC de la casa tiene que estar encendida y vigilando.'));
+    }
+    const f = cam.familia;
+    if (f && f.length) {
+      partes.push(`<section class="grupo">
+        <div class="lista">${f.map(filaFamiliar).join('')}</div>
+        <p class="ayuda-lista">Si la cámara no reconoce a alguien, escanéalo otra vez: con lentes, con gorra o con otra luz. De noche la cámara ve en blanco y negro y reconoce peor.</p>
+      </section>`);
+    } else if (f) {
+      partes.push(vacio('usuarios', 'Todavía no hay nadie',
+        'Escanea la cara de cada persona de la casa con este celular. Así la cámara sabe quién es de la familia y solo avisa por desconocidos.'));
+    }
+    partes.push(`<div class="acciones">${boton({ accion: 'agregar-familiar', texto: 'Escanear a un familiar', tipo: 'fuerte', ic: 'escanear', deshabilitado: !camaraEnLinea() })}</div>`);
+    partes.push('<p class="pie">Las fotos del escaneo viajan cifradas hasta la PC de tu casa y no se guardan: solo quedan los rasgos de la cara.</p>');
+    return partes.join('');
+  }
+
+  /* ---------- Escanear una cara con la cámara del celular ----------
+     La app manda cuadros (JPEG) cifrados de punta a punta a la PC de la casa; la PC busca la cara, decide si sirve
+     como muestra y contesta cada cuadro con el avance. Cifrado: ECDH P-256 con la clave de la PC (camara/clave),
+     HKDF-SHA256 con la sesión como sal, y AES-GCM. Paquete: [8 sesión][4 n.º de cuadro][12 IV][cifrado]. */
+
+  const MUESTRAS_ESCANEO = 30;
+  const escaner = {
+    sesion: '', nombre: '', reemplazar: false,
+    estado: '',          // preparando · esperando_pc · capturando · guardando · listo · cancelado · error
+    codigo: '', n: 0, total: MUESTRAS_ESCANEO, error: '',
+    stream: null, frente: true, aes: null, seq: 0, esperando: 0, timer: null,
+  };
+  const lienzoEscaner = document.createElement('canvas');
+
+  const TEXTOS_ESCANER = {
+    empezo: 'Mira a la cámara del celular.',
+    sin_cara: 'No se ve ninguna cara. Pon la cara dentro del óvalo.',
+    varias: 'Hay más de una cara: que solo salga la persona que estás escaneando.',
+    lejos: 'Acerca un poco más el celular a la cara.',
+    gira: 'Gira la cabeza despacio: a un lado, al otro, arriba y abajo.',
+    muestra: 'Gira la cabeza despacio: a un lado, al otro, arriba y abajo.',
+    otra_persona: 'Esa cara no coincide con las anteriores. Escanea a una sola persona.',
+  };
+
+  const escaneando = () => ['preparando', 'esperando_pc', 'capturando', 'guardando'].includes(escaner.estado);
+
+  function idSesion() {
+    const letras = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => letras[b % 36]).join('');
+  }
+
+  function porQueNoSePuedeEscanear() {
+    if (!window.isSecureContext || !window.crypto || !crypto.subtle) return 'Abre BloK desde la app instalada para escanear.';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'Este navegador no deja usar la cámara.';
+    if (!camaraEnLinea()) return 'La PC de la cámara no está conectada.';
+    if (!cam.clave) return 'La PC de la cámara todavía no está lista. Espera unos segundos.';
+    return '';
+  }
+
+  function cerrarCamaraCelular() {
+    if (escaner.stream) escaner.stream.getTracks().forEach((t) => t.stop());
+    escaner.stream = null;
+    const v = $('#escanerVideo');
+    if (v) v.srcObject = null;
+  }
+
+  async function abrirCamaraCelular() {
+    cerrarCamaraCelular();
+    escaner.stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: escaner.frente ? 'user' : 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+    });
+    montarEscaner();
+  }
+
+  function montarEscaner() {
+    const v = $('#escanerVideo');
+    if (v && escaner.stream && v.srcObject !== escaner.stream) {
+      v.srcObject = escaner.stream;
+      v.play().catch(() => {});
+    }
+  }
+
+  function fallarEscaneo(texto) {
+    clearTimeout(escaner.timer);
+    escaner.estado = 'error';
+    escaner.error = texto;
+    cerrarCamaraCelular();
+    render();
+  }
+
+  async function empezarEscaneo(nombre, reemplazar) {
+    const motivo = porQueNoSePuedeEscanear();
+    if (motivo) { nota(motivo, 'error'); return; }
+    cancelarEscaneo();
+    Object.assign(escaner, { sesion: idSesion(), nombre, reemplazar: !!reemplazar, estado: 'preparando', codigo: '',
+      n: 0, total: MUESTRAS_ESCANEO, error: '', aes: null, seq: 0, esperando: 0 });
+    const sesion = escaner.sesion;
+    if (location.hash !== '#escanear') location.hash = '#escanear';
+    else render();
+    try {
+      // La clave de esta sesión: solo la PC de la casa puede calcular la misma
+      const par = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+      const pc = await crypto.subtle.importKey('raw', claveABytes(cam.clave), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+      const secreto = await crypto.subtle.deriveBits({ name: 'ECDH', public: pc }, par.privateKey, 256);
+      const hkdf = await crypto.subtle.importKey('raw', secreto, 'HKDF', false, ['deriveKey']);
+      const aes = await crypto.subtle.deriveKey(
+        { name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode(sesion), info: new TextEncoder().encode('blok-registro-v1') },
+        hkdf, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+      const publica = new Uint8Array(await crypto.subtle.exportKey('raw', par.publicKey));
+      await abrirCamaraCelular();
+      if (escaner.sesion !== sesion || escaner.estado !== 'preparando') { cerrarCamaraCelular(); return; } // canceló
+      escaner.aes = aes;
+      escaner.estado = 'esperando_pc';
+      cliente.publish(base() + 'camara/registro/cmd', JSON.stringify({
+        accion: 'empezar', sesion, nombre, clave: bytesAClave(publica), reemplazar: escaner.reemplazar,
+      }), { qos: 1 });
+      escaner.timer = setTimeout(() => {
+        if (escaner.sesion === sesion && escaner.estado === 'esperando_pc') {
+          fallarEscaneo('La PC de la cámara no respondió. Revisa que esté encendida y vigilando.');
+        }
+      }, 12000);
+      render();
+    } catch (e) {
+      if (escaner.sesion !== sesion) return;
+      fallarEscaneo(e && e.name === 'NotAllowedError'
+        ? 'No diste permiso para usar la cámara. Actívalo en los ajustes del teléfono, en BloK o en Safari.'
+        : 'No se pudo abrir la cámara del celular.');
+    }
+  }
+
+  async function enviarCuadro() {
+    if (escaner.estado !== 'capturando' || escaner.esperando || !escaner.aes) return;
+    const v = $('#escanerVideo');
+    if (!v || v.readyState < 2 || !v.videoWidth || !cliente || !cliente.connected) {
+      setTimeout(enviarCuadro, 300);
+      return;
+    }
+    escaner.esperando = Date.now();
+    const sesion = escaner.sesion;
+    const escala = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
+    lienzoEscaner.width = Math.round(v.videoWidth * escala);
+    lienzoEscaner.height = Math.round(v.videoHeight * escala);
+    lienzoEscaner.getContext('2d').drawImage(v, 0, 0, lienzoEscaner.width, lienzoEscaner.height);
+    const foto = await new Promise((ok) => lienzoEscaner.toBlob(ok, 'image/jpeg', 0.8));
+    if (!foto || escaner.sesion !== sesion || escaner.estado !== 'capturando') { escaner.esperando = 0; return; }
+    const seq = ++escaner.seq;
+    const cabeza = new Uint8Array(12);
+    cabeza.set(new TextEncoder().encode(sesion), 0);
+    new DataView(cabeza.buffer).setUint32(8, seq);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cifrado = new Uint8Array(await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: cabeza }, escaner.aes, await foto.arrayBuffer()));
+    const paquete = new Uint8Array(24 + cifrado.length);
+    paquete.set(cabeza, 0);
+    paquete.set(iv, 12);
+    paquete.set(cifrado, 24);
+    cliente.publish(base() + 'camara/registro/foto', paquete, { qos: 0 });
+    // Si la respuesta se pierde, a los 3 s se manda otro cuadro
+    setTimeout(() => {
+      if (escaner.sesion === sesion && escaner.seq === seq && escaner.esperando) {
+        escaner.esperando = 0;
+        enviarCuadro();
+      }
+    }, 3000);
+  }
+
+  function recibirRegistro(r) {
+    if (!r || r.sesion !== escaner.sesion || !escaneando()) return;
+    clearTimeout(escaner.timer);
+    escaner.n = r.n || 0;
+    escaner.total = r.total || escaner.total;
+    if (r.estado === 'listo') {
+      escaner.estado = 'listo';
+      cerrarCamaraCelular();
+      try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* sin vibración */ }
+    } else if (r.estado === 'cancelado') {
+      escaner.estado = 'cancelado';
+      cerrarCamaraCelular();
+    } else if (r.estado === 'error') {
+      fallarEscaneo(r.codigo === 'nombre' ? 'Ese nombre no sirve: escribe un nombre con letras.' : 'La PC no pudo hacer el escaneo.');
+      return;
+    } else if (escaner.estado === 'esperando_pc') {
+      escaner.estado = 'capturando';
+      enviarCuadro();
+    } else if (r.seq && r.seq === escaner.seq) {
+      escaner.esperando = 0;
+      escaner.codigo = r.codigo || '';
+      if (r.codigo === 'muestra') { try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) { /* nada */ } }
+      setTimeout(enviarCuadro, 120);
+    }
+    render();
+  }
+
+  function cancelarEscaneo() {
+    clearTimeout(escaner.timer);
+    if (escaneando() && escaner.sesion && cliente && cliente.connected) {
+      cliente.publish(base() + 'camara/registro/cmd', JSON.stringify({ accion: 'cancelar', sesion: escaner.sesion }), { qos: 1 });
+    }
+    if (escaneando()) escaner.estado = 'cancelado';
+    cerrarCamaraCelular();
+  }
+
+  function vistaEscanear() {
+    const e = escaner;
+    const partes = [`<a class="volver" href="#familia">${icono('derecha')}<span>Familia</span></a>`];
+    if (e.estado === 'listo') {
+      partes.push(titular(`${e.nombre} ya está en la familia`, `${e.n} muestras de su cara`));
+      partes.push(vacio('escudoCheck', 'Listo',
+        'Desde ahora la cámara lo reconoce y no avisa por él. Si alguna vez no lo reconoce, escanéalo otra vez con otra luz.'));
+      partes.push(`<div class="acciones">${boton({ accion: 'agregar-familiar', texto: 'Escanear a otra persona', tipo: 'fuerte', ic: 'escanear' })}</div>`);
+      return partes.join('');
+    }
+    if (!escaneando()) {
+      partes.push(titular('Escanear', ''));
+      partes.push(vacio('escanear', e.estado === 'error' ? 'No se pudo escanear' : 'Escaneo cancelado',
+        esc(e.error || 'No se guardó nada.')));
+      partes.push(`<div class="acciones">${boton({ accion: 'agregar-familiar', texto: 'Escanear a un familiar', tipo: 'fuerte', ic: 'escanear', deshabilitado: !camaraEnLinea() })}</div>`);
+      return partes.join('');
+    }
+    const texto = e.estado === 'preparando' ? 'Abriendo la cámara…'
+      : e.estado === 'esperando_pc' ? 'Conectando con la PC de la casa…'
+      : e.estado === 'guardando' ? 'Guardando…'
+      : TEXTOS_ESCANER[e.codigo] || TEXTOS_ESCANER.empezo;
+    const bien = e.codigo === 'muestra' || e.codigo === 'gira';
+    partes.push(titular(`Escaneando a ${e.nombre}`, 'El celular frente a su cara, a unos 40 cm, con buena luz'));
+    // La instrucción va arriba del video: así se lee sin tener que bajar mientras se sostiene el celular
+    partes.push(`<section class="escaner">
+      <p class="escaner-texto" role="status">${esc(texto)}<span class="escaner-cuenta">${e.n} de ${e.total}</span></p>
+      <div class="progreso" role="progressbar" aria-label="Muestras de la cara" aria-valuemin="0" aria-valuemax="${e.total}" aria-valuenow="${e.n}">
+        <span class="progreso-barra" style="width: ${Math.round((100 * e.n) / e.total)}%"></span>
+      </div>
+      <div class="escaner-marco${e.frente ? ' escaner-marco--espejo' : ''}">
+        <video id="escanerVideo" class="escaner-video" muted playsinline autoplay></video>
+        <span class="escaner-ovalo${bien ? ' escaner-ovalo--bien' : ''}" aria-hidden="true"></span>
+      </div>
+      <div class="escaner-botones">
+        ${e.n >= 10 ? boton({ accion: 'escaner-terminar', texto: 'Guardar ya', tipo: 'fuerte', ic: 'check', deshabilitado: e.estado === 'guardando' }) : ''}
+        ${boton({ accion: 'escaner-girar', texto: e.frente ? 'Usar la cámara de atrás' : 'Usar la cámara de adelante', tipo: 'suave', ic: 'reiniciar' })}
+        <button type="button" class="enlace" data-accion="escaner-cancelar">Cancelar</button>
+      </div>
+    </section>`);
+    return partes.join('');
+  }
+
+  /* ---------- Avisos push de la cámara ----------
+     Los de la alarma los firma el ESP32 con su propia clave; los de la cámara, la PC con la suya. Como cada
+     suscripción push va atada a una sola clave, los de la cámara usan un segundo service worker (sw-camara.js,
+     alcance ./camara/) con su propia suscripción. */
+
+  async function registroCamara() {
+    const reg = await navigator.serviceWorker.register('sw-camara.js', { scope: './camara/' });
+    if (reg.active) return reg;
+    const w = reg.installing || reg.waiting;
+    await new Promise((ok) => {
+      if (!w) { ok(); return; }
+      w.addEventListener('statechange', () => { if (w.state === 'activated') ok(); });
+      setTimeout(ok, 5000);
+    });
+    return reg;
+  }
+
+  async function suscribirAvisosCamara() {
+    if (!cam.vapid) throw new Error('La PC de la cámara todavía no mandó su clave.');
+    const reg = await registroCamara();
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && prefs.camVapidUsada && prefs.camVapidUsada !== cam.vapid) {
+      if (cliente && cliente.connected) cliente.publish(base() + 'camara/push/baja', sub.endpoint, { qos: 1 });
+      await sub.unsubscribe();
+      sub = null;
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: claveABytes(cam.vapid) });
+    prefs.camVapidUsada = cam.vapid;
+    prefs.camSuscripcion = JSON.stringify(sub.toJSON());
+    guardarPrefs();
+    registrarTelefonoCamara(cliente);
+  }
+
+  async function desactivarAvisosCamara() {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration('./camara/');
+      const sub = reg && await reg.pushManager.getSubscription();
+      if (sub) {
+        if (cliente && cliente.connected) cliente.publish(base() + 'camara/push/baja', sub.endpoint, { qos: 1 });
+        await sub.unsubscribe();
+      }
+    } catch (e) { /* ya no estaba suscrito */ }
+    prefs.camSuscripcion = '';
+  }
+
+  // En cada conexión: si la PC lo olvidó (o es otra PC), lo vuelve a anotar
+  function registrarTelefonoCamara(c) {
+    if (prefs.modo !== 'real' || !prefs.avisosCamara || !prefs.camSuscripcion || !c || !c.connected) return;
+    c.publish(base() + 'camara/push/alta', prefs.camSuscripcion, { qos: 1 });
+  }
+
+  function publicarAjustesCamara() {
+    if (cliente && cliente.connected) {
+      cliente.publish(base() + 'camara/ajustes', JSON.stringify(cam.ajustes), { qos: 1, retain: true });
+      return true;
+    }
+    return false;
+  }
+
+  function seccionEmergencias() {
+    const c = prefs.contactos;
+    return `<section class="grupo">
+        <h2 class="rotulo-seccion">Emergencias</h2>
+        <div class="lista">
+          <button type="button" class="fila" data-accion="contactos">
+            <span class="fila-icono">${icono('telefono')}</span>
+            <span class="fila-texto"><span class="fila-titulo">${esc(c.casetaNombre || 'Caseta de seguridad')}</span><span class="fila-sub">${c.caseta ? esc(c.caseta) : 'Sin agregar'}</span></span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </button>
+          <button type="button" class="fila" data-accion="contactos">
+            <span class="fila-icono fila-icono--peligro">${icono('telefono')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Emergencias</span><span class="fila-sub">${esc(c.emergencias || '911')}</span></span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </button>
+        </div>
+        <p class="ayuda-lista">Cuando la alarma suena o la cámara ve a un desconocido, la app te muestra un botón para llamar a cada uno con un toque.${prefs.modo === 'real' ? ' Se comparten con tu familia.' : ''}</p>
+      </section>`;
+  }
+
+  function seccionCamara() {
+    if (prefs.modo !== 'real') return '';
+    const deshabilitado = camaraEnLinea() ? '' : ' disabled';
+    const av = cam.avisos;
+    let ayuda = 'La cámara solo avisa por personas que no reconoce como de la familia.';
+    if (!camaraEnLinea()) ayuda = 'La PC que mira la cámara no está conectada: estos ajustes se pueden cambiar cuando lo esté.';
+    else if (prefs.avisosCamara && av) {
+      ayuda = `La cámara avisa a ${av.telefonos} ${av.telefonos === 1 ? 'teléfono' : 'teléfonos'}.`
+        + (av.ultimo === 201 ? ' El último aviso se entregó bien.'
+          : av.ultimo ? ` El último aviso no se entregó (código ${av.ultimo}).` : '');
+    }
+    const opciones = [
+      { valor: 'siempre', titulo: 'Siempre', texto: 'De día y de noche, esté como esté la alarma.' },
+      { valor: 'armada', titulo: 'Solo con la alarma armada', texto: 'Desarmada, la cámara lo anota en el historial pero no avisa.' },
+    ].map((o) => `
+          <label class="fila" for="avisar-${o.valor}">
+            <span class="fila-texto"><span class="fila-titulo">${o.titulo}</span><span class="fila-sub">${o.texto}</span></span>
+            <input type="radio" class="opcion" name="avisar" id="avisar-${o.valor}" value="${o.valor}"${cam.ajustes.avisar === o.valor ? ' checked' : ''}${deshabilitado}>
+          </label>`).join('');
+    return `<section class="grupo">
+        <h2 class="rotulo-seccion">Cámara</h2>
+        <div class="lista">
+          <a class="fila" href="#familia">
+            <span class="fila-icono">${icono('usuarios')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Familia</span><span class="fila-sub">${textoFamilia()}</span></span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </a>
+          <label class="fila" for="swAvisosCamara">
+            <span class="fila-icono">${icono('campana')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Avisos de la cámara</span><span class="fila-sub">${prefs.avisosCamara ? 'Te llegan aunque la app esté cerrada' : 'Para enterarte si ve a un desconocido'}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swAvisosCamara"${prefs.avisosCamara ? ' checked' : ''}${deshabilitado}>
+          </label>
+        </div>
+        <div class="lista" role="radiogroup" aria-label="Cuándo avisa la cámara">${opciones}
+        </div>
+        <div class="lista">
+          <label class="fila" for="swFamiliares">
+            <span class="fila-texto"><span class="fila-titulo">Avisar cuando llega alguien de la familia</span><span class="fila-sub">Por ejemplo: «Faby está en casa».</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swFamiliares"${cam.ajustes.familiares ? ' checked' : ''}${deshabilitado}>
+          </label>
+        </div>
+        <p class="ayuda-lista">${ayuda}</p>
+      </section>`;
+  }
+
+  function hojaContactos() {
+    const c = prefs.contactos;
+    abrirHoja('Teléfonos de emergencia', `<form class="formulario" id="formContactos" novalidate>
+      <p class="hoja-texto">Aparecen como botones para llamar cuando suena la alarma o la cámara ve a un desconocido.${prefs.modo === 'real' ? ' Toda tu familia los va a ver.' : ''}</p>
+      <div class="campo">
+        <label for="inCasetaNombre">Nombre</label>
+        <input id="inCasetaNombre" name="casetaNombre" maxlength="40" autocomplete="off" value="${esc(c.casetaNombre || 'Caseta de seguridad')}">
+      </div>
+      <div class="campo">
+        <label for="inCaseta">Teléfono de la caseta</label>
+        <input id="inCaseta" name="caseta" type="tel" inputmode="tel" autocomplete="off" placeholder="2222-3333"
+               value="${esc(c.caseta || '')}" aria-describedby="errCaseta">
+        <p class="campo-error" id="errCaseta" hidden></p>
+      </div>
+      <div class="campo">
+        <label for="inEmergencias">Número de emergencias</label>
+        <input id="inEmergencias" name="emergencias" type="tel" inputmode="tel" autocomplete="off"
+               value="${esc(c.emergencias || '911')}" aria-describedby="ayEmergencias errEmergencias">
+        <p class="campo-ayuda" id="ayEmergencias">En Honduras es el 911.</p>
+        <p class="campo-error" id="errEmergencias" hidden></p>
+      </div>
+      <div class="formulario-botones">
+        <button type="submit" class="boton boton--fuerte"><span>Guardar teléfonos</span><span class="boton-circulo">${icono('adelante', 'ic--20')}</span></button>
+      </div>
+    </form>`);
+  }
+
+  function hojaFamiliar() {
+    abrirHoja('Escanear a un familiar', `<form class="formulario" id="formFamiliar" novalidate>
+      <p class="hoja-texto">Con la cámara de este celular. Tarda menos de un minuto: la persona mira al celular y gira la cabeza despacio.</p>
+      <div class="campo">
+        <label for="inFamiliar">Nombre</label>
+        <input id="inFamiliar" name="nombre" maxlength="30" autocomplete="off" autocapitalize="words" aria-describedby="ayFamiliar errFamiliar">
+        <p class="campo-ayuda" id="ayFamiliar">Así va a aparecer en los avisos: «Era Faby».</p>
+        <p class="campo-error" id="errFamiliar" hidden></p>
+      </div>
+      <div class="formulario-botones">
+        <button type="submit" class="boton boton--fuerte"><span>Empezar a escanear</span><span class="boton-circulo">${icono('escanear', 'ic--20')}</span></button>
+      </div>
+    </form>`);
+  }
+
+  function hojaBorrarFamiliar(id, nombre) {
+    abrirHoja(`¿Borrar a ${esc(nombre)}?`, `<div class="formulario">
+      <p class="hoja-texto">La cámara ya no lo va a reconocer y va a avisar si lo ve, como con cualquier desconocido. Se puede volver a escanear cuando quieras.</p>
+      <div class="formulario-botones">
+        <button type="button" class="boton boton--peligro" data-accion="confirmar-borrar" data-id="${esc(id)}" data-nombre="${esc(nombre)}"><span>Borrar a ${esc(nombre)}</span><span class="boton-circulo">${icono('basura', 'ic--20')}</span></button>
+        <button type="button" class="boton boton--suave" data-accion="cerrar-hoja">No, dejarlo</button>
+      </div>
+    </div>`);
   }
 
   function pararCamara() {
@@ -1081,6 +1799,7 @@
 
     if (a) {
       partes.push(`<div class="principal">${heroe(a)}${acciones(a)}</div>`);
+      if (a.estado === 'alarma') partes.push(botonesEmergencia());
     } else if (real) {
       partes.push(vacio('escudo', 'Esperando a tu alarma', 'Cuando la alarma se conecte, aquí vas a ver si está vigilando.'));
     }
@@ -1092,8 +1811,8 @@
   }
 
   function vistaHistorial() {
-    const h = st.historial;
-    const cabeza = titular('Historial', 'Lo que ha pasado con tu alarma');
+    const h = todosLosEventos();
+    const cabeza = titular('Historial', 'Lo que ha pasado con tu alarma y tu cámara');
     if (!h.length) {
       const sinAlarma = prefs.modo === 'real' && st.conexion !== 'en_linea';
       return cabeza + vacio('historial', 'Todavía no hay eventos',
@@ -1114,7 +1833,7 @@
 
     const pie = prefs.modo === 'demo'
       ? 'Datos de ejemplo del modo demostración.'
-      : 'La alarma guarda sus últimos 15 eventos.';
+      : 'La alarma guarda sus últimos 15 eventos y la cámara, los últimos 30.';
 
     return cabeza + grupos.map((g) => `<section class="grupo">
         <h2 class="rotulo-seccion">${esc(g.dia)}</h2>
@@ -1273,6 +1992,10 @@
         ${ayudaAvisos ? `<p class="ayuda-lista">${ayudaAvisos}</p>` : ''}
         ${conPush ? boton({ accion: 'aviso-prueba', texto: 'Mandarme un aviso de prueba', tipo: 'suave', ic: 'campana', deshabilitado: !!st.pendiente }) : ''}
       </section>
+
+      ${seccionEmergencias()}
+
+      ${seccionCamara()}
 
       ${seccionSirena()}
 
@@ -1522,8 +2245,8 @@
     pintar($('#chip'), `<span class="chip-cuerpo"><span class="punto ${clase}"></span>${texto}</span><span class="sr">. Toca para cambiar la conexión</span>`);
 
     const sonando = !!(st.alarma && st.alarma.estado === 'alarma');
-    document.title = sonando ? '¡Alarma! · BloK' : 'BloK';
-    $('#insigniaInicio').hidden = !sonando;
+    document.title = sonando ? '¡Alarma! · BloK' : alertaActiva() ? '¡Desconocido! · BloK' : 'BloK';
+    $('#insigniaInicio').hidden = !sonando && !alertaActiva();
     const pestana = HIJAS.includes(st.vista) ? 'inicio' : st.vista;
     document.querySelectorAll('.pestana').forEach((p) => {
       if (p.dataset.vista === pestana) p.setAttribute('aria-current', 'page');
@@ -1536,6 +2259,9 @@
       st.vista === 'ajustes' ? vistaAjustes() :
       st.vista === 'alarma' ? vistaAlarma() :
       st.vista === 'camara' ? vistaCamara() :
+      st.vista === 'alerta' ? vistaAlerta() :
+      st.vista === 'familia' ? vistaFamilia() :
+      st.vista === 'escanear' ? vistaEscanear() :
       vistaInicio();
     const c = $('#contenido');
 
@@ -1554,8 +2280,10 @@
         requestAnimationFrame(() => requestAnimationFrame(() => $('#indicador').classList.add('listo')));
       }
     }
-    if (st.vista === 'camara') montarCamara();
+    if (st.vista === 'camara' && videoEnCasa()) montarCamara();
     else pararCamara();
+    if (st.vista === 'escanear') montarEscaner();
+    else if (escaneando()) cancelarEscaneo(); // salió de la pantalla a medio escanear: no se guarda nada
   }
 
   // Cada número nuevo de la cuenta regresiva entra desde abajo
@@ -1646,6 +2374,65 @@
         demo.reiniciar();
         demo.publicar();
         nota('La demostración volvió a empezar.');
+        break;
+      case 'contactos':
+        hojaContactos();
+        break;
+      case 'alerta-vista':
+        if (cam.alerta && cliente && cliente.connected) {
+          cliente.publish(base() + 'camara/cmd', 'vista:' + cam.alerta.id, { qos: 1 });
+          nota('Listo: la alerta queda como revisada para toda la familia.');
+        } else {
+          nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
+        }
+        break;
+      case 'instantanea':
+        if (camaraEnLinea()) {
+          cliente.publish(base() + 'camara/cmd', 'instantanea', { qos: 1 });
+          cam.instantaneaPedida = Date.now();
+          setTimeout(() => {
+            if (cam.instantaneaPedida && Date.now() - cam.instantaneaPedida >= 8000) {
+              cam.instantaneaPedida = 0;
+              nota('La cámara no mandó la foto. Inténtalo otra vez.', 'error');
+              render();
+            }
+          }, 8000);
+          render();
+        }
+        break;
+      case 'agregar-familiar': {
+        const motivo = porQueNoSePuedeEscanear();
+        if (motivo) nota(motivo, 'error');
+        else hojaFamiliar();
+        break;
+      }
+      case 'escanear-otra-vez':
+        empezarEscaneo(el.dataset.nombre, false);
+        break;
+      case 'borrar-familiar':
+        hojaBorrarFamiliar(el.dataset.id, el.dataset.nombre);
+        break;
+      case 'confirmar-borrar':
+        if (cliente && cliente.connected) {
+          cliente.publish(base() + 'camara/registro/cmd', JSON.stringify({ accion: 'borrar', id: el.dataset.id }), { qos: 1 });
+          nota(`${el.dataset.nombre} ya no está en la familia.`);
+        }
+        cerrarHoja();
+        break;
+      case 'escaner-girar':
+        escaner.frente = !escaner.frente;
+        abrirCamaraCelular().then(render).catch(() => fallarEscaneo('No se pudo cambiar de cámara.'));
+        break;
+      case 'escaner-terminar':
+        if (escaner.estado === 'capturando' && cliente && cliente.connected) {
+          cliente.publish(base() + 'camara/registro/cmd', JSON.stringify({ accion: 'guardar', sesion: escaner.sesion }), { qos: 1 });
+          escaner.estado = 'guardando';
+          render();
+        }
+        break;
+      case 'escaner-cancelar':
+        cancelarEscaneo();
+        location.hash = '#familia';
         break;
     }
   });
@@ -1827,6 +2614,43 @@
       conectar();
       nota(`Conectando con «${codigo}»…`);
     }
+
+    if (f.id === 'formContactos') {
+      const inCaseta = f.elements.caseta;
+      const inSos = f.elements.emergencias;
+      const caseta = inCaseta.value.trim();
+      const sos = inSos.value.trim() || '911';
+      const okCaseta = !caseta || telefonoValido(caseta);
+      const okSos = telefonoValido(sos);
+      marcarError(inCaseta, 'errCaseta', okCaseta ? '' : 'Escribe solo el número, por ejemplo 2222-3333 o +504 2222-3333.');
+      marcarError(inSos, 'errEmergencias', okSos ? '' : 'Escribe un número válido, por ejemplo 911.');
+      if (!okCaseta || !okSos) {
+        (okCaseta ? inSos : inCaseta).focus();
+        return;
+      }
+      prefs.contactos = { casetaNombre: f.elements.casetaNombre.value.trim() || 'Caseta de seguridad', caseta, emergencias: sos };
+      // Retenido en el servidor: el resto de la familia (y quien instale la app después) recibe los mismos números
+      const compartido = prefs.modo === 'real' && !!(cliente && cliente.connected);
+      if (compartido) cliente.publish(base() + 'contactos', JSON.stringify(prefs.contactos), { qos: 1, retain: true });
+      prefs.contactosPendientes = prefs.modo === 'real' && !compartido;
+      guardarPrefs();
+      cerrarHoja();
+      render();
+      nota(prefs.contactosPendientes ? 'Guardados en este teléfono. Se compartirán con tu familia al volver la conexión.' : 'Teléfonos guardados.');
+    }
+
+    if (f.id === 'formFamiliar') {
+      const input = f.elements.nombre;
+      const nombre = input.value.trim().replace(/\s+/g, ' ');
+      if (!/[\p{L}\d]/u.test(nombre)) {
+        marcarError(input, 'errFamiliar', 'Escribe su nombre.');
+        input.focus();
+        return;
+      }
+      const ya = (cam.familia || []).find((p) => p.nombre.toLowerCase() === nombre.toLowerCase());
+      cerrarHoja(true);
+      empezarEscaneo(ya ? ya.nombre : nombre, false); // si ya existe, se le añaden muestras
+    }
   });
 
   document.addEventListener('change', async (e) => {
@@ -1846,6 +2670,54 @@
     if (e.target.id === 'swDoble') {
       enviar('doble:' + (e.target.checked ? '1' : '0'));
       nota(e.target.checked ? 'Doble confirmación activada: suena con el sensor de calor y el radar.' : 'Doble confirmación apagada: suena solo con el sensor de calor.');
+      return;
+    }
+
+    if (e.target.name === 'avisar' || e.target.id === 'swFamiliares') {
+      if (e.target.name === 'avisar') cam.ajustes.avisar = e.target.value;
+      else cam.ajustes.familiares = e.target.checked;
+      if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
+      else nota(e.target.name === 'avisar'
+        ? (e.target.value === 'armada' ? 'La cámara va a avisar solo con la alarma armada.' : 'La cámara va a avisar siempre.')
+        : (e.target.checked ? 'Te va a avisar cuando llegue alguien de la familia.' : 'Ya no avisa cuando llega alguien de la familia.'));
+      render();
+      return;
+    }
+
+    if (e.target.id === 'swAvisosCamara') {
+      if (!e.target.checked) {
+        await desactivarAvisosCamara();
+        prefs.avisosCamara = false;
+        guardarPrefs();
+        render();
+        return;
+      }
+      if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
+        e.target.checked = false;
+        nota(esIOS()
+          ? 'En iPhone, primero agrega la app a la pantalla de inicio. Después activa los avisos desde ahí.'
+          : 'Este navegador no permite avisos.', 'error');
+        return;
+      }
+      let permiso = Notification.permission;
+      if (permiso === 'default') {
+        try { permiso = await Notification.requestPermission(); } catch (err) { permiso = 'denied'; }
+      }
+      if (permiso !== 'granted') {
+        e.target.checked = false;
+        nota('El teléfono no dio permiso para avisos. Puedes activarlo en los ajustes del teléfono.', 'error');
+        return;
+      }
+      try {
+        prefs.avisosCamara = true;
+        await suscribirAvisosCamara();
+        nota('Listo: la cámara te va a avisar aunque la app esté cerrada.');
+      } catch (err) {
+        prefs.avisosCamara = false;
+        nota('No se pudieron activar los avisos de la cámara en este teléfono. Inténtalo otra vez.', 'error');
+      }
+      guardarPrefs();
+      render();
       return;
     }
 
@@ -1956,5 +2828,13 @@
         'Notification' in window && Notification.permission === 'granted') {
       suscribirAvisos().catch(() => { /* se reintenta la próxima vez que se abra */ });
     }
+    // Los avisos de la cámara se renuevan cuando la PC manda su clave (tema camara/vapid, en recibirCamara)
+
+    // Tocar un aviso de la cámara con la app ya abierta: el service worker pide ir a la alerta
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      const ir = e.data && e.data.ir;
+      if (typeof ir === 'string' && (VISTAS.includes(ir) || HIJAS.includes(ir))) location.hash = '#' + ir;
+    });
+    if (navigator.serviceWorker.startMessages) navigator.serviceWorker.startMessages();
   }
 })();
