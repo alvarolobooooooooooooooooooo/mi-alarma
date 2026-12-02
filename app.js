@@ -1004,6 +1004,7 @@
       case 'vista': return { titulo: 'Persona desconocida · revisada', icono: 'persona', tono: '' };
       case 'era_familia': return { titulo: `Cámara: era ${nombres || 'alguien de la familia'}`, icono: 'escudoCheck', tono: 'ok' };
       case 'familia': return { titulo: `${ev.nombre || 'Alguien de la familia'} llegó`, icono: 'casa', tono: '' };
+      case 'faceid': return { titulo: `${ev.nombre || 'Alguien'} la desactivó con Face ID`, icono: 'escanear', tono: 'ok' };
       default: return { titulo: ev.e, icono: 'camara', tono: '' };
     }
   }
@@ -1213,7 +1214,6 @@
       recibirPerfil(tema.slice(7), datos);
       return;
     }
-    let reconocio = false; // el modelo reconoció la cara mientras esperaba o sonaba: golpe verde, como Face ID
     const urgenteAntes = alertaActiva() || sirenaSonando();
     const golpe = () => { if (!urgenteAntes && (alertaActiva() || sirenaSonando())) golpeAlarma(); };
     switch (tema) {
@@ -1222,14 +1222,6 @@
         const antes = sirenaCamara();
         cam.estado = jsonDe(datos);
         if (sirenaCamara() === 'aviso' && antes !== 'aviso') irAlAviso();
-        // La cámara lo reconoció mientras esperaba o sonaba: se dice quién y queda desactivada
-        if (sirenaCamara() === 'familia' && (antes === 'aviso' || antes === 'alarma')) {
-          reconocio = true;
-          const quien = cam.estado && typeof cam.estado.quien === 'string' ? cam.estado.quien : '';
-          try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* sin vibración */ }
-          nota(quien ? `Te reconoció, ${quien}: sirena y alertas en pausa hasta que no quede nadie.`
-            : 'Reconoció a alguien de la familia: sirena y alertas en pausa hasta que no quede nadie.');
-        }
         break;
       }
       case 'alerta': {
@@ -1278,17 +1270,107 @@
     }
     render();
     golpe(); // al pasar a desconocido o sirena, el centro del radar da un golpe (como la alarma)
-    if (reconocio) golpeAlarma(); // y al reconocer la cara, el centro (ya verde) da el suyo
   }
 
-  // La cámara vio a alguien y espera una cara de la familia: con la app abierta, se va a esa pantalla («¿Eres tú?»),
-  // donde se ve si el modelo reconoce la cara y se desactiva sola (pedido del usuario)
+  // La cámara vio a alguien y espera una cara de la familia: con la app abierta, se va a esa pantalla, donde se
+  // puede desactivar con Face ID antes de que suene (pedido del usuario)
   function irAlAviso() {
     const hasta = (cam.estado && cam.estado.hasta) || 0;
     if (!hasta || hasta * 1000 < Date.now()) return; // un aviso viejo que quedó guardado en el servidor
     if (document.visibilityState !== 'visible' || st.vista === 'escanear' || !$('#hoja').hidden) return;
     try { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); } catch (e) { /* sin vibración */ }
     if (st.vista !== 'alerta') location.hash = '#alerta';
+  }
+
+  /*
+    Face ID: el iPhone verifica que es el dueño (Face ID, o el código del teléfono si falla) con WebAuthn, la misma
+    tecnología de las «llaves de acceso». La primera vez se crea la llave en este teléfono (el iPhone pregunta si
+    guardarla); después solo pide la cara. Si se verifica, la PC lo trata como si hubiera reconocido a alguien de la
+    familia: sirena y alertas en pausa hasta que no quede nadie a la vista.
+  */
+  async function desactivarConFaceID() {
+    if (!window.PublicKeyCredential || !navigator.credentials || !window.isSecureContext) {
+      nota('Este navegador no permite Face ID. Abre BloK desde el ícono de la pantalla de inicio.', 'error');
+      return;
+    }
+    try {
+      const reto = crypto.getRandomValues(new Uint8Array(32));
+      let verificado;
+      if (!prefs.faceId) {
+        const cred = await navigator.credentials.create({ publicKey: {
+          challenge: reto,
+          rp: { name: 'BloK' },
+          user: { id: crypto.getRandomValues(new Uint8Array(16)), name: `BloK · ${prefs.nombre || 'Casa'}`, displayName: `BloK · ${prefs.nombre || 'Casa'}` },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+          authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+          attestation: 'none',
+          timeout: 60000,
+        } });
+        prefs.faceId = bytesAClave(new Uint8Array(cred.rawId));
+        guardarPrefs();
+        verificado = true; // crear la llave ya pidió Face ID (userVerification: required)
+      } else {
+        const a = await navigator.credentials.get({ publicKey: {
+          challenge: reto,
+          allowCredentials: [{ type: 'public-key', id: claveABytes(prefs.faceId), transports: ['internal'] }],
+          userVerification: 'required',
+          timeout: 60000,
+        } });
+        verificado = (new Uint8Array(a.response.authenticatorData)[32] & 0x04) !== 0; // bit UV: verificó a la persona
+      }
+      if (!verificado) {
+        nota('El teléfono no verificó tu cara: la sirena sigue activa.', 'error');
+        return;
+      }
+      if (!cliente || !cliente.connected) {
+        nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
+        return;
+      }
+      // Con el nombre de quien usa este teléfono: queda en el historial quién la desactivó
+      cliente.publish(base() + 'camara/cmd', 'sirena:faceid:' + (prefs.quienSoy || ''), { qos: 1 });
+      try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* nada */ }
+      nota('Listo: sirena y alertas desactivadas hasta que no quede nadie a la vista.');
+    } catch (e) {
+      console.warn('Face ID:', e && e.name, e && e.message); // para revisar en Safari si alguna vez falla
+      nota(e && e.name === 'NotAllowedError'
+        ? 'Face ID cancelado: la sirena sigue activa.'
+        : 'No se pudo usar Face ID en este teléfono.', 'error');
+    }
+  }
+
+  // ¿Quién usa Face ID en este teléfono? Se pregunta la primera vez (con los nombres de la familia a mano) y queda
+  // guardado aquí: así el historial dice «Faby la desactivó con Face ID». luegoFaceId: seguir con Face ID al elegir.
+  function hojaQuienSoy(luegoFaceId) {
+    const nombres = (cam.familia || []).map((p) => p.nombre).filter(Boolean);
+    const extra = luegoFaceId ? ' data-faceid="1"' : '';
+    const botones = nombres.map((n) => `<button type="button" class="boton boton--suave" data-accion="soy" data-nombre="${esc(n)}"${extra}>${esc(n)}</button>`).join('');
+    abrirHoja('¿Quién eres?', `<form class="formulario" id="formQuienSoy" novalidate${extra}>
+      <p class="hoja-texto">Para que el historial diga quién desactivó la sirena con Face ID. Se recuerda en este teléfono.</p>
+      ${botones ? `<div class="formulario-botones">${botones}</div>` : ''}
+      <div class="campo">
+        <label for="inQuienSoy">${botones ? 'Otro nombre' : 'Tu nombre'}</label>
+        <input id="inQuienSoy" name="nombre" maxlength="30" autocomplete="given-name" autocapitalize="words" value="${esc(prefs.quienSoy || '')}" aria-describedby="errQuienSoy">
+        <p class="campo-error" id="errQuienSoy" hidden></p>
+      </div>
+      <div class="formulario-botones">
+        <button type="submit" class="boton boton--fuerte"><span>${luegoFaceId ? 'Seguir con Face ID' : 'Guardar'}</span><span class="boton-circulo">${icono(luegoFaceId ? 'escanear' : 'adelante', 'ic--20')}</span></button>
+      </div>
+    </form>`);
+  }
+
+  function elegirQuienSoy(nombre, luegoFaceId) {
+    prefs.quienSoy = nombre;
+    guardarPrefs();
+    cerrarHoja(true);
+    if (luegoFaceId) desactivarConFaceID(); // sigue en el mismo toque: el iPhone solo pide Face ID tras un toque
+    else { render(); nota(`Listo: Face ID en este teléfono es de ${nombre}.`); }
+  }
+
+  function botonFaceID() {
+    const s = sirenaCamara();
+    if (!camaraEnLinea() || !(s === 'aviso' || s === 'alarma' || alertaActiva())) return '';
+    return `<div class="acciones">${boton({ accion: 'faceid', texto: 'Soy yo: desactivar con Face ID', tipo: 'fuerte', ic: 'escanear' })}
+      <p class="ayuda">Desactiva la sirena y las alertas hasta que no quede nadie a la vista.</p></div>`;
   }
 
   // Alerta nueva con la app abierta: vibra y la muestra (el aviso push lo manda la PC aparte)
@@ -1373,31 +1455,27 @@
       titulo = 'Sin señal';
       texto = 'La PC no recibe imagen de la Tapo. Revisa que esté encendida y con WiFi.';
     } else if (sir === 'aviso') {
-      // Como Face ID, pero quien mira la cara es el modelo de la cámara: ícono de escaneo con una línea que lo
-      // recorre (camara.css) y, cuando lo reconoce, el centro pasa a verde con golpe (estado «familia»)
       clase = 'aviso';
-      centro = 'escanear';
-      titulo = 'Mirando tu cara…';
+      centro = 'persona';
+      titulo = 'Vio a alguien';
       const hasta = Math.round(Number(cam.estado && cam.estado.hasta)) || 0; // solo un número entra al HTML
       const faltan = Math.max(0, Math.ceil(hasta - Date.now() / 1000));
       texto = hasta
-        ? `Mira a la cámara: si te reconoce, se desactiva sola. Si en <strong data-hasta="${hasta}">${faltan}</strong> s no reconoce a nadie de la familia, suena la sirena.`
+        ? `Muéstrale tu cara a la cámara o usa Face ID: si en <strong data-hasta="${hasta}">${faltan}</strong> s no reconoce a nadie de la familia, suena la sirena.`
         : `Esperando una cara de la familia: si en ${graciaSirena()} s no la reconoce, suena la sirena.`;
       textoEsHtml = true;
     } else if (sir === 'familia' || sir === 'silenciada') {
-      // En pausa (familia reconocida o sirena apagada desde la app). Cuando ya no hay nadie a la vista, la PC manda a
+      // En pausa (familia, Face ID o sirena apagada desde la app). Cuando ya no hay nadie a la vista, la PC manda a
       // qué hora vuelve (estado.reanuda) y aquí corre la cuenta; si alguien reaparece, la cuenta se va.
       clase = 'familia';
-      const reconocido = sir === 'familia' && cam.estado && cam.estado.quien;
-      centro = reconocido ? 'check' : sir === 'familia' ? 'escudoCheck' : 'volumenX';
+      centro = sir === 'familia' ? 'escudoCheck' : 'volumenX';
       const reanuda = Math.round(Number(cam.estado && cam.estado.reanuda)) || 0; // solo un número entra al HTML
       if (reanuda && reanuda * 1000 > Date.now()) {
         titulo = 'Ya no hay nadie';
         texto = `La sirena y las alertas vuelven en <strong data-hasta="${reanuda}">${Math.max(0, Math.ceil(reanuda - Date.now() / 1000))}</strong> s, si no aparece nadie.`;
         textoEsHtml = true;
       } else if (sir === 'familia') {
-        const quien = cam.estado && typeof cam.estado.quien === 'string' ? cam.estado.quien : '';
-        titulo = quien ? `Te reconoció: ${quien}` : 'Familia a la vista';
+        titulo = 'Familia a la vista';
         texto = 'La sirena y las alertas están en pausa hasta que no se vea a nadie.';
       } else {
         titulo = 'Sirena apagada';
@@ -1494,19 +1572,17 @@
   function vistaAlerta() {
     const a = cam.alerta;
     const partes = [volverInicio(), botonApagarSirena()];
-    // Reconoció a alguien de la familia: en pausa hasta que no quede nadie a la vista
+    // Reconoció a la familia o se desactivó con Face ID: en pausa hasta que no quede nadie a la vista
     if (!a && (sirenaCamara() === 'familia' || sirenaCamara() === 'silenciada')) {
-      const quien = cam.estado && typeof cam.estado.quien === 'string' ? cam.estado.quien : '';
-      partes.push(titular(quien && sirenaCamara() === 'familia' ? `Hola, ${quien}` : 'En pausa',
-        'Las alertas vuelven cuando no quede nadie a la vista'));
+      partes.push(titular('En pausa', 'Las alertas vuelven cuando no quede nadie a la vista'));
       partes.push(`<div class="principal">${heroeCamara('#camara')}</div>`);
       return partes.join('');
     }
-    // Vio a alguien y espera una cara de la familia (todavía sin alerta): mirar a la cámara, con la cuenta regresiva.
-    // Si el modelo reconoce la cara, se desactiva sola y aquí cambia a «Te reconoció: <nombre>».
+    // Vio a alguien y espera una cara de la familia (todavía sin alerta): cuenta regresiva y Face ID
     if (sirenaCamara() === 'aviso' && !alertaActiva()) {
-      partes.push(titular('¿Eres tú?', 'Mira a la cámara: si te reconoce, se desactiva sola'));
-      partes.push(`<div class="principal">${heroeCamara('#camara')}</div>`);
+      // El botón va arriba, antes del radar: hay pocos segundos y tiene que verse sin bajar
+      partes.push(titular('¿Eres tú?', 'La cámara vio a alguien'));
+      partes.push(`<div class="principal">${botonFaceID()}${heroeCamara('#camara')}</div>`);
       partes.push(botonesEmergencia());
       return partes.join('');
     }
@@ -1534,6 +1610,7 @@
       <span class="alerta-icono">${icono(a.estado === 'familia' ? 'escudoCheck' : 'escudoAlerta', 'ic--20')}</span>
       <p class="alerta-texto">${textos[a.estado] || textos.activa}</p>
     </section>`);
+    partes.push(botonFaceID());
     if (cam.fotoUrl) {
       partes.push(`<img class="camara-foto" src="${cam.fotoUrl}" alt="Foto de la cámara en el momento de la alerta, con la persona marcada en rojo">`);
       partes.push(boton({ accion: 'guardar-foto-alerta', texto: 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' }));
@@ -2183,7 +2260,11 @@
             <span class="fila-texto"><span class="fila-titulo">Sirena de la cámara</span><span class="fila-sub">${textoSirena()}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swSirenaCamara"${cam.ajustes.sirena ? ' checked' : ''}${deshabilitado}>
           </label>
-` : ''}
+          <button type="button" class="fila" data-accion="quien-soy">
+            <span class="fila-icono">${icono('escanear')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Face ID en este teléfono</span><span class="fila-sub">${prefs.quienSoy ? 'De ' + esc(prefs.quienSoy) + ': así sale en el historial' : 'Todavía no se ha usado'}</span></span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </button>` : ''}
         </div>
         ${usaAlarma() ? `<div class="lista" role="radiogroup" aria-label="Cuándo avisa la cámara">${opciones}
         </div>` : ''}
@@ -2928,6 +3009,16 @@
       case 'contactos':
         hojaContactos();
         break;
+      case 'faceid':
+        if (!prefs.quienSoy) hojaQuienSoy(true); // la primera vez: quién es, y de ahí sigue con Face ID
+        else desactivarConFaceID(); // tiene que empezar en el mismo toque: el iPhone solo pide Face ID tras un toque
+        break;
+      case 'soy':
+        elegirQuienSoy(el.dataset.nombre, el.dataset.faceid === '1');
+        break;
+      case 'quien-soy':
+        hojaQuienSoy(false);
+        break;
       case 'apagar-sirena':
         if (cliente && cliente.connected) {
           cliente.publish(base() + 'camara/cmd', 'sirena:apagar', { qos: 1 });
@@ -3208,6 +3299,17 @@
       nota(prefs.contactosPendientes ? 'Guardados en este teléfono. Se compartirán con tu familia al volver la conexión.' : 'Teléfonos guardados.');
     }
 
+    if (f.id === 'formQuienSoy') {
+      const input = f.elements.nombre;
+      const nombre = input.value.trim().replace(/\s+/g, ' ');
+      if (!/[\p{L}\d]/u.test(nombre)) {
+        marcarError(input, 'errQuienSoy', 'Escribe tu nombre o elige uno de arriba.');
+        input.focus();
+        return;
+      }
+      elegirQuienSoy(nombre, f.dataset.faceid === '1');
+    }
+
     if (f.id === 'formFamiliar') {
       const input = f.elements.nombre;
       const nombre = input.value.trim().replace(/\s+/g, ' ');
@@ -3420,7 +3522,7 @@
   setInterval(() => {
     if (prefs.modo === 'demo') demo.tick();
     actualizarCuentas();
-    // La cuenta regresiva del aviso de la cámara (cuántos segundos quedan para mostrar la cara)
+    // La cuenta regresiva del aviso de la cámara (cuántos segundos quedan para mostrar la cara o usar Face ID)
     document.querySelectorAll('[data-hasta]').forEach((el) => {
       const s = String(Math.max(0, Math.ceil(Number(el.dataset.hasta) - Date.now() / 1000)));
       if (el.textContent !== s) el.textContent = s;
