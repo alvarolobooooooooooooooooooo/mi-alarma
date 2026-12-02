@@ -1058,20 +1058,13 @@
     const a = st.alarma;
     const real = prefs.modo === 'real';
     const partes = [titular('Tu casa', eventosDeHoy() + (real ? '' : ' · datos de ejemplo'))];
-    // Solo cámara: la tarjeta negra con el radar, como la de la alarma
-    if (!usaAlarma()) {
-      partes.push(`<div class="principal">${heroeCamara('#camara')}${botonApagarSirena()}</div>`);
-      if (alertaActiva()) partes.push(botonesEmergencia());
-      if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
-      partes.push(ultimos(true));
-      return partes.join('');
-    }
-    const tarjetaAlarma = `
+    // Inicio: tarjetas (el usuario la prefiere así; la tarjeta grande con radar va en la pantalla Cámara)
+    const tarjetaAlarma = usaAlarma() ? `
       <a class="tarjeta${a && a.estado === 'alarma' ? ' tarjeta--alerta' : a ? ' tarjeta--negra' : ''}" href="#alarma">
         <span class="tarjeta-icono">${icono('escudo')}</span>
         <span class="tarjeta-titulo">Alarma</span>
         <span class="tarjeta-sub">${textoEstado(a)}</span>
-      </a>`;
+      </a>` : '';
     partes.push(`<section class="mosaico menu">${tarjetaAlarma}
       <a class="tarjeta${usaAlarma() ? '' : ' tarjeta--sola'}${alertaActiva() || sirenaSonando() ? ' tarjeta--alerta' : camaraEnLinea() ? ' tarjeta--negra' : ''}" href="${alertaActiva() ? '#alerta' : '#camara'}">
         <span class="tarjeta-icono">${icono(alertaActiva() || sirenaSonando() ? 'escudoAlerta' : 'camara')}</span>
