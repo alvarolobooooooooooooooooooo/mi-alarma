@@ -66,7 +66,22 @@
 .heroe--familia .radar-centro { background: var(--verde); border-color: transparent; color: var(--negro); }
 .heroe--familia .radar-anillo { border-color: var(--anillo-verde); }
 
+/* «Mirando tu cara…»: como Face ID, pero el que mira es el modelo de la cámara. Una línea recorre el ícono de cara */
+.heroe--aviso .radar-centro { overflow: hidden; }
+.heroe--aviso .radar-centro::after {
+  content: "";
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  top: 18%;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--negro);
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .heroe--aviso .radar-centro::after { animation: escaneo-cara 1.4s var(--ease-in-out) infinite; }
   .heroe--aviso .radar-anillo { animation: onda 1.6s ease-out infinite; }
   .heroe--aviso .radar-anillo:nth-child(2) { animation-delay: .35s; }
   .heroe--aviso .radar-anillo:nth-child(3) { animation-delay: .7s; }
@@ -186,6 +201,14 @@ label.accion:active .accion-circulo { transform: scale(.97); }
   .lista--familia > .fila:nth-child(4) { animation-delay: 150ms; }
   .lista--familia > .fila:nth-child(n+5) { animation-delay: 200ms; }
   .avatar--aparece { animation: aparece-foto 520ms var(--ease-out) both; }
+}
+
+@keyframes escaneo-cara {
+  0% { transform: translateY(0); opacity: 0; }
+  15% { opacity: .8; }
+  50% { transform: translateY(42px); opacity: .8; }
+  85% { opacity: .8; }
+  100% { transform: translateY(0); opacity: 0; }
 }
 
 @keyframes aparece-foto {

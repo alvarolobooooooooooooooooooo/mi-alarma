@@ -1213,6 +1213,7 @@
       recibirPerfil(tema.slice(7), datos);
       return;
     }
+    let reconocio = false; // el modelo reconoció la cara mientras esperaba o sonaba: golpe verde, como Face ID
     const urgenteAntes = alertaActiva() || sirenaSonando();
     const golpe = () => { if (!urgenteAntes && (alertaActiva() || sirenaSonando())) golpeAlarma(); };
     switch (tema) {
@@ -1223,6 +1224,7 @@
         if (sirenaCamara() === 'aviso' && antes !== 'aviso') irAlAviso();
         // La cámara lo reconoció mientras esperaba o sonaba: se dice quién y queda desactivada
         if (sirenaCamara() === 'familia' && (antes === 'aviso' || antes === 'alarma')) {
+          reconocio = true;
           const quien = cam.estado && typeof cam.estado.quien === 'string' ? cam.estado.quien : '';
           try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* sin vibración */ }
           nota(quien ? `Te reconoció, ${quien}: sirena y alertas en pausa hasta que no quede nadie.`
@@ -1276,6 +1278,7 @@
     }
     render();
     golpe(); // al pasar a desconocido o sirena, el centro del radar da un golpe (como la alarma)
+    if (reconocio) golpeAlarma(); // y al reconocer la cara, el centro (ya verde) da el suyo
   }
 
   // La cámara vio a alguien y espera una cara de la familia: con la app abierta, se va a esa pantalla («¿Eres tú?»),
@@ -1370,9 +1373,11 @@
       titulo = 'Sin señal';
       texto = 'La PC no recibe imagen de la Tapo. Revisa que esté encendida y con WiFi.';
     } else if (sir === 'aviso') {
+      // Como Face ID, pero quien mira la cara es el modelo de la cámara: ícono de escaneo con una línea que lo
+      // recorre (camara.css) y, cuando lo reconoce, el centro pasa a verde con golpe (estado «familia»)
       clase = 'aviso';
-      centro = 'persona';
-      titulo = 'Vio a alguien';
+      centro = 'escanear';
+      titulo = 'Mirando tu cara…';
       const hasta = Math.round(Number(cam.estado && cam.estado.hasta)) || 0; // solo un número entra al HTML
       const faltan = Math.max(0, Math.ceil(hasta - Date.now() / 1000));
       texto = hasta
@@ -1383,7 +1388,8 @@
       // En pausa (familia reconocida o sirena apagada desde la app). Cuando ya no hay nadie a la vista, la PC manda a
       // qué hora vuelve (estado.reanuda) y aquí corre la cuenta; si alguien reaparece, la cuenta se va.
       clase = 'familia';
-      centro = sir === 'familia' ? 'escudoCheck' : 'volumenX';
+      const reconocido = sir === 'familia' && cam.estado && cam.estado.quien;
+      centro = reconocido ? 'check' : sir === 'familia' ? 'escudoCheck' : 'volumenX';
       const reanuda = Math.round(Number(cam.estado && cam.estado.reanuda)) || 0; // solo un número entra al HTML
       if (reanuda && reanuda * 1000 > Date.now()) {
         titulo = 'Ya no hay nadie';
@@ -3433,6 +3439,12 @@
       location.reload();
     });
     navigator.serviceWorker.register('sw.js').catch(() => { /* sin modo sin conexión */ });
+    // Buscar versión nueva cada vez que se vuelve a la app (no solo al abrirla de cero): en iPhone, volver desde otra
+    // app no la busca y el usuario seguía viendo una versión vieja. Si hay, se instala y la página se recarga sola.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => { /* sin internet */ });
+    });
 
     // Avisos ya activados (o activados en una versión anterior): se asegura la
     // suscripción push. Con el permiso ya dado no hace falta tocar nada.
