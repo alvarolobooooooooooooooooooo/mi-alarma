@@ -30,7 +30,7 @@
   const ESPERA_ALARMA_MS = 6000;    // si el servidor no sabe nada de la alarma
   const VISTAS = ['inicio', 'historial', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
-  const HIJAS = ['alarma', 'camara', 'alerta', 'familia', 'escanear'];
+  const HIJAS = ['alarma', 'camara', 'alerta', 'familia', 'escanear', 'perfil'];
   const ESTADOS = ['desarmada', 'armando', 'vigilando', 'alarma'];
 
   const $ = (s) => document.querySelector(s);
@@ -129,6 +129,7 @@
       clave: null,         // clave pública para cifrar el escaneo de caras
       avisos: null,        // {telefonos, ultimo, motivo}
       ajustes: { avisar: 'siempre', familiares: false, sirena: true },
+      perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
     };
   }
   // La sirena de la Tapo, si la PC la maneja: lista · aviso · alarma · familia · silenciada · apagada
@@ -1003,6 +1004,7 @@
       case 'vista': return { titulo: 'Persona desconocida · revisada', icono: 'persona', tono: '' };
       case 'era_familia': return { titulo: `Cámara: era ${nombres || 'alguien de la familia'}`, icono: 'escudoCheck', tono: 'ok' };
       case 'familia': return { titulo: `${ev.nombre || 'Alguien de la familia'} llegó`, icono: 'casa', tono: '' };
+      case 'faceid': return { titulo: `${ev.nombre || 'Alguien'} la desactivó con Face ID`, icono: 'escanear', tono: 'ok' };
       default: return { titulo: ev.e, icono: 'camara', tono: '' };
     }
   }
@@ -1189,6 +1191,9 @@
     if (alertaActiva()) return '¡Persona desconocida!';
     if (cam.estado && cam.estado.senal === false) return 'Sin señal de la cámara';
     if (sirenaCamara() === 'aviso') return 'Vio a alguien: esperando una cara de la familia';
+    if (sirenaCamara() === 'familia' || sirenaCamara() === 'silenciada') {
+      return cam.estado && cam.estado.reanuda ? 'En pausa: ya no hay nadie, vuelve en unos segundos' : 'En pausa: familia a la vista';
+    }
     return 'Vigilando' + (cam.estado && cam.estado.noche ? ' · de noche' : '');
   }
 
@@ -1205,6 +1210,10 @@
   }
 
   function recibirCamara(tema, datos) {
+    if (tema.startsWith('perfil-')) { // foto de alguien de la familia que otro teléfono compartió
+      recibirPerfil(tema.slice(7), datos);
+      return;
+    }
     const urgenteAntes = alertaActiva() || sirenaSonando();
     const golpe = () => { if (!urgenteAntes && (alertaActiva() || sirenaSonando())) golpeAlarma(); };
     switch (tema) {
@@ -1317,7 +1326,8 @@
         nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
         return;
       }
-      cliente.publish(base() + 'camara/cmd', 'sirena:faceid', { qos: 1 });
+      // Con el nombre de quien usa este teléfono: queda en el historial quién la desactivó
+      cliente.publish(base() + 'camara/cmd', 'sirena:faceid:' + (prefs.quienSoy || ''), { qos: 1 });
       try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* nada */ }
       nota('Listo: sirena y alertas desactivadas hasta que no quede nadie a la vista.');
     } catch (e) {
@@ -1326,6 +1336,34 @@
         ? 'Face ID cancelado: la sirena sigue activa.'
         : 'No se pudo usar Face ID en este teléfono.', 'error');
     }
+  }
+
+  // ¿Quién usa Face ID en este teléfono? Se pregunta la primera vez (con los nombres de la familia a mano) y queda
+  // guardado aquí: así el historial dice «Faby la desactivó con Face ID». luegoFaceId: seguir con Face ID al elegir.
+  function hojaQuienSoy(luegoFaceId) {
+    const nombres = (cam.familia || []).map((p) => p.nombre).filter(Boolean);
+    const extra = luegoFaceId ? ' data-faceid="1"' : '';
+    const botones = nombres.map((n) => `<button type="button" class="boton boton--suave" data-accion="soy" data-nombre="${esc(n)}"${extra}>${esc(n)}</button>`).join('');
+    abrirHoja('¿Quién eres?', `<form class="formulario" id="formQuienSoy" novalidate${extra}>
+      <p class="hoja-texto">Para que el historial diga quién desactivó la sirena con Face ID. Se recuerda en este teléfono.</p>
+      ${botones ? `<div class="formulario-botones">${botones}</div>` : ''}
+      <div class="campo">
+        <label for="inQuienSoy">${botones ? 'Otro nombre' : 'Tu nombre'}</label>
+        <input id="inQuienSoy" name="nombre" maxlength="30" autocomplete="given-name" autocapitalize="words" value="${esc(prefs.quienSoy || '')}" aria-describedby="errQuienSoy">
+        <p class="campo-error" id="errQuienSoy" hidden></p>
+      </div>
+      <div class="formulario-botones">
+        <button type="submit" class="boton boton--fuerte"><span>${luegoFaceId ? 'Seguir con Face ID' : 'Guardar'}</span><span class="boton-circulo">${icono(luegoFaceId ? 'escanear' : 'adelante', 'ic--20')}</span></button>
+      </div>
+    </form>`);
+  }
+
+  function elegirQuienSoy(nombre, luegoFaceId) {
+    prefs.quienSoy = nombre;
+    guardarPrefs();
+    cerrarHoja(true);
+    if (luegoFaceId) desactivarConFaceID(); // sigue en el mismo toque: el iPhone solo pide Face ID tras un toque
+    else { render(); nota(`Listo: Face ID en este teléfono es de ${nombre}.`); }
   }
 
   function botonFaceID() {
@@ -1426,11 +1464,23 @@
         ? `Muéstrale tu cara a la cámara o usa Face ID: si en <strong data-hasta="${hasta}">${faltan}</strong> s no reconoce a nadie de la familia, suena la sirena.`
         : `Esperando una cara de la familia: si en ${graciaSirena()} s no la reconoce, suena la sirena.`;
       textoEsHtml = true;
-    } else if (sir === 'familia') {
+    } else if (sir === 'familia' || sir === 'silenciada') {
+      // En pausa (familia, Face ID o sirena apagada desde la app). Cuando ya no hay nadie a la vista, la PC manda a
+      // qué hora vuelve (estado.reanuda) y aquí corre la cuenta; si alguien reaparece, la cuenta se va.
       clase = 'familia';
-      centro = 'escudoCheck';
-      titulo = 'Familia a la vista';
-      texto = 'La sirena está en pausa hasta que no se vea a nadie.';
+      centro = sir === 'familia' ? 'escudoCheck' : 'volumenX';
+      const reanuda = Math.round(Number(cam.estado && cam.estado.reanuda)) || 0; // solo un número entra al HTML
+      if (reanuda && reanuda * 1000 > Date.now()) {
+        titulo = 'Ya no hay nadie';
+        texto = `La sirena y las alertas vuelven en <strong data-hasta="${reanuda}">${Math.max(0, Math.ceil(reanuda - Date.now() / 1000))}</strong> s, si no aparece nadie.`;
+        textoEsHtml = true;
+      } else if (sir === 'familia') {
+        titulo = 'Familia a la vista';
+        texto = 'La sirena y las alertas están en pausa hasta que no se vea a nadie.';
+      } else {
+        titulo = 'Sirena apagada';
+        texto = 'Vuelve a quedar lista cuando no se vea a nadie.';
+      }
     } else {
       clase = 'vigilando';
       titulo = 'Vigilando';
@@ -1523,8 +1573,8 @@
     const a = cam.alerta;
     const partes = [volverInicio(), botonApagarSirena()];
     // Reconoció a la familia o se desactivó con Face ID: en pausa hasta que no quede nadie a la vista
-    if (!a && sirenaCamara() === 'familia') {
-      partes.push(titular('En pausa', 'Hasta que no quede nadie a la vista'));
+    if (!a && (sirenaCamara() === 'familia' || sirenaCamara() === 'silenciada')) {
+      partes.push(titular('En pausa', 'Las alertas vuelven cuando no quede nadie a la vista'));
       partes.push(`<div class="principal">${heroeCamara('#camara')}</div>`);
       return partes.join('');
     }
@@ -1573,18 +1623,201 @@
     return partes.join('');
   }
 
+  /* ---------- Fotos de la familia ----------
+     Cada persona puede tener una foto (256 px, recortada a la cara). Sale sola del escaneo con este celular (el
+     cuadro donde su cara se vio más grande) o se toma / elige en su perfil. Se guarda en este teléfono; si se
+     comparte, va retenida a camara/perfil-<id> cifrada con AES-GCM y una clave sacada de la contraseña de BloK
+     (HKDF): la ven los celulares de la familia, el servidor no. */
+
+  const CLAVE_FOTOS = 'mi-alarma:fotos';
+  const fotosLocales = (() => {
+    try { return JSON.parse(localStorage.getItem(CLAVE_FOTOS)) || {}; } catch (e) { return {}; }
+  })();
+
+  function guardarFotos() {
+    try { localStorage.setItem(CLAVE_FOTOS, JSON.stringify(fotosLocales)); } catch (e) {
+      nota('No queda espacio en este teléfono para guardar la foto.', 'error');
+    }
+  }
+
+  // La de este teléfono manda; si no hay, la que compartió alguien de la familia
+  const fotoDe = (id) => fotosLocales[id] || cam.perfiles[id] || null;
+
+  function avatar(p, clase) {
+    const f = fotoDe(p.id);
+    const extra = clase ? ' ' + clase : '';
+    return f ? `<img class="avatar${extra}" src="${f}" alt="">`
+      : `<span class="avatar avatar--letra${extra}" aria-hidden="true">${esc((p.nombre || '?').trim().charAt(0).toUpperCase())}</span>`;
+  }
+
+  // Foto cuadrada de 256 px; con «cara» ([x, y, ancho, alto] de 0 a 1) se centra en la cara, con algo de margen
+  function fotoCuadrada(fuente, cara) {
+    return new Promise((ok, mal) => {
+      const url = URL.createObjectURL(fuente);
+      const img = new Image();
+      img.onload = () => {
+        const W = img.naturalWidth;
+        const H = img.naturalHeight;
+        let cx = W / 2;
+        let cy = H / 2;
+        let lado = Math.min(W, H);
+        if (cara) {
+          const [x, y, w, h] = cara;
+          cx = (x + w / 2) * W;
+          cy = (y + h / 2) * H;
+          lado = Math.min(Math.max(w * W, h * H) * 1.9, W, H);
+        }
+        const sx = Math.min(Math.max(cx - lado / 2, 0), W - lado);
+        const sy = Math.min(Math.max(cy - lado / 2, 0), H - lado);
+        const lienzo = document.createElement('canvas');
+        lienzo.width = lienzo.height = 256;
+        lienzo.getContext('2d').drawImage(img, sx, sy, lado, lado, 0, 0, 256, 256);
+        URL.revokeObjectURL(url);
+        ok(lienzo.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); mal(new Error('No se pudo leer la foto')); };
+      img.src = url;
+    });
+  }
+
+  async function clavePerfiles() {
+    if (!prefs.clave || !window.crypto || !crypto.subtle) return null;
+    const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(prefs.clave), 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      { name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode('blok-perfiles:' + prefs.codigo), info: new TextEncoder().encode('v1') },
+      material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+
+  async function compartirFoto(id) {
+    const url = fotosLocales[id];
+    const clave = await clavePerfiles();
+    if (!url || !clave || !cliente || !cliente.connected) {
+      nota('No se pudo compartir la foto ahora. Inténtalo con conexión.', 'error');
+      return false;
+    }
+    const plano = new Uint8Array(await (await fetch(url)).arrayBuffer());
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cifrado = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, clave, plano));
+    const paquete = new Uint8Array(12 + cifrado.length);
+    paquete.set(iv, 0);
+    paquete.set(cifrado, 12);
+    cliente.publish(base() + 'camara/perfil-' + id, paquete, { qos: 1, retain: true });
+    return true;
+  }
+
+  function dejarDeCompartir(id) {
+    if (cliente && cliente.connected) cliente.publish(base() + 'camara/perfil-' + id, '', { qos: 1, retain: true });
+  }
+
+  async function recibirPerfil(id, datos) {
+    if (cam.perfiles[id]) {
+      URL.revokeObjectURL(cam.perfiles[id]);
+      delete cam.perfiles[id];
+    }
+    if (datos && datos.length > 28) {
+      try {
+        const clave = await clavePerfiles();
+        const plano = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: datos.slice(0, 12) }, clave, datos.slice(12));
+        cam.perfiles[id] = URL.createObjectURL(new Blob([plano], { type: 'image/jpeg' }));
+      } catch (e) { /* cifrada con otra contraseña o dañada: no se muestra */ }
+    }
+    render();
+  }
+
+  async function ponerFoto(id, archivo) {
+    try {
+      fotosLocales[id] = await fotoCuadrada(archivo);
+      guardarFotos();
+      if (cam.perfiles[id]) await compartirFoto(id); // si ya se compartía, la familia ve la nueva
+      nota('Foto guardada.');
+    } catch (e) {
+      nota('No se pudo usar esa foto. Prueba con otra.', 'error');
+    }
+    render();
+    golpeFoto();
+  }
+
   function filaFamiliar(p) {
     const n = (p.color || 0) + (p.nocturna || 0) + (p.otras || 0);
     const detalle = `${n} ${n === 1 ? 'muestra' : 'muestras'}${p.nocturna ? ` · ${p.nocturna} de noche` : ''}`;
-    const deshabilitado = camaraEnLinea() ? '' : ' disabled';
-    return `<div class="fila">
-      <span class="fila-icono">${icono('persona')}</span>
+    return `<a class="fila" href="#perfil=${encodeURIComponent(p.id)}">
+      ${avatar(p)}
       <span class="fila-texto"><span class="fila-titulo">${esc(p.nombre)}</span><span class="fila-sub">${detalle}</span></span>
-      <button type="button" class="fila-boton" data-accion="escanear-otra-vez" data-nombre="${esc(p.nombre)}"
-              aria-label="Escanear otra vez a ${esc(p.nombre)}"${deshabilitado}>${icono('escanear', 'ic--20')}</button>
-      <button type="button" class="fila-boton" data-accion="borrar-familiar" data-id="${esc(p.id)}" data-nombre="${esc(p.nombre)}"
-              aria-label="Borrar a ${esc(p.nombre)}"${deshabilitado}>${icono('basura', 'ic--20')}</button>
-    </div>`;
+      ${icono('derecha', 'ic--20 fila-flecha')}
+    </a>`;
+  }
+
+  // Mini perfil de alguien de la familia: su foto (y quién la ve), sus muestras, cuándo llegó, escanear y borrar
+  function vistaPerfil() {
+    const volver = `<a class="volver" href="#familia">${icono('derecha')}<span>Familia</span></a>`;
+    const p = (cam.familia || []).find((x) => x.id === st.perfilId);
+    if (!p) {
+      return volver + (cam.familia ? vacio('usuarios', 'Ya no está en la familia', 'Puede que lo hayan borrado desde otro teléfono.')
+        : vacio('reloj', 'Cargando…', 'Conectando con la PC de la cámara.'));
+    }
+    const n = (p.color || 0) + (p.nocturna || 0) + (p.otras || 0);
+    const llego = cam.historial.find((ev) => ev.e === 'familia' && ev.nombre === p.nombre && ev.t);
+    const local = !!fotosLocales[p.id];
+    const compartida = !!cam.perfiles[p.id];
+    const deshabilitado = camaraEnLinea() ? '' : ' disabled';
+    const puedeCompartir = (local || compartida) && !!prefs.clave && conectadoAlServidor();
+    // La tarjeta negra con el radar (como la de la cámara): su foto al centro y los anillos latiendo despacio
+    return [volver,
+      `<section class="heroe heroe--perfil">
+        <div class="heroe-arriba">
+          <span class="pastilla-vidrio">${icono('usuarios')}<span class="pastilla-texto">Familia</span></span>
+          <a class="circulo circulo--blanco" href="#historial" aria-label="Ver el historial">${icono('diagonal', 'ic--20')}</a>
+        </div>
+        <div class="radar" aria-hidden="true">
+          <span class="radar-anillo"></span><span class="radar-anillo"></span><span class="radar-anillo"></span>
+          <span class="radar-centro">${avatar(p, 'avatar--radar')}</span>
+        </div>
+        <div class="heroe-texto">
+          <h1 class="heroe-titulo">${esc(p.nombre)}</h1>
+          <p class="heroe-sub">${n} ${n === 1 ? 'muestra' : 'muestras'} de su cara · ${p.nocturna ? `${p.nocturna} de noche` : 'ninguna de noche'}<br>
+            ${llego ? 'Llegó por última vez: ' + cuando(llego.t) : 'La cámara todavía no lo ha visto llegar'}</p>
+        </div>
+        <div class="heroe-acciones">
+          <label class="accion" for="inFotoCamara">
+            <input type="file" accept="image/*" capture="user" class="sr" id="inFotoCamara" data-id="${esc(p.id)}">
+            <span class="accion-circulo">${icono('camara')}</span><span>Tomar foto</span>
+          </label>
+          <label class="accion" for="inFotoGaleria">
+            <input type="file" accept="image/*" class="sr" id="inFotoGaleria" data-id="${esc(p.id)}">
+            <span class="accion-circulo">${icono('imagen')}</span><span>Galería</span>
+          </label>
+          <button type="button" class="accion" data-accion="escanear-otra-vez" data-nombre="${esc(p.nombre)}"${deshabilitado}>
+            <span class="accion-circulo">${icono('escanear')}</span><span>Escanear</span></button>
+        </div>
+      </section>`,
+      `<section class="grupo">
+        <h2 class="rotulo-seccion">Su foto</h2>
+        <div class="lista">
+          <label class="fila" for="swFotoFamilia">
+            <span class="fila-texto"><span class="fila-titulo">Que la vea toda la familia</span><span class="fila-sub">${compartida
+              ? 'Se ve en los celulares de la familia. Va cifrada con la contraseña de BloK: el servidor no la puede ver.'
+              : 'Ahora solo se ve en este teléfono.'}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swFotoFamilia" data-id="${esc(p.id)}"${compartida ? ' checked' : ''}${puedeCompartir ? '' : ' disabled'}>
+          </label>
+          ${local ? `<button type="button" class="fila" data-accion="quitar-foto" data-id="${esc(p.id)}">
+            <span class="fila-texto"><span class="fila-titulo">Quitar la foto de este teléfono</span></span>
+            ${icono('x', 'ic--20 fila-flecha')}
+          </button>` : ''}
+        </div>
+        <p class="ayuda-lista">${local || compartida ? '' : 'Todavía no tiene foto: tómale una o elígela de la galería. '}Cuando lo escaneas con este celular, la foto sale sola del escaneo.</p>
+      </section>`,
+      `<div class="acciones">
+        <button type="button" class="boton boton--suave boton--borrar" data-accion="borrar-familiar" data-id="${esc(p.id)}" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('basura', 'ic--20')}<span>Borrar de la familia</span></button>
+      </div>`,
+    ].join('');
+  }
+
+  // La foto nueva entra con el mismo golpe que el centro del radar (golpeAlarma)
+  function golpeFoto() {
+    const centro = document.querySelector('.heroe--perfil .radar-centro, .avatar--aparece');
+    if (!centro || menosMovimiento.matches || !centro.animate) return;
+    centro.animate([{ transform: 'scale(0.86)', opacity: 0.6 }, { transform: 'scale(1)', opacity: 1 }],
+      { duration: 320, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
   }
 
   function vistaFamilia() {
@@ -1599,7 +1832,7 @@
     const f = cam.familia;
     if (f && f.length) {
       partes.push(`<section class="grupo">
-        <div class="lista">${f.map(filaFamiliar).join('')}</div>
+        <div class="lista lista--familia">${f.map(filaFamiliar).join('')}</div>
         <p class="ayuda-lista">Si la cámara no reconoce a alguien, escanéalo otra vez: con lentes, con gorra o con otra luz. De noche la cámara ve en blanco y negro y reconoce peor.</p>
       </section>`);
     } else if (f) {
@@ -1687,7 +1920,8 @@
     if (motivo) { nota(motivo, 'error'); return; }
     cancelarEscaneo();
     Object.assign(escaner, { sesion: idSesion(), nombre, reemplazar: !!reemplazar, estado: 'preparando', codigo: '',
-      n: 0, total: MUESTRAS_ESCANEO, error: '', aes: null, seq: 0, esperando: 0 });
+      n: 0, total: MUESTRAS_ESCANEO, error: '', aes: null, seq: 0, esperando: 0,
+      cuadros: new Map(), mejorCara: 0, fotoPerfil: null, id: '' });
     const sesion = escaner.sesion;
     if (location.hash !== '#escanear') location.hash = '#escanear';
     else render();
@@ -1738,6 +1972,9 @@
     const foto = await new Promise((ok) => lienzoEscaner.toBlob(ok, 'image/jpeg', 0.8));
     if (!foto || escaner.sesion !== sesion || escaner.estado !== 'capturando') { escaner.esperando = 0; return; }
     const seq = ++escaner.seq;
+    // Los últimos cuadros quedan a mano para sacar la foto de perfil del que la PC acepte como muestra
+    escaner.cuadros.set(seq, foto);
+    for (const k of escaner.cuadros.keys()) if (k < seq - 4) escaner.cuadros.delete(k);
     const cabeza = new Uint8Array(12);
     cabeza.set(new TextEncoder().encode(sesion), 0);
     new DataView(cabeza.buffer).setUint32(8, seq);
@@ -1765,8 +2002,20 @@
     escaner.total = r.total || escaner.total;
     if (r.estado === 'listo') {
       escaner.estado = 'listo';
+      escaner.id = r.id || '';
       cerrarCamaraCelular();
       try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* sin vibración */ }
+      // Su foto de perfil sale del escaneo (si no tenía ya una en este teléfono)
+      if (escaner.fotoPerfil && escaner.id && !fotosLocales[escaner.id]) {
+        const id = escaner.id;
+        escaner.fotoPerfil.then((url) => {
+          if (!url) return;
+          fotosLocales[id] = url;
+          guardarFotos();
+          render();
+          golpeFoto();
+        });
+      }
     } else if (r.estado === 'cancelado') {
       escaner.estado = 'cancelado';
       cerrarCamaraCelular();
@@ -1779,6 +2028,12 @@
     } else if (r.seq && r.seq === escaner.seq) {
       escaner.esperando = 0;
       escaner.codigo = r.codigo || '';
+      // La foto de perfil: la del cuadro aceptado donde la cara se vio más grande (de frente y cerca)
+      const cara = Array.isArray(r.cara) && r.cara.length === 4 ? r.cara.map(Number) : null;
+      if (r.codigo === 'muestra' && cara && cara[2] > escaner.mejorCara && escaner.cuadros.has(r.seq)) {
+        escaner.mejorCara = cara[2];
+        escaner.fotoPerfil = fotoCuadrada(escaner.cuadros.get(r.seq), cara).catch(() => null);
+      }
       if (r.codigo === 'muestra') { try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) { /* nada */ } }
       setTimeout(enviarCuadro, 120);
     }
@@ -1799,9 +2054,15 @@
     const partes = [`<a class="volver" href="#familia">${icono('derecha')}<span>Familia</span></a>`];
     if (e.estado === 'listo') {
       partes.push(titular(`${e.nombre} ya está en la familia`, `${e.n} muestras de su cara`));
-      partes.push(vacio('escudoCheck', 'Listo',
-        'Desde ahora la cámara lo reconoce y no avisa por él. Si alguna vez no lo reconoce, escanéalo otra vez con otra luz.'));
-      partes.push(`<div class="acciones">${boton({ accion: 'agregar-familiar', texto: 'Escanear a otra persona', tipo: 'fuerte', ic: 'escanear' })}</div>`);
+      const persona = { id: e.id, nombre: e.nombre };
+      partes.push(e.id && fotoDe(e.id)
+        ? `<section class="perfil-listo">${avatar(persona, 'avatar--grande avatar--aparece')}
+            <p class="vacio-texto">Desde ahora la cámara lo reconoce y no avisa por él. Su foto salió del escaneo: la puedes cambiar en su perfil.</p>
+          </section>`
+        : vacio('escudoCheck', 'Listo',
+          'Desde ahora la cámara lo reconoce y no avisa por él. Si alguna vez no lo reconoce, escanéalo otra vez con otra luz.'));
+      partes.push(`<div class="acciones">${boton({ accion: 'agregar-familiar', texto: 'Escanear a otra persona', tipo: 'fuerte', ic: 'escanear' })}
+        ${e.id ? `<a class="enlace" href="#perfil=${encodeURIComponent(e.id)}">Ver su perfil ${icono('derecha', 'ic--20')}</a>` : ''}</div>`);
       return partes.join('');
     }
     if (!escaneando()) {
@@ -1962,7 +2223,12 @@
             <span class="fila-icono${sirenaSonando() ? ' fila-icono--peligro' : ''}">${icono('volumen')}</span>
             <span class="fila-texto"><span class="fila-titulo">Sirena de la cámara</span><span class="fila-sub">${textoSirena()}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swSirenaCamara"${cam.ajustes.sirena ? ' checked' : ''}${deshabilitado}>
-          </label>` : ''}
+          </label>
+          <button type="button" class="fila" data-accion="quien-soy">
+            <span class="fila-icono">${icono('escanear')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Face ID en este teléfono</span><span class="fila-sub">${prefs.quienSoy ? 'De ' + esc(prefs.quienSoy) + ': así sale en el historial' : 'Todavía no se ha usado'}</span></span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </button>` : ''}
         </div>
         ${usaAlarma() ? `<div class="lista" role="radiogroup" aria-label="Cuándo avisa la cámara">${opciones}
         </div>` : ''}
@@ -2563,6 +2829,7 @@
       st.vista === 'alerta' ? vistaAlerta() :
       st.vista === 'familia' ? vistaFamilia() :
       st.vista === 'escanear' ? vistaEscanear() :
+      st.vista === 'perfil' ? vistaPerfil() :
       vistaInicio();
     const c = $('#contenido');
 
@@ -2596,7 +2863,7 @@
     desde la derecha; volver, desde la izquierda. Las pestañas de abajo cambian al instante (como en iOS).
     Mismas curva y duración que el cajón de las hojas (--ease-drawer). Con «reducir movimiento», nada.
   */
-  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, alarma: 1, camara: 1, alerta: 1, familia: 1, escanear: 2 };
+  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, alarma: 1, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2 };
 
   function animarPaso(c, de, a) {
     if (menosMovimiento.matches || !c.animate) return;
@@ -2643,6 +2910,10 @@
 
   function vistaDelEnlace() {
     const v = location.hash.slice(1);
+    if (v.startsWith('perfil=')) { // el perfil de alguien de la familia: #perfil=<id>
+      st.perfilId = decodeURIComponent(v.slice(7));
+      return 'perfil';
+    }
     return VISTAS.includes(v) || HIJAS.includes(v) ? v : 'inicio';
   }
 
@@ -2703,7 +2974,14 @@
         hojaContactos();
         break;
       case 'faceid':
-        desactivarConFaceID(); // tiene que empezar en el mismo toque: el iPhone solo pide Face ID tras un toque
+        if (!prefs.quienSoy) hojaQuienSoy(true); // la primera vez: quién es, y de ahí sigue con Face ID
+        else desactivarConFaceID(); // tiene que empezar en el mismo toque: el iPhone solo pide Face ID tras un toque
+        break;
+      case 'soy':
+        elegirQuienSoy(el.dataset.nombre, el.dataset.faceid === '1');
+        break;
+      case 'quien-soy':
+        hojaQuienSoy(false);
         break;
       case 'apagar-sirena':
         if (cliente && cliente.connected) {
@@ -2749,9 +3027,21 @@
       case 'confirmar-borrar':
         if (cliente && cliente.connected) {
           cliente.publish(base() + 'camara/registro/cmd', JSON.stringify({ accion: 'borrar', id: el.dataset.id }), { qos: 1 });
+          if (cam.perfiles[el.dataset.id]) dejarDeCompartir(el.dataset.id); // su foto compartida también se va
+          delete fotosLocales[el.dataset.id];
+          guardarFotos();
           nota(`${el.dataset.nombre} ya no está en la familia.`);
         }
         cerrarHoja();
+        if (st.vista === 'perfil') location.hash = '#familia';
+        break;
+      case 'quitar-foto':
+        delete fotosLocales[el.dataset.id];
+        guardarFotos();
+        if (cam.perfiles[el.dataset.id]) dejarDeCompartir(el.dataset.id); // si la familia la veía, deja de verla
+        render();
+        golpeFoto();
+        nota('Foto quitada.');
         break;
       case 'escaner-girar':
         escaner.frente = !escaner.frente;
@@ -2973,6 +3263,17 @@
       nota(prefs.contactosPendientes ? 'Guardados en este teléfono. Se compartirán con tu familia al volver la conexión.' : 'Teléfonos guardados.');
     }
 
+    if (f.id === 'formQuienSoy') {
+      const input = f.elements.nombre;
+      const nombre = input.value.trim().replace(/\s+/g, ' ');
+      if (!/[\p{L}\d]/u.test(nombre)) {
+        marcarError(input, 'errQuienSoy', 'Escribe tu nombre o elige uno de arriba.');
+        input.focus();
+        return;
+      }
+      elegirQuienSoy(nombre, f.dataset.faceid === '1');
+    }
+
     if (f.id === 'formFamiliar') {
       const input = f.elements.nombre;
       const nombre = input.value.trim().replace(/\s+/g, ' ');
@@ -3004,6 +3305,26 @@
     if (e.target.id === 'swDoble') {
       enviar('doble:' + (e.target.checked ? '1' : '0'));
       nota(e.target.checked ? 'Doble confirmación activada: suena con el sensor de calor y el radar.' : 'Doble confirmación apagada: suena solo con el sensor de calor.');
+      return;
+    }
+
+    if (e.target.id === 'inFotoCamara' || e.target.id === 'inFotoGaleria') {
+      const archivo = e.target.files && e.target.files[0];
+      const id = e.target.dataset.id;
+      e.target.value = ''; // para poder elegir la misma foto otra vez
+      if (archivo && id) ponerFoto(id, archivo);
+      return;
+    }
+
+    if (e.target.id === 'swFotoFamilia') {
+      const id = e.target.dataset.id;
+      if (e.target.checked) {
+        if (await compartirFoto(id)) nota('Listo: la familia ya ve su foto.');
+        else e.target.checked = false;
+      } else {
+        dejarDeCompartir(id);
+        nota('Su foto ya solo se ve en este teléfono.');
+      }
       return;
     }
 
