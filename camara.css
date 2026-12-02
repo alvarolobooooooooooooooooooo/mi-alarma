@@ -138,6 +138,30 @@
 label.accion { cursor: pointer; }
 label.accion:active .accion-circulo { transform: scale(.97); }
 
+/* Explicación dentro de una sección (perfil: «¿Para qué escanear otra vez?") */
+.explica {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--e-3);
+  padding: var(--e-4);
+  border-radius: var(--c-24);
+  background: var(--superficie);
+  box-shadow: var(--sombra);
+}
+.explica-icono {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--superficie-2);
+  color: var(--tinta);
+}
+.explica-cuerpo { display: flex; flex-direction: column; gap: var(--e-1); }
+.explica-titulo { margin: 0; font-weight: 600; }
+.explica-texto { margin: 0; color: var(--tinta-2); font-size: var(--t-14); line-height: 1.5; }
+
 /* Borrar: discreto pero en rojo, lejos del resto */
 .boton--borrar { color: var(--rojo-texto); border-color: currentColor; }
 

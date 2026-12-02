@@ -1786,10 +1786,9 @@
             <input type="file" accept="image/*" class="sr" id="inFotoGaleria" data-id="${esc(p.id)}">
             <span class="accion-circulo">${icono('imagen')}</span><span>Galería</span>
           </label>
-          <button type="button" class="accion" data-accion="escanear-otra-vez" data-nombre="${esc(p.nombre)}"${deshabilitado}>
-            <span class="accion-circulo">${icono('escanear')}</span><span>Escanear</span></button>
         </div>
       </section>`,
+      seccionReconocimiento(p, deshabilitado),
       `<section class="grupo">
         <h2 class="rotulo-seccion">Su foto</h2>
         <div class="lista">
@@ -1810,6 +1809,43 @@
         <button type="button" class="boton boton--suave boton--borrar" data-accion="borrar-familiar" data-id="${esc(p.id)}" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('basura', 'ic--20')}<span>Borrar de la familia</span></button>
       </div>`,
     ].join('');
+  }
+
+  /*
+    Perfil → «Cómo lo reconoce la cámara»: muestras de día y de noche, y por qué escanear otra vez (la gente se
+    pregunta para qué, si ya lo hizo una vez). Las muestras «sin modo» (registros viejos) cuentan como de día.
+  */
+  function seccionReconocimiento(p, deshabilitado) {
+    const dia = (p.color || 0) + (p.otras || 0);
+    const noche = p.nocturna || 0;
+    const textoDia = dia >= 30 ? `${dia} muestras · lo reconoce bien con luz`
+      : dia >= 10 ? `${dia} muestras · pocas: un escaneo más ayuda`
+      : `${dia} ${dia === 1 ? 'muestra' : 'muestras'} · muy pocas: escanéalo otra vez`;
+    const textoNoche = noche
+      ? `${noche} ${noche === 1 ? 'muestra' : 'muestras'} · lo puede reconocer a oscuras`
+      : 'Ninguna: a oscuras la cámara ve en blanco y negro y no lo va a reconocer';
+    return `<section class="grupo">
+        <h2 class="rotulo-seccion">Cómo lo reconoce la cámara</h2>
+        <div class="lista">
+          <div class="fila">
+            <span class="fila-icono${dia >= 30 ? ' fila-icono--ok' : ''}">${icono(dia >= 30 ? 'check' : 'info')}</span>
+            <span class="fila-texto"><span class="fila-titulo">De día</span><span class="fila-sub">${textoDia}</span></span>
+          </div>
+          <div class="fila">
+            <span class="fila-icono${noche ? ' fila-icono--ok' : ' fila-icono--peligro'}">${icono(noche ? 'check' : 'info')}</span>
+            <span class="fila-texto"><span class="fila-titulo">De noche</span><span class="fila-sub">${textoNoche}</span></span>
+          </div>
+        </div>
+        <div class="explica">
+          <span class="explica-icono">${icono('info', 'ic--20')}</span>
+          <div class="explica-cuerpo">
+            <p class="explica-titulo">¿Para qué escanear otra vez?</p>
+            <p class="explica-texto">Cada escaneo <strong>suma</strong> muestras nuevas a las que ya tiene; no borra nada. Conviene si la cámara a veces no lo reconoce, si cambió su aspecto (lentes, barba, corte de pelo, gorra) o para que lo reconozca desde otros ángulos y con otra luz.</p>
+          </div>
+        </div>
+        <button type="button" class="boton boton--suave" data-accion="escanear-otra-vez" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('escanear', 'ic--20')}<span>Escanear otra vez</span></button>
+        ${noche ? '' : '<p class="ayuda-lista">Para la noche: regístralo con la Tapo a oscuras desde la PC (Menu.bat → Registrar una cara → Tapo → Añadir). Con el celular no se puede, porque de noche la cámara ve con infrarrojo.</p>'}
+      </section>`;
   }
 
   // La foto nueva entra con el mismo golpe que el centro del radar (golpeAlarma)
