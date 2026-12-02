@@ -1126,7 +1126,8 @@
     }
     partes.push(`<section class="grupo">
       <h2 class="rotulo-seccion">Lo que ve ahora</h2>
-      ${cam.instantaneaUrl ? `<img class="camara-foto" src="${cam.instantaneaUrl}" alt="Lo que ve la cámara ahora">` : ''}
+      ${cam.instantaneaUrl ? `<img class="camara-foto" src="${cam.instantaneaUrl}" alt="Lo que ve la cámara ahora">
+        ${boton({ accion: 'guardar-foto-ahora', texto: 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' })}` : ''}
       ${boton({ accion: 'instantanea', tipo: 'suave', ic: 'imagen',
                 texto: cam.instantaneaPedida ? 'Pidiendo la foto…' : cam.instantaneaUrl ? 'Actualizar la foto' : 'Ver foto de ahora',
                 deshabilitado: !camaraEnLinea() || !!cam.instantaneaPedida })}
@@ -1213,9 +1214,13 @@
         if (cam.alerta) avisarCamara(cam.alerta);
         break;
       }
-      case 'foto': cam.fotoUrl = urlDeImagen(cam.fotoUrl, datos); break;
+      case 'foto':
+        cam.fotoUrl = urlDeImagen(cam.fotoUrl, datos);
+        cam.fotoBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
+        break;
       case 'instantanea':
         cam.instantaneaUrl = urlDeImagen(cam.instantaneaUrl, datos);
+        cam.instantaneaBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
         cam.instantaneaPedida = 0;
         break;
       case 'historial': {
@@ -1377,6 +1382,37 @@
     </section>`;
   }
 
+  /*
+    Guardar una foto en la galería. Una página web no puede escribir en Fotos directamente: se abre el menú de
+    compartir con la foto (en iPhone: «Guardar imagen» → Fotos; en Android, Galería o Drive). Si el navegador no
+    comparte archivos, se descarga. Tiene que llamarse en el mismo toque (sin esperas antes de share()).
+  */
+  function nombreFoto(prefijo, seg) {
+    const d = seg ? new Date(seg * 1000) : new Date();
+    const dos = (n) => String(n).padStart(2, '0');
+    return `${prefijo}-${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}-${dos(d.getHours())}${dos(d.getMinutes())}.jpg`;
+  }
+
+  function guardarFoto(blob, nombre) {
+    if (!blob) { nota('Todavía no hay foto para guardar.', 'error'); return; }
+    const descargar = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = nombre;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      nota('Foto descargada.');
+    };
+    const archivo = new File([blob], nombre, { type: 'image/jpeg' });
+    if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
+      navigator.share({ files: [archivo] }).catch((e) => { if (!e || e.name !== 'AbortError') descargar(); });
+    } else {
+      descargar();
+    }
+  }
+
   function pedirFoto() {
     if (!camaraEnLinea() || cam.instantaneaPedida) return;
     cliente.publish(base() + 'camara/cmd', 'instantanea', { qos: 1 });
@@ -1420,6 +1456,7 @@
     </section>`);
     if (cam.fotoUrl) {
       partes.push(`<img class="camara-foto" src="${cam.fotoUrl}" alt="Foto de la cámara en el momento de la alerta, con la persona marcada en rojo">`);
+      partes.push(boton({ accion: 'guardar-foto-alerta', texto: 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' }));
     }
     if (a.estado !== 'familia') partes.push(botonesEmergencia());
     const mas = [];
@@ -2576,6 +2613,12 @@
         break;
       case 'instantanea':
         pedirFoto();
+        break;
+      case 'guardar-foto-alerta':
+        guardarFoto(cam.fotoBlob, nombreFoto('alerta', cam.alerta && cam.alerta.t));
+        break;
+      case 'guardar-foto-ahora':
+        guardarFoto(cam.instantaneaBlob, nombreFoto('camara'));
         break;
       case 'ver-foto': // desde la tarjeta de Inicio: abre la cámara y pide la foto
         if (location.hash !== '#camara') location.hash = '#camara';
