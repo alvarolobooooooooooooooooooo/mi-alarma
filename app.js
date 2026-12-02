@@ -30,7 +30,7 @@
   const ESPERA_ALARMA_MS = 6000;    // si el servidor no sabe nada de la alarma
   const VISTAS = ['inicio', 'historial', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
-  const HIJAS = ['alarma', 'camara', 'alerta', 'familia', 'escanear', 'perfil'];
+  const HIJAS = ['alarma', 'camara', 'alerta', 'familia', 'escanear', 'perfil', 'dispositivo'];
   const ESTADOS = ['desarmada', 'armando', 'vigilando', 'alarma'];
 
   const $ = (s) => document.querySelector(s);
@@ -130,6 +130,8 @@
       avisos: null,        // {telefonos, ultimo, motivo}
       ajustes: { avisar: 'siempre', familiares: false, sirena: true },
       perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
+      dispositivo: null,   // estado y ajustes de la cámara que publica la PC (camara/dispositivo)
+      dispPendiente: null, // {id, ajuste, valor}: un ajuste que la PC todavía no confirma
     };
   }
   // La sirena de la Tapo, si la PC la maneja: lista · aviso · alarma · familia · silenciada · apagada
@@ -1005,6 +1007,9 @@
       case 'era_familia': return { titulo: `Cámara: era ${nombres || 'alguien de la familia'}`, icono: 'escudoCheck', tono: 'ok' };
       case 'familia': return { titulo: `${ev.nombre || 'Alguien de la familia'} llegó`, icono: 'casa', tono: '' };
       case 'faceid': return { titulo: `${ev.nombre || 'Alguien'} la desactivó con Face ID`, icono: 'escanear', tono: 'ok' };
+      case 'sirena_falla': return { titulo: 'La sirena no respondía', icono: 'volumenX', tono: 'peligro' };
+      case 'sirena_ok': return { titulo: 'La sirena volvió a funcionar', icono: 'volumen', tono: 'ok' };
+      case 'firmware': return { titulo: `Firmware ${ev.version || ''} sin probar en BloK`, icono: 'info', tono: 'peligro' };
       default: return { titulo: ev.e, icono: 'camara', tono: '' };
     }
   }
@@ -1121,6 +1126,12 @@
           ? 'La PC que mira la cámara se apagó o perdió internet. Enciéndela y abre «Vigilar_Casa».'
           : 'Buscando la PC que mira la cámara…'));
     }
+    // La PC no controla la cámara: la sirena no sonaría (las alertas al celular sí llegan)
+    const tapo = cam.estado && typeof cam.estado.tapo === 'string' ? cam.estado.tapo : '';
+    if (camaraEnLinea() && tapo && tapo !== 'conectada' && cam.ajustes.sirena) {
+      partes.push(aviso('volumenX', 'La sirena no responde',
+        `${esc(textoConexionDisp(tapo))}. Las alertas siguen llegando al celular. Más detalles en Ajustes de la cámara.`));
+    }
     if (cam.alerta && cam.alerta.estado === 'activa') {
       partes.push(`<a class="tarjeta tarjeta--alerta tarjeta--ancha" href="#alerta">
         <span class="tarjeta-icono">${icono('escudoAlerta')}</span>
@@ -1149,8 +1160,196 @@
           <span class="fila-texto"><span class="fila-titulo">Familia</span><span class="fila-sub">${textoFamilia()}</span></span>
           ${icono('derecha', 'ic--20 fila-flecha')}
         </a>
+        ${filaDispositivo()}
       </div></section>`);
     return partes.join('');
+  }
+
+  /* ---------- Ajustes de la cámara (sin la app Tapo) ----------
+     La PC de la casa los aplica directo en la cámara (sirena.py) y publica su estado retenido en camara/dispositivo:
+     {conexion, modelo, firmware, probado, privacidad, vision, voltear, led, personas, wifi, sd, actualizar, ultimo}.
+     Cada cambio va como 'disp:{"ajuste", "valor", "id"}' a camara/cmd; la PC contesta con ultimo = {id, ok, error}. */
+
+  const TEXTO_CONEXION_DISP = {
+    conectada: 'Conectada',
+    conectando: 'Conectando…',
+    reiniciando: 'Reiniciando: vuelve en un minuto',
+    'contraseña incorrecta': 'Rechazó la contraseña de la cuenta Tapo',
+    'sin conexión': 'La PC no la encuentra en la red',
+  };
+
+  function textoConexionDisp(c) {
+    if (!c) return 'Sin datos todavía';
+    if (/^bloqueada/.test(c)) return 'Bloqueada por intentos fallidos: se reintenta sola';
+    return TEXTO_CONEXION_DISP[c] || c;
+  }
+
+  function textoWifi(rssi) {
+    if (typeof rssi !== 'number') return 'Sin datos';
+    const nivel = rssi >= -50 ? 'Excelente' : rssi >= -65 ? 'Buena' : rssi >= -75 ? 'Regular' : 'Débil';
+    return `${nivel} (${rssi} dBm)`;
+  }
+
+  function textoSD(sd) {
+    if (!sd) return 'Sin datos';
+    if (sd.estado === 'sin tarjeta') return 'Sin tarjeta: no graba (para ver grabaciones, ponle una microSD)';
+    return sd.libre && sd.total ? `${sd.libre} libres de ${sd.total}` : String(sd.estado || '');
+  }
+
+  // El valor que se muestra: el pedido mientras la PC lo aplica (para que el interruptor no «rebote»), si no el real
+  function valorDisp(clave) {
+    const p = cam.dispPendiente;
+    if (p && p.ajuste === clave) return p.valor;
+    return cam.dispositivo ? cam.dispositivo[clave] : undefined;
+  }
+
+  function enviarAjusteCamara(ajuste, valor) {
+    if (!cliente || !cliente.connected || !camaraEnLinea()) {
+      nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
+      render();
+      return;
+    }
+    const id = idSesion();
+    cam.dispPendiente = { id, ajuste, valor };
+    cliente.publish(base() + 'camara/cmd', 'disp:' + JSON.stringify({ ajuste, valor, id }), { qos: 1 });
+    setTimeout(() => {
+      if (cam.dispPendiente && cam.dispPendiente.id === id) {
+        cam.dispPendiente = null;
+        nota('La cámara no respondió. Inténtalo otra vez.', 'error');
+        render();
+      }
+    }, 15000);
+    render();
+  }
+
+  function recibirDispositivo(d) {
+    cam.dispositivo = d && typeof d === 'object' ? d : null;
+    const p = cam.dispPendiente;
+    const u = cam.dispositivo && cam.dispositivo.ultimo;
+    if (p && u && u.id === p.id) {
+      cam.dispPendiente = null;
+      if (!u.ok) nota(`No se pudo cambiar: ${u.error || 'error de la cámara'}.`, 'error');
+      else if (u.ajuste === 'reiniciar') nota('Reiniciando la cámara: vuelve en un minuto.');
+      else nota('Listo, guardado en la cámara.');
+    }
+  }
+
+  function filaDispositivo() {
+    const d = cam.dispositivo;
+    const mal = d && d.conexion && d.conexion !== 'conectada';
+    const sub = !d ? 'Imagen, privacidad, WiFi y más'
+      : mal ? textoConexionDisp(d.conexion)
+      : d.privacidad ? 'Modo privacidad: no está vigilando'
+      : `${d.modelo || 'Cámara'} · WiFi ${textoWifi(d.wifi).split(' ')[0].toLowerCase()}`;
+    const alerta = mal || (d && (d.privacidad || d.probado === false));
+    return `<a class="fila" href="#dispositivo">
+          <span class="fila-icono${alerta ? ' fila-icono--peligro' : ''}">${icono('camara')}</span>
+          <span class="fila-texto"><span class="fila-titulo">Ajustes de la cámara</span><span class="fila-sub">${esc(sub)}</span></span>
+          ${icono('derecha', 'ic--20 fila-flecha')}
+        </a>`;
+  }
+
+  function vistaDispositivo() {
+    const d = cam.dispositivo;
+    const partes = [`<a class="volver" href="#camara">${icono('derecha')}<span>Cámara</span></a>`];
+    partes.push(titular('Ajustes de la cámara', d ? esc(`${d.modelo || 'Cámara'} · ${textoConexionDisp(d.conexion)}`) : ''));
+    if (prefs.modo !== 'real') {
+      partes.push(vacio('camara', 'Conecta BloK', 'En Ajustes → Conexión escribe el código y la contraseña de BloK.'));
+      return partes.join('');
+    }
+    if (!camaraEnLinea()) {
+      partes.push(aviso('wifiOff', 'La PC de la cámara no está conectada', 'Estos ajustes se aplican desde la PC de tu casa: enciéndela y abre «Vigilar_Casa».'));
+    }
+    if (!d) {
+      partes.push(vacio('camara', 'Esperando a la cámara', 'La PC todavía no ha mandado el estado de la cámara. Si no aparece, revisa en Menu.bat que la cámara tenga la contraseña de la cuenta Tapo.'));
+      return partes.join('');
+    }
+    const conectada = d.conexion === 'conectada';
+    if (!conectada) {
+      partes.push(aviso('volumenX', 'Sin control de la cámara',
+        esc(textoConexionDisp(d.conexion)) + '. La sirena y estos ajustes no funcionan hasta que vuelva; las alertas al celular sí siguen llegando.'));
+    }
+    if (valorDisp('privacidad')) {
+      partes.push(aviso('escudoAlerta', 'Modo privacidad activado', 'La imagen está tapada: BloK no ve nada, no vigila ni avisa. Apágalo para volver a vigilar.'));
+    }
+    if (d.probado === false) {
+      partes.push(aviso('info', 'Firmware sin probar',
+        `La cámara tiene la versión ${esc(d.firmware || '?')}, que BloK todavía no ha probado: la sirena podría no funcionar. Avísale a quien te instaló BloK.`));
+    }
+    const ocupado = !conectada || !camaraEnLinea() || !!cam.dispPendiente;
+    const dis = ocupado ? ' disabled' : '';
+    const pend = (clave) => (cam.dispPendiente && cam.dispPendiente.ajuste === clave ? 'Guardando…' : '');
+    const vision = valorDisp('vision');
+    const opciones = [
+      { valor: 'auto', titulo: 'Automática', texto: 'Cambia sola cuando oscurece.' },
+      { valor: 'on', titulo: 'Siempre de noche', texto: 'Blanco y negro con luz infrarroja, aunque sea de día.' },
+      { valor: 'off', titulo: 'Apagada', texto: 'Siempre a color: de noche casi no se ve.' },
+    ].map((o) => `
+          <label class="fila" for="vision-${o.valor}">
+            <span class="fila-texto"><span class="fila-titulo">${o.titulo}</span><span class="fila-sub">${o.texto}</span></span>
+            <input type="radio" class="opcion" name="vision" id="vision-${o.valor}" value="${o.valor}"${vision === o.valor ? ' checked' : ''}${dis}>
+          </label>`).join('');
+    const interruptor = (id, ic, titulo, sub, clave) => `<label class="fila" for="${id}">
+            <span class="fila-icono">${icono(ic)}</span>
+            <span class="fila-texto"><span class="fila-titulo">${titulo}</span><span class="fila-sub">${pend(clave) || sub}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="${id}"${valorDisp(clave) ? ' checked' : ''}${dis}>
+          </label>`;
+    const dato = (ic, titulo, valor) => `<div class="fila">
+            <span class="fila-icono">${icono(ic)}</span>
+            <span class="fila-texto"><span class="fila-titulo">${titulo}</span><span class="fila-sub">${esc(valor)}</span></span>
+          </div>`;
+    partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">Visión nocturna${pend('vision') ? ' · Guardando…' : ''}</h2>
+        <div class="lista" role="radiogroup" aria-label="Visión nocturna">${opciones}
+        </div>
+      </section>`);
+    partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">Imagen y luz</h2>
+        <div class="lista">
+          ${interruptor('swVoltear', 'imagen', 'Voltear la imagen', 'Si la cámara está colgada de cabeza.', 'voltear')}
+          ${interruptor('swLed', 'power', 'Luz de la cámara', 'El foquito de estado: apágalo para que no se note.', 'led')}
+        </div>
+      </section>`);
+    partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">Privacidad</h2>
+        <div class="lista">
+          ${interruptor('swPrivacidad', 'escudo', 'Modo privacidad', 'Tapa la imagen. Mientras esté activado, BloK no vigila.', 'privacidad')}
+        </div>
+      </section>`);
+    partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">Estado</h2>
+        <div class="lista">
+          ${dato(conectada ? 'check' : 'volumenX', 'Conexión con la PC', textoConexionDisp(d.conexion))}
+          ${dato('wifi', 'Señal WiFi', textoWifi(d.wifi))}
+          ${dato('info', 'Firmware', `${d.firmware || '?'} · ${d.probado ? 'probado en BloK' : 'sin probar en BloK'}`)}
+          ${dato('descargar', 'Actualizaciones automáticas', d.actualizar ? 'Encendidas: TP-Link puede cambiar la cámara sola' : 'Apagadas: BloK decide cuándo actualizar')}
+          ${dato('movimiento', 'Detección de personas', d.personas === false ? 'Apagada: BloK la usa para ahorrar recursos' : 'Activada (BloK la usa como filtro)')}
+          ${dato('imagen', 'Tarjeta microSD', textoSD(d.sd))}
+        </div>
+      </section>`);
+    partes.push(`<div class="acciones">${boton({ accion: 'reiniciar-camara', texto: cam.dispPendiente && cam.dispPendiente.ajuste === 'reiniciar' ? 'Reiniciando…' : 'Reiniciar la cámara', tipo: 'suave', ic: 'reiniciar', deshabilitado: ocupado })}</div>`);
+    partes.push('<p class="pie">Estos ajustes los aplica la PC de tu casa directo en la cámara: no hace falta la app Tapo.</p>');
+    return partes.join('');
+  }
+
+  function hojaReiniciarCamara() {
+    abrirHoja('¿Reiniciar la cámara?', `<div class="formulario">
+      <p class="hoja-texto">Se apaga y vuelve a encender sola. Durante un minuto BloK no ve nada y la sirena no funciona.</p>
+      <div class="formulario-botones">
+        ${boton({ accion: 'confirmar-reiniciar', texto: 'Reiniciar ahora', tipo: 'fuerte', ic: 'reiniciar' })}
+        <button type="button" class="boton boton--suave" data-accion="cerrar-hoja">No, dejarla</button>
+      </div>
+    </div>`);
+  }
+
+  function hojaPrivacidad() {
+    abrirHoja('¿Activar el modo privacidad?', `<div class="formulario">
+      <p class="hoja-texto">La imagen queda tapada: mientras esté activado, BloK no ve a nadie, no avisa y la sirena no suena.</p>
+      <div class="formulario-botones">
+        ${boton({ accion: 'confirmar-privacidad', texto: 'Activar modo privacidad', tipo: 'peligro', ic: 'escudo' })}
+        <button type="button" class="boton boton--suave" data-accion="cerrar-hoja">No, seguir vigilando</button>
+      </div>
+    </div>`);
   }
 
   /* ---------- Cámara de la casa: alertas, familia y teléfonos de emergencia ---------- */
@@ -1260,6 +1459,7 @@
       }
       case 'clave': cam.clave = textoDe(datos) || null; break;
       case 'avisos': cam.avisos = jsonDe(datos); break;
+      case 'dispositivo': recibirDispositivo(jsonDe(datos)); break;
       case 'ajustes': {
         const a = jsonDe(datos);
         if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares, sirena: a.sirena !== false };
@@ -2255,6 +2455,7 @@
             <span class="fila-texto"><span class="fila-titulo">Avisos de la cámara</span><span class="fila-sub">${prefs.avisosCamara ? 'Te llegan aunque la app esté cerrada' : 'Para enterarte si ve a un desconocido'}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swAvisosCamara"${prefs.avisosCamara ? ' checked' : ''}${deshabilitado}>
           </label>
+          ${filaDispositivo()}
           ${sirenaCamara() !== null ? `<label class="fila" for="swSirenaCamara">
             <span class="fila-icono${sirenaSonando() ? ' fila-icono--peligro' : ''}">${icono('volumen')}</span>
             <span class="fila-texto"><span class="fila-titulo">Sirena de la cámara</span><span class="fila-sub">${textoSirena()}</span></span>
@@ -2866,6 +3067,7 @@
       st.vista === 'familia' ? vistaFamilia() :
       st.vista === 'escanear' ? vistaEscanear() :
       st.vista === 'perfil' ? vistaPerfil() :
+      st.vista === 'dispositivo' ? vistaDispositivo() :
       vistaInicio();
     const c = $('#contenido');
 
@@ -2899,7 +3101,7 @@
     desde la derecha; volver, desde la izquierda. Las pestañas de abajo cambian al instante (como en iOS).
     Mismas curva y duración que el cajón de las hojas (--ease-drawer). Con «reducir movimiento», nada.
   */
-  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, alarma: 1, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2 };
+  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, alarma: 1, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, dispositivo: 2 };
 
   function animarPaso(c, de, a) {
     if (menosMovimiento.matches || !c.animate) return;
@@ -3059,6 +3261,17 @@
         break;
       case 'borrar-familiar':
         hojaBorrarFamiliar(el.dataset.id, el.dataset.nombre);
+        break;
+      case 'reiniciar-camara':
+        hojaReiniciarCamara();
+        break;
+      case 'confirmar-reiniciar':
+        cerrarHoja();
+        enviarAjusteCamara('reiniciar', true);
+        break;
+      case 'confirmar-privacidad':
+        cerrarHoja();
+        enviarAjusteCamara('privacidad', true);
         break;
       case 'confirmar-borrar':
         if (cliente && cliente.connected) {
@@ -3361,6 +3574,22 @@
         dejarDeCompartir(id);
         nota('Su foto ya solo se ve en este teléfono.');
       }
+      return;
+    }
+
+    // Ajustes de la cámara: los aplica la PC en la cámara (privacidad pide confirmación antes de tapar la imagen)
+    if (e.target.id === 'swPrivacidad' && e.target.checked) {
+      e.target.checked = false;
+      hojaPrivacidad();
+      return;
+    }
+    const AJUSTE_SW = { swPrivacidad: 'privacidad', swVoltear: 'voltear', swLed: 'led' };
+    if (AJUSTE_SW[e.target.id]) {
+      enviarAjusteCamara(AJUSTE_SW[e.target.id], e.target.checked);
+      return;
+    }
+    if (e.target.name === 'vision') {
+      enviarAjusteCamara('vision', e.target.value);
       return;
     }
 
