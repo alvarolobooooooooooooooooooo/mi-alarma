@@ -1058,12 +1058,20 @@
     const a = st.alarma;
     const real = prefs.modo === 'real';
     const partes = [titular('Tu casa', eventosDeHoy() + (real ? '' : ' · datos de ejemplo'))];
-    const tarjetaAlarma = usaAlarma() ? `
+    // Solo cámara: la tarjeta negra con el radar, como la de la alarma
+    if (!usaAlarma()) {
+      partes.push(`<div class="principal">${heroeCamara('#camara')}${botonApagarSirena()}</div>`);
+      if (alertaActiva()) partes.push(botonesEmergencia());
+      if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
+      partes.push(ultimos(true));
+      return partes.join('');
+    }
+    const tarjetaAlarma = `
       <a class="tarjeta${a && a.estado === 'alarma' ? ' tarjeta--alerta' : a ? ' tarjeta--negra' : ''}" href="#alarma">
         <span class="tarjeta-icono">${icono('escudo')}</span>
         <span class="tarjeta-titulo">Alarma</span>
         <span class="tarjeta-sub">${textoEstado(a)}</span>
-      </a>` : '';
+      </a>`;
     partes.push(`<section class="mosaico menu">${tarjetaAlarma}
       <a class="tarjeta${usaAlarma() ? '' : ' tarjeta--sola'}${alertaActiva() || sirenaSonando() ? ' tarjeta--alerta' : camaraEnLinea() ? ' tarjeta--negra' : ''}" href="${alertaActiva() ? '#alerta' : '#camara'}">
         <span class="tarjeta-icono">${icono(alertaActiva() || sirenaSonando() ? 'escudoAlerta' : 'camara')}</span>
@@ -1097,7 +1105,8 @@
   const videoEnCasa = () => location.protocol === 'http:';
 
   function vistaCamara() {
-    const partes = [volverInicio(), titular('Cámara', textoCamara()), botonApagarSirena()];
+    const partes = [volverInicio(), titular('Cámara', textoCamara()),
+      `<div class="principal">${heroeCamara('#historial')}${botonApagarSirena()}</div>`];
     if (videoEnCasa()) {
       partes.push(`<section class="camara">
         <video id="video" class="camara-video" controls muted playsinline autoplay></video>
@@ -1200,6 +1209,8 @@
   }
 
   function recibirCamara(tema, datos) {
+    const urgenteAntes = alertaActiva() || sirenaSonando();
+    const golpe = () => { if (!urgenteAntes && (alertaActiva() || sirenaSonando())) golpeAlarma(); };
     switch (tema) {
       case 'conexion': cam.conexion = textoDe(datos) || null; break;
       case 'estado': cam.estado = jsonDe(datos); break;
@@ -1244,6 +1255,7 @@
       default: return;
     }
     render();
+    golpe(); // al pasar a desconocido o sirena, el centro del radar da un golpe (como la alarma)
   }
 
   // Alerta nueva con la app abierta: vibra y la muestra (el aviso push lo manda la PC aparte)
@@ -1286,6 +1298,104 @@
       ${llamarCaseta}
       <a class="boton boton--peligro" href="tel:${sos}"><span>Llamar al ${esc(c.emergencias || '911')}</span><span class="boton-circulo">${icono('telefono', 'ic--20')}</span></a>
     </section>`;
+  }
+
+  /*
+    La tarjeta negra de la cámara: el mismo radar que la alarma (estilos.css: .heroe, .radar, @keyframes onda).
+    Vigilando: anillos verdes lentos · Vio a alguien: ámbar y más rápido · Familia: verde y calmado ·
+    Desconocido o sirena: la capa roja aparece con un fundido, latido rápido y golpe del centro (golpeAlarma) ·
+    Apagada o sin señal: quieta. Al ser el mismo elemento entre un estado y otro, los colores se animan solos.
+  */
+  function heroeCamara(enlace) {
+    const sir = sirenaCamara();
+    let clase = '';
+    let centro = 'camara';
+    let titulo;
+    let texto;
+    if (prefs.modo !== 'real') {
+      titulo = 'Cámara';
+      texto = 'Conecta BloK en Ajustes → Conexión para ver tu cámara.';
+    } else if (!conectadoAlServidor()) {
+      titulo = 'Sin conexión';
+      centro = 'wifiOff';
+      texto = 'Este teléfono no llega al servidor. Se vuelve a conectar solo.';
+    } else if (cam.conexion !== 'en_linea') {
+      titulo = cam.conexion ? 'Cámara apagada' : 'Buscando la cámara…';
+      centro = cam.conexion ? 'wifiOff' : 'camara';
+      texto = cam.conexion ? 'La PC que mira la cámara no está conectada. Enciéndela y abre «Vigilar_Casa».'
+        : 'Conectando con la PC de la casa…';
+    } else if (sirenaSonando()) {
+      clase = 'alarma';
+      centro = 'volumen';
+      titulo = '¡Sirena sonando!';
+      texto = 'No reconoció a nadie de la familia.';
+    } else if (alertaActiva()) {
+      clase = 'alarma';
+      centro = 'escudoAlerta';
+      titulo = tituloAlerta(cam.alerta);
+      texto = 'La cámara no la reconoce. Mira la foto antes de llamar.';
+    } else if (cam.estado && cam.estado.senal === false) {
+      centro = 'wifiOff';
+      titulo = 'Sin señal';
+      texto = 'La PC no recibe imagen de la Tapo. Revisa que esté encendida y con WiFi.';
+    } else if (sir === 'aviso') {
+      clase = 'aviso';
+      centro = 'persona';
+      titulo = 'Vio a alguien';
+      texto = 'Esperando una cara de la familia: si en 10 s no la reconoce, suena la sirena.';
+    } else if (sir === 'familia') {
+      clase = 'familia';
+      centro = 'escudoCheck';
+      titulo = 'Familia a la vista';
+      texto = 'La sirena está en pausa hasta que no se vea a nadie.';
+    } else {
+      clase = 'vigilando';
+      titulo = 'Vigilando';
+      texto = sir && sir !== 'apagada' && cam.ajustes.sirena
+        ? 'Si ve a alguien, pita y espera 10 s a reconocer una cara de la familia.'
+        : 'Te avisa si ve a alguien que no es de la familia.';
+    }
+    // Pastilla: de noche, que está en visión nocturna; si no, cuándo vio a alguien por última vez
+    const noche = !!(cam.estado && cam.estado.noche) && camaraEnLinea();
+    const ultimoEv = cam.historial.find((ev) => ev.t);
+    const pastillaTexto = noche ? 'Visión nocturna' : ultimoEv ? `Último: ${cuando(ultimoEv.t)}` : (cam.estado && cam.estado.camara) || 'Cámara';
+    const pastilla = `<span class="pastilla-vidrio">${icono(noche ? 'info' : ultimoEv ? 'reloj' : 'camara')}<span class="pastilla-texto">${esc(pastillaTexto)}</span></span>`;
+    const enLinea = camaraEnLinea();
+    const acciones = clase === 'alarma' ? '' : `<div class="heroe-acciones">
+        <button type="button" class="accion" data-accion="ver-foto"${enLinea ? '' : ' disabled'}>
+          <span class="accion-circulo">${icono('imagen')}</span><span>Foto de ahora</span></button>
+        <a class="accion" href="#familia"><span class="accion-circulo">${icono('usuarios')}</span><span>Familia</span></a>
+        <a class="accion" href="#historial"><span class="accion-circulo">${icono('historial')}</span><span>Historial</span></a>
+      </div>`;
+    return `<section class="heroe heroe--camara${clase ? ' heroe--' + clase : ''}">
+      <div class="heroe-arriba">
+        ${pastilla}
+        <a class="circulo circulo--blanco" href="${alertaActiva() ? '#alerta' : enlace}" aria-label="${alertaActiva() ? 'Ver la alerta' : enlace === '#camara' ? 'Abrir la cámara' : 'Ver el historial'}">${icono('diagonal', 'ic--20')}</a>
+      </div>
+      <div class="radar" aria-hidden="true">
+        <span class="radar-anillo"></span><span class="radar-anillo"></span><span class="radar-anillo"></span>
+        <span class="radar-centro">${icono(centro)}</span>
+      </div>
+      <div class="heroe-texto">
+        <h2 class="heroe-titulo">${esc(titulo)}</h2>
+        <p class="heroe-sub">${esc(texto)}</p>
+      </div>
+      ${acciones}
+    </section>`;
+  }
+
+  function pedirFoto() {
+    if (!camaraEnLinea() || cam.instantaneaPedida) return;
+    cliente.publish(base() + 'camara/cmd', 'instantanea', { qos: 1 });
+    cam.instantaneaPedida = Date.now();
+    setTimeout(() => {
+      if (cam.instantaneaPedida && Date.now() - cam.instantaneaPedida >= 8000) {
+        cam.instantaneaPedida = 0;
+        nota('La cámara no mandó la foto. Inténtalo otra vez.', 'error');
+        render();
+      }
+    }, 8000);
+    render();
   }
 
   // Mientras suena la sirena de la Tapo: un botón rojo arriba de todo para callarla
@@ -2323,8 +2433,10 @@
       pintar(c, html);
     } else {
       // Otra pestaña: aparece al instante (como en iOS, sin empujón de lado).
+      // Entrar a una pantalla hija o volver: se desliza (animarPaso).
       // Solo la primera vez que se abre la app, el contenido entra escalonado.
       const primeraVez = vistaDibujada === null;
+      const anterior = vistaDibujada;
       c.innerHTML = html;
       vistaDibujada = st.vista;
       if (primeraVez) {
@@ -2332,12 +2444,33 @@
         setTimeout(() => c.classList.remove('entrada'), 700);
         // El indicador de las pestañas se coloca sin animar y desde ahí ya se desliza
         requestAnimationFrame(() => requestAnimationFrame(() => $('#indicador').classList.add('listo')));
+      } else {
+        animarPaso(c, anterior, st.vista);
       }
     }
     if (st.vista === 'camara' && videoEnCasa()) montarCamara();
     else pararCamara();
     if (st.vista === 'escanear') montarEscaner();
     else if (escaneando()) cancelarEscaneo(); // salió de la pantalla a medio escanear: no se guarda nada
+  }
+
+  /*
+    Pasar de una pantalla a otra, como en iOS (skill «apple-design»): entrar a una pantalla más adentro la trae
+    desde la derecha; volver, desde la izquierda. Las pestañas de abajo cambian al instante (como en iOS).
+    Mismas curva y duración que el cajón de las hojas (--ease-drawer). Con «reducir movimiento», nada.
+  */
+  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, alarma: 1, camara: 1, alerta: 1, familia: 1, escanear: 2 };
+
+  function animarPaso(c, de, a) {
+    if (menosMovimiento.matches || !c.animate) return;
+    const pDe = PROFUNDIDAD[de] || 0;
+    const pA = PROFUNDIDAD[a] || 0;
+    if (pDe === 0 && pA === 0) return; // otra pestaña
+    const desde = pA >= pDe ? 32 : -32; // más adentro (o al lado): desde la derecha; volver: desde la izquierda
+    c.animate(
+      [{ opacity: 0, transform: `translateX(${desde}px)` }, { opacity: 1, transform: 'translateX(0)' }],
+      { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' }
+    );
   }
 
   // Cada número nuevo de la cuenta regresiva entra desde abajo
@@ -2449,18 +2582,11 @@
         }
         break;
       case 'instantanea':
-        if (camaraEnLinea()) {
-          cliente.publish(base() + 'camara/cmd', 'instantanea', { qos: 1 });
-          cam.instantaneaPedida = Date.now();
-          setTimeout(() => {
-            if (cam.instantaneaPedida && Date.now() - cam.instantaneaPedida >= 8000) {
-              cam.instantaneaPedida = 0;
-              nota('La cámara no mandó la foto. Inténtalo otra vez.', 'error');
-              render();
-            }
-          }, 8000);
-          render();
-        }
+        pedirFoto();
+        break;
+      case 'ver-foto': // desde la tarjeta de Inicio: abre la cámara y pide la foto
+        if (location.hash !== '#camara') location.hash = '#camara';
+        pedirFoto();
         break;
       case 'agregar-familiar': {
         const motivo = porQueNoSePuedeEscanear();

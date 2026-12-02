@@ -55,6 +55,26 @@
 /* Solo cámara (sin alarma): la tarjeta de la cámara ocupa toda la fila de Inicio */
 .tarjeta--sola { grid-column: 1 / -1; }
 
+/*
+  Tarjeta negra de la cámara (heroeCamara): usa el radar de la alarma (estilos.css). «vigilando» y «alarma» ya
+  están allí; aquí, los dos estados que solo tiene la cámara:
+  - aviso: vio a alguien y espera una cara de la familia. Ámbar y más rápido que vigilando (hay que mirar).
+  - familia: alguien de la familia a la vista. Verde y más lento: todo en calma.
+*/
+.heroe--aviso .radar-centro { background: var(--aviso); border-color: transparent; color: var(--negro); }
+.heroe--aviso .radar-anillo { border-color: rgba(217, 154, 0, .6); }
+.heroe--familia .radar-centro { background: var(--verde); border-color: transparent; color: var(--negro); }
+.heroe--familia .radar-anillo { border-color: var(--anillo-verde); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .heroe--aviso .radar-anillo { animation: onda 1.6s ease-out infinite; }
+  .heroe--aviso .radar-anillo:nth-child(2) { animation-delay: .35s; }
+  .heroe--aviso .radar-anillo:nth-child(3) { animation-delay: .7s; }
+  .heroe--familia .radar-anillo { animation: onda 3.6s ease-out infinite; }
+  .heroe--familia .radar-anillo:nth-child(2) { animation-delay: .8s; }
+  .heroe--familia .radar-anillo:nth-child(3) { animation-delay: 1.6s; }
+}
+
 /* Alerta de la cámara: franja con el estado bajo el título */
 .alerta-cabeza {
   display: flex;
