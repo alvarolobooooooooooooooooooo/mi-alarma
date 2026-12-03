@@ -128,7 +128,7 @@
       vapid: null,         // clave pública de los avisos push de la cámara
       clave: null,         // clave pública para cifrar el escaneo de caras
       avisos: null,        // {telefonos, ultimo, motivo}
-      ajustes: { avisar: 'siempre', familiares: false, sirena: true, saludo: true, zona: null },
+      ajustes: { avisar: 'siempre', familiares: false, sirena: true, saludo: true, pausa: 5, zona: null },
       zonaEdicion: null,   // {puntos: [[x, y], ...]} mientras se marca la zona en la pantalla «Zona de vigilancia»
       perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
       dispositivo: null,   // estado y ajustes de la cámara que publica la PC (camara/dispositivo)
@@ -1684,7 +1684,7 @@
       case 'dispositivo': recibirDispositivo(jsonDe(datos)); break;
       case 'ajustes': {
         const a = jsonDe(datos);
-        if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares, sirena: a.sirena !== false, saludo: a.saludo !== false, zona: zonaValida(a.zona) };
+        if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares, sirena: a.sirena !== false, saludo: a.saludo !== false, pausa: PAUSAS.includes(a.pausa) ? a.pausa : 5, zona: zonaValida(a.zona) };
         break;
       }
       case 'registro': recibirRegistro(jsonDe(datos)); return;
@@ -1998,7 +1998,10 @@
     // queda guardada una alerta ya cerrada: antes, al reconocerte, la pantalla mostraba esa alerta vieja
     if (!(a && a.estado === 'activa') && (sirenaCamara() === 'familia' || sirenaCamara() === 'silenciada')) {
       const quien = cam.estado && typeof cam.estado.quien === 'string' ? cam.estado.quien : '';
-      partes.push(titular(quien ? `Te reconoció: ${esc(quien)}` : 'En pausa', 'Las alertas vuelven cuando no quede nadie a la vista'));
+      const minutos = sirenaCamara() === 'familia' ? cam.ajustes.pausa : 0;
+      partes.push(titular(quien ? `Te reconoció: ${esc(quien)}` : 'En pausa', minutos
+        ? `Las alertas vuelven tras ${minutos === 1 ? '1 minuto' : `${minutos} minutos`} sin nadie a la vista`
+        : 'Las alertas vuelven cuando no quede nadie a la vista'));
       partes.push(`<div class="principal">${heroeCamara('#camara')}</div>`);
       return partes.join('');
     }
@@ -2636,6 +2639,24 @@
       </section>`;
   }
 
+  // Pausa después de reconocer a la familia (por la cara o con Face ID): no vuelve a pitar ni avisar hasta que pasa
+  // este tiempo sin ver a nadie. Con 30 s fijos, salir del cuadro un momento y volver hacía avisar otra vez.
+  const PAUSAS = [1, 5, 15, 30];
+
+  function seccionPausa(deshabilitado) {
+    const filas = PAUSAS.map((m) => `
+          <label class="fila" for="pausa-${m}">
+            <span class="fila-texto"><span class="fila-titulo">${m === 1 ? '1 minuto' : `${m} minutos`}</span>${m === 5 ? '<span class="fila-sub">Recomendado</span>' : ''}</span>
+            <input type="radio" class="opcion" name="pausa" id="pausa-${m}" value="${m}"${cam.ajustes.pausa === m ? ' checked' : ''}${deshabilitado}>
+          </label>`).join('');
+    return `<section class="grupo">
+        <h2 class="rotulo-seccion">Después de reconocerte</h2>
+        <div class="lista" role="radiogroup" aria-label="Pausa después de reconocerte">${filas}
+        </div>
+        <p class="ayuda-lista">Cuando la cámara te reconoce o usas Face ID, no vuelve a pitar ni avisar hasta que pase este tiempo sin ver a nadie. Más largo es más cómodo; más corto, más seguro.</p>
+      </section>`;
+  }
+
   function textoSirena() {
     if (!cam.ajustes.sirena) return 'Apagada: la cámara solo te avisa al celular.';
     const tapo = (cam.estado && cam.estado.tapo) || '';
@@ -2705,7 +2726,7 @@
           </label>
         </div>
         <p class="ayuda-lista">${ayuda}</p>
-      </section>`;
+      </section>${sirenaCamara() !== null ? seccionPausa(deshabilitado) : ''}`;
   }
 
   function hojaContactos() {
@@ -3874,6 +3895,14 @@
       guardarPrefs();
       conectar(); // se vuelve a suscribir con o sin los temas de la alarma
       nota(prefs.conAlarma ? 'Alarma activada: aparece junto con la cámara.' : 'Listo: la app muestra solo la cámara.');
+      return;
+    }
+
+    if (e.target.name === 'pausa') {
+      cam.ajustes.pausa = Number(e.target.value);
+      if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
+      else nota(`Listo: después de reconocerte, espera ${cam.ajustes.pausa === 1 ? '1 minuto' : `${cam.ajustes.pausa} minutos`} sin ver a nadie.`);
+      render();
       return;
     }
 
