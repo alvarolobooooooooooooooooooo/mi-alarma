@@ -65,6 +65,7 @@
   let nombreNuevo = '';  // al crear una cuenta con correo: el nombre va en el perfil desde que se crea
   let desbloqueado = false;
   let ocultaDesde = 0;
+  let pedidoSoloEn = 0;  // cuándo se pidió Face ID solo por última vez (para no pedirlo dos veces seguidas)
   let capa = null;
 
   /* ---------- Utilidades ---------- */
@@ -337,6 +338,8 @@
       mostrar(`${marca()}${ui.titular('No se pudo entrar', mensajeError(e))}${btn('reintentar', 'Volver a probar', 'fuerte', 'reiniciar')}${btn('salir', 'Cerrar sesión', 'suave')}`);
       return;
     }
+    if (faceIdActivo() && !desbloqueado && desbloqueoReciente()) desbloqueado = true;  // la app solo se recargó
+    try { sessionStorage.removeItem(SESION_OCULTA); } catch (e) { /* sin almacenamiento */ }
     if (faceIdActivo() && !desbloqueado) {
       pantallaBloqueo('', true);
       return;
@@ -478,6 +481,25 @@
   /* ---------- Face ID (WebAuthn: la llave queda en este teléfono) ---------- */
 
   const claveFaceId = () => usuario ? 'blok:faceid:' + usuario.uid : '';
+  /* El desbloqueo con Face ID se recuerda en esta sesión de la app (sessionStorage: se borra al cerrarla del todo).
+     Antes vivía solo en memoria: cuando la app se recargaba sola para usar una versión nueva (app.js,
+     «controllerchange»), volvía a pedir Face ID, a veces justo después de usarlo (lo notó el usuario, 2026-12-03).
+     Igual que antes, se vuelve a pedir si la app pasó más de BLOQUEO_TRAS_MS en segundo plano. */
+  const SESION_DESBLOQUEO = 'blok:desbloqueo';
+  const SESION_OCULTA = 'blok:oculta';
+  function recordarDesbloqueo() {
+    try { sessionStorage.setItem(SESION_DESBLOQUEO, usuario ? usuario.uid : ''); } catch (e) { /* sin almacenamiento */ }
+  }
+  function olvidarDesbloqueo() {
+    try { sessionStorage.removeItem(SESION_DESBLOQUEO); } catch (e) { /* sin almacenamiento */ }
+  }
+  function desbloqueoReciente() {
+    try {
+      const oculta = Number(sessionStorage.getItem(SESION_OCULTA)) || 0;
+      if (oculta && Date.now() - oculta > BLOQUEO_TRAS_MS) return false;
+      return !!usuario && sessionStorage.getItem(SESION_DESBLOQUEO) === usuario.uid;
+    } catch (e) { return false; }
+  }
   const faceIdActivo = () => !!(usuario && localStorage.getItem(claveFaceId()));
   const faceIdPosible = () => !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
 
@@ -494,6 +516,7 @@
     } });
     localStorage.setItem(claveFaceId(), b64u.de(cred.rawId));
     desbloqueado = true;
+    recordarDesbloqueo();
   }
 
   function desactivarFaceId() {
@@ -510,6 +533,7 @@
       timeout: 60000,
     } });
     desbloqueado = true;
+    recordarDesbloqueo();
   }
 
   function pantallaBloqueo(aviso, probarYa) {
@@ -526,8 +550,12 @@
           <button type="button" class="cuentas-enlace" data-c="salir">Entrar de otra forma</button>
         </div>
       </div>`, 0);
-    // Al abrir la app se pide Face ID solo (si el teléfono lo deja sin un toque; si no, queda el botón)
-    if (probarYa) setTimeout(() => intentarDesbloqueo(true), 350);
+    // Al abrir la app se pide Face ID solo (si el teléfono lo deja sin un toque; si no, queda el botón). Una sola vez
+    // aunque la pantalla se vuelva a dibujar enseguida (si no, salía dos veces seguidas)
+    if (probarYa && Date.now() - pedidoSoloEn > 3000) {
+      pedidoSoloEn = Date.now();
+      setTimeout(() => intentarDesbloqueo(true), 350);
+    }
   }
 
   let desbloqueando = false;
@@ -553,12 +581,18 @@
   // Volver a la app después de un rato: si tiene Face ID, se vuelve a pedir
   document.addEventListener('visibilitychange', () => {
     if (!activo() || !usuario || !faceIdActivo()) return;
-    if (document.visibilityState === 'hidden') { ocultaDesde = Date.now(); return; }
+    if (document.visibilityState === 'hidden') {
+      ocultaDesde = Date.now();
+      try { sessionStorage.setItem(SESION_OCULTA, String(ocultaDesde)); } catch (e) { /* sin almacenamiento */ }
+      return;
+    }
     if (ocultaDesde && Date.now() - ocultaDesde > BLOQUEO_TRAS_MS && capa && capa.hidden) {
       desbloqueado = false;
+      olvidarDesbloqueo();
       pantallaBloqueo('', true);
     }
     ocultaDesde = 0;
+    try { sessionStorage.removeItem(SESION_OCULTA); } catch (e) { /* sin almacenamiento */ }
   });
 
   /* ---------- Acciones de la capa ---------- */
@@ -624,6 +658,7 @@
 
   async function cerrarSesion() {
     desbloqueado = false;
+    olvidarDesbloqueo();
     casaActual = null;
     perfil = null;
     try { await auth.signOut(); } catch (e) { /* sin internet: igual se sale */ }
@@ -682,6 +717,8 @@
   window.BlokCuentas = {
     activo,
     iniciar,
+    // Si se está mostrando algo de las cuentas (entrar, Face ID): app.js no recarga la página mientras tanto
+    enPantalla: () => !!(capa && !capa.hidden),
     info: () => ({
       correo: usuario ? usuario.email || '' : '', nombre: usuario ? usuario.displayName || (perfil && perfil.nombre) || '' : '',
       casa: casaActual, faceId: faceIdActivo(), faceIdPosible: faceIdPosible(),

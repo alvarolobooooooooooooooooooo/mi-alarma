@@ -3256,7 +3256,13 @@
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!teniaVersion || recargando || escaneando()) return;
       recargando = true;
-      location.reload();
+      // Con la pantalla de entrar o de Face ID abierta, se espera a que termine: recargar en medio cortaba el Face ID
+      // y lo volvía a pedir (cuentas.js además recuerda el desbloqueo, así que después no lo pide otra vez)
+      const recargar = () => {
+        if (cuentas && cuentas.enPantalla()) setTimeout(recargar, 1000);
+        else location.reload();
+      };
+      recargar();
     });
     navigator.serviceWorker.register('sw.js').catch(() => { /* sin modo sin conexión */ });
     // Buscar versión nueva cada vez que se vuelve a la app (no solo al abrirla de cero): en iPhone, volver desde otra
