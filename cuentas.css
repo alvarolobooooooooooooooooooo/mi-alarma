@@ -226,12 +226,13 @@ html.cuentas-arrancando .pestanas { visibility: hidden; }
 }
 .cuentas-escudo-base { opacity: .2; }
 .cuentas-escudo-trazo { stroke-dasharray: 100 0; }
-.cuentas-escudo-check { stroke-dasharray: 100; stroke-dashoffset: 100; }
+.cuentas-escudo-check { opacity: .2; }  /* el logo siempre lleva su ✓ (como en la barra de la app) */
+.cuentas-escudo--quieto .cuentas-escudo-check { opacity: 1; }
 .cuentas-escudo--quieto .cuentas-escudo-base { opacity: 1; }
 .cuentas-escudo--quieto .cuentas-escudo-trazo { opacity: 0; }
 .cuentas-escudo--listo .cuentas-escudo-base { opacity: 1; }
 .cuentas-escudo--listo .cuentas-escudo-trazo { opacity: 0; }
-.cuentas-escudo--listo .cuentas-escudo-check { stroke-dashoffset: 0; transition: stroke-dashoffset 450ms var(--ease-out); }
+.cuentas-escudo--listo .cuentas-escudo-check { opacity: 1; }
 button.cuentas-escudo { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button.cuentas-escudo:active { transform: scale(.96); }
 
@@ -241,6 +242,8 @@ button.cuentas-escudo:active { transform: scale(.96); }
     animation: cuentas-recorrer 1.8s var(--ease-in-out) var(--fase, 0ms) infinite;
   }
   .cuentas-escudo--verificando .cuentas-escudo-base { opacity: .35; }
+  /* Al entrar con Face ID, el ✓ se vuelve a dibujar */
+  .cuentas-escudo--listo .cuentas-escudo-check { stroke-dasharray: 100; animation: cuentas-dibujar 450ms var(--ease-out) both; }
   .cuentas-escudo--cargando svg { animation: cuentas-brillo 1.8s ease-in-out var(--fase, 0ms) infinite; }
   .cuentas-escudo--quieto svg { animation: cuentas-brillo 3.6s ease-in-out infinite; }
   .cuentas-centro .cuentas-cargando,
@@ -256,6 +259,10 @@ button.cuentas-escudo:active { transform: scale(.96); }
   0% { stroke-dasharray: 2 98; stroke-dashoffset: 0; }
   50% { stroke-dasharray: 42 58; stroke-dashoffset: -30; }
   100% { stroke-dasharray: 2 98; stroke-dashoffset: -100; }
+}
+@keyframes cuentas-dibujar {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
 }
 @keyframes cuentas-brillo {
   0%, 100% { filter: drop-shadow(0 0 6px rgba(46, 217, 1, .25)); }
