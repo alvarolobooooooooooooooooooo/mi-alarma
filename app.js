@@ -480,8 +480,33 @@
     partes.push(botonApagarSirena());
     if (alertaActiva()) partes.push(botonesEmergencia());
     if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
+    partes.push(tarjetaAvisos());
     partes.push(ultimos());
     return partes.join('');
+  }
+
+  // Si este teléfono no recibe los avisos de la cámara, se dice en Inicio (es lo principal de BloK). «Ahora no» la
+  // esconde 7 días.
+  function tarjetaAvisos() {
+    if (prefs.modo !== 'real' || !camaraEnLinea() || avisosActivos()) return '';
+    if (prefs.avisosLuego && Date.now() - prefs.avisosLuego < 7 * 86400000) return '';
+    const negado = avisosPosibles() && Notification.permission === 'denied';
+    const texto = !avisosPosibles()
+      ? (esIOS() ? 'Para que te avise aunque BloK esté cerrada, agrégala a la pantalla de inicio (Compartir → Agregar a inicio) y ábrela desde ahí.'
+        : 'Este navegador no permite avisos.')
+      : negado ? 'El teléfono tiene bloqueadas las notificaciones de BloK. Actívalas en Ajustes del teléfono → Notificaciones → BloK.'
+      : 'Para que este teléfono te avise si la cámara ve a un desconocido, aunque BloK esté cerrada.';
+    return `<section class="aviso aviso--avisos">
+      <span class="aviso-icono">${icono('campana', 'ic--20')}</span>
+      <div class="aviso-cuerpo">
+        <h2 class="aviso-titulo">Este teléfono no recibe avisos</h2>
+        <p class="aviso-texto">${texto}</p>
+        <div class="aviso-botones">
+          ${avisosPosibles() && !negado ? boton({ accion: 'activar-avisos', texto: 'Activar avisos', tipo: 'fuerte', ic: 'campana' }) : ''}
+          <button type="button" class="enlace" data-accion="avisos-luego">Ahora no</button>
+        </div>
+      </div>
+    </section>`;
   }
 
   /* ---------- Cámara en vivo (HLS desde el servidor de video de la estación) ---------- */
@@ -1072,7 +1097,7 @@
         break;
       }
       case 'clave': cam.clave = textoDe(datos) || null; break;
-      case 'avisos': cam.avisos = jsonDe(datos); break;
+      case 'avisos': cam.avisos = jsonDe(datos); resultadoPruebaAviso(); break;
       case 'dispositivo': recibirDispositivo(jsonDe(datos)); break;
       case 'ajustes': {
         const a = jsonDe(datos);
@@ -1995,6 +2020,73 @@
     prefs.camSuscripcion = '';
   }
 
+  /* Activar los avisos en ESTE teléfono (el interruptor de Ajustes o la tarjeta de Inicio). Cada app web tiene su
+     propia suscripción: los avisos que se activaron en la app de GitHub Pages no llegan a la de Firebase (pasó el
+     2026-12-03: la PC mandaba los avisos, Apple los aceptaba, pero la app nueva nunca los había activado). */
+  const avisosPosibles = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const avisosActivos = () => !!prefs.avisosCamara && avisosPosibles() && Notification.permission === 'granted';
+
+  async function activarAvisosCamara() {
+    if (!avisosPosibles()) {
+      nota(esIOS()
+        ? 'En iPhone, primero agrega la app a la pantalla de inicio. Después activa los avisos desde ahí.'
+        : 'Este navegador no permite avisos.', 'error');
+      return false;
+    }
+    let permiso = Notification.permission;
+    if (permiso === 'default') {
+      try { permiso = await Notification.requestPermission(); } catch (err) { permiso = 'denied'; }
+    }
+    if (permiso !== 'granted') {
+      nota('El teléfono no dio permiso para avisos. Actívalo en Ajustes del teléfono → Notificaciones → BloK.', 'error');
+      render();
+      return false;
+    }
+    let ok = true;
+    try {
+      prefs.avisosCamara = true;
+      await suscribirAvisosCamara();
+      nota('Listo: la cámara te va a avisar aunque la app esté cerrada.');
+    } catch (err) {
+      prefs.avisosCamara = false;
+      ok = false;
+      nota('No se pudieron activar los avisos de la cámara en este teléfono. Inténtalo otra vez.', 'error');
+    }
+    guardarPrefs();
+    render();
+    return ok;
+  }
+
+  // «Mandarme un aviso de prueba»: la PC lo manda solo a este teléfono y contesta en avisos.prueba
+  let pruebaAviso = null; // {desde, timer} mientras se espera la respuesta de la PC
+  function probarAvisoCamara() {
+    if (!prefs.camSuscripcion || !cliente || !cliente.connected || !camaraEnLinea()) {
+      nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
+      return;
+    }
+    clearTimeout(pruebaAviso && pruebaAviso.timer);
+    pruebaAviso = {
+      desde: Date.now(),
+      timer: setTimeout(() => {
+        pruebaAviso = null;
+        nota('La PC no contestó. Revisa que esté vigilando e inténtalo otra vez.', 'error');
+        render();
+      }, 20000),
+    };
+    cliente.publish(base() + 'camara/cmd', 'aviso-prueba:' + prefs.camSuscripcion, { qos: 1 });
+    nota('Pedido enviado. Si cierras la app, el aviso te llega en unos segundos.');
+    render();
+  }
+
+  function resultadoPruebaAviso() {
+    const r = cam.avisos && cam.avisos.prueba;
+    if (!pruebaAviso || !r || !(r.t * 1000 >= pruebaAviso.desde - 2000)) return;
+    clearTimeout(pruebaAviso.timer);
+    pruebaAviso = null;
+    if (r.codigo === 201) nota('Apple o Google recibió el aviso: ya debería aparecerte. Si no lo ves, revisa en Ajustes del teléfono que las notificaciones de BloK estén permitidas.');
+    else nota(`El aviso no se entregó (código ${r.codigo}${r.motivo ? ' · ' + r.motivo : ''}). Apaga y vuelve a encender «Avisos de la cámara».`, 'error');
+  }
+
   // En cada conexión: si la PC lo olvidó (o es otra PC), lo vuelve a anotar
   function registrarTelefonoCamara(c) {
     if (prefs.modo !== 'real' || !prefs.avisosCamara || !prefs.camSuscripcion || !c || !c.connected) return;
@@ -2086,6 +2178,7 @@
             <input type="checkbox" role="switch" class="interruptor" id="swFamiliares"${cam.ajustes.familiares ? ' checked' : ''}${deshabilitado}>
           </label>
         </div>
+        ${prefs.avisosCamara ? boton({ accion: 'aviso-prueba-camara', texto: pruebaAviso ? 'Mandando el aviso de prueba…' : 'Mandarme un aviso de prueba', tipo: 'suave', ic: 'campana', deshabilitado: !camaraEnLinea() || !!pruebaAviso }) : ''}
         <p class="ayuda-lista">${ayuda}</p>
       </section>${sirenaCamara() !== null ? seccionTiempos(deshabilitado) : ''}`;
   }
@@ -2704,6 +2797,17 @@
       case 'quien-soy':
         hojaQuienSoy(false);
         break;
+      case 'activar-avisos':
+        activarAvisosCamara(); // en el mismo toque: el iPhone solo pide permiso tras un toque
+        break;
+      case 'avisos-luego':
+        prefs.avisosLuego = Date.now();
+        guardarPrefs();
+        render();
+        break;
+      case 'aviso-prueba-camara':
+        probarAvisoCamara();
+        break;
       case 'apagar-sirena':
         if (cliente && cliente.connected) {
           cliente.publish(base() + 'camara/cmd', 'sirena:apagar', { qos: 1 });
@@ -3154,32 +3258,7 @@
         render();
         return;
       }
-      if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
-        e.target.checked = false;
-        nota(esIOS()
-          ? 'En iPhone, primero agrega la app a la pantalla de inicio. Después activa los avisos desde ahí.'
-          : 'Este navegador no permite avisos.', 'error');
-        return;
-      }
-      let permiso = Notification.permission;
-      if (permiso === 'default') {
-        try { permiso = await Notification.requestPermission(); } catch (err) { permiso = 'denied'; }
-      }
-      if (permiso !== 'granted') {
-        e.target.checked = false;
-        nota('El teléfono no dio permiso para avisos. Puedes activarlo en los ajustes del teléfono.', 'error');
-        return;
-      }
-      try {
-        prefs.avisosCamara = true;
-        await suscribirAvisosCamara();
-        nota('Listo: la cámara te va a avisar aunque la app esté cerrada.');
-      } catch (err) {
-        prefs.avisosCamara = false;
-        nota('No se pudieron activar los avisos de la cámara en este teléfono. Inténtalo otra vez.', 'error');
-      }
-      guardarPrefs();
-      render();
+      if (!(await activarAvisosCamara())) e.target.checked = false;
       return;
     }
 

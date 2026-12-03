@@ -1377,3 +1377,14 @@ button.fila, label.fila { cursor: pointer; }
 
 /* Una fila que hace algo que no se deshace solo (Cerrar sesión): en rojo y sin flecha */
 .fila--peligro .fila-titulo { color: var(--rojo-texto); }
+
+/* Inicio: «Este teléfono no recibe avisos», con el botón para activarlos */
+.aviso-botones {
+  margin-top: var(--e-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--e-2) var(--e-4);
+}
+.aviso-botones .boton { width: auto; }
+.aviso-botones .enlace { padding: 0; color: var(--aviso-texto); }
