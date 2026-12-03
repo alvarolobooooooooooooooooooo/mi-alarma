@@ -1,37 +1,26 @@
 /*
   BloK · app del teléfono (PWA)
 
-  Habla con el ESP32 por MQTT (un servidor de mensajes gratuito):
-    seguridad/<código>/estado     ← el ESP32 publica cómo está (JSON, retenido)
-    seguridad/<código>/historial  ← sus últimos 15 eventos (JSON, retenido)
-    seguridad/<código>/conexion   ← "en_linea" / "desconectada" (retenido)
-    seguridad/<código>/cmd        → la app manda: armar · desarmar · probar
-    seguridad/<código>/contactos  ↔ teléfonos de la caseta y de emergencias (retenido, lo comparte la familia)
+  Habla con la PC de la casa por MQTT (un servidor de mensajes, EMQX):
     seguridad/<código>/camara/…   ↔ la cámara de la casa: la PC que mira la Tapo (camara.py --blok, ver blok.py)
                                     publica alertas con foto, la familia y avisos push propios; la app escanea
                                     caras con la cámara del celular y se las manda cifradas a esa PC.
+    seguridad/<código>/contactos  ↔ teléfonos de la caseta y de emergencias (retenido, lo comparte la familia)
 
-  Sin código, la app funciona en «modo demostración»: simula la alarma
-  completa para poder mostrarla sin tener las piezas.
+  Sin código (o sin cuenta), la app queda «sin conectar»: se ve, pero sin datos.
 */
 'use strict';
 
 (function () {
   const VERSION = '0.1.0';
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
-  // alarma solo puede ver sus propios mensajes.
+  // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
   const SERVIDOR_PUBLICO = 'wss://broker.hivemq.com:8884/mqtt'; // el de las primeras pruebas, sin contraseña
-  // Clave pública VAPID para los avisos push. La privada está SOLO en el ESP32.
-  const VAPID_PUBLICA = 'BNg-CiMbkg8YUMRybTuJ_go0YIAGGwKJCg62iQKR6rVweDR-i0zs0IAFPz1icFT5fhaHcoSZjuteW8mZ2cQ_CG0';
   const CLAVE_PREFS = 'mi-alarma:prefs';
-  const DEMO = { armadoS: 10, sirenaS: 10, sensorS: 5 };
-  const ESPERA_RESPUESTA_MS = 7000; // si la alarma no contesta un comando
-  const ESPERA_ALARMA_MS = 6000;    // si el servidor no sabe nada de la alarma
   const VISTAS = ['inicio', 'historial', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
-  const HIJAS = ['alarma', 'camara', 'alerta', 'familia', 'escanear', 'perfil', 'dispositivo', 'zona'];
-  const ESTADOS = ['desarmada', 'armando', 'vigilando', 'alarma'];
+  const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'perfil', 'dispositivo', 'zona'];
 
   const $ = (s) => document.querySelector(s);
   // Cuentas (cuentas.js): solo en Firebase Hosting; en GitHub Pages la app sigue con código y contraseña a mano
@@ -88,15 +77,20 @@
   }
 
   const prefs = Object.assign(
-    { nombre: 'Casa', modo: 'demo', codigo: '', clave: '', servidor: SERVIDOR_POR_DEFECTO, avisos: false, letraGrande: false,
-      // Teléfonos de emergencia: se comparten con la familia por la alarma (tema «contactos») y quedan aquí también
+    { nombre: 'Casa', modo: 'demo', codigo: '', clave: '', servidor: SERVIDOR_POR_DEFECTO, letraGrande: false,
+      // Teléfonos de emergencia: se comparten con la familia por el servidor (tema «contactos») y quedan aquí también
       contactos: { casetaNombre: 'Caseta de seguridad', caseta: '', emergencias: '911' },
-      avisosCamara: false,
-      conAlarma: true },  // false: la casa solo tiene la cámara y la app esconde todo lo de la alarma
+      avisosCamara: false },
     leerPrefs()
   );
-  const usaAlarma = () => prefs.conAlarma !== false;
-  // Quien venía usando el servidor público pasa al privado (ahí está ahora su alarma)
+  // BloK ya no tiene alarma (2026-12-03): lo que quedó de ella en este teléfono se olvida (la suscripción de sus
+  // avisos push se da de baja al arrancar, más abajo)
+  const RESTOS_ALARMA = ['avisos', 'vapidUsada', 'pushDireccion', 'conAlarma', 'sensDemo'];
+  const habiaAlarma = RESTOS_ALARMA.some((k) => k in prefs);
+  RESTOS_ALARMA.forEach((k) => { delete prefs[k]; });
+  if (habiaAlarma) guardarPrefs();
+  try { localStorage.removeItem('mi-alarma:ultimo'); } catch (e) { /* sin almacenamiento */ }
+  // Quien venía usando el servidor público pasa al privado (ahí está ahora su casa)
   if (prefs.servidor === SERVIDOR_PUBLICO) prefs.servidor = SERVIDOR_POR_DEFECTO;
   const pideClave = () => prefs.servidor !== SERVIDOR_PUBLICO;
 
@@ -106,12 +100,12 @@
 
   /* ---------- Estado de la app ---------- */
 
-  // conexion: demo · conectando · esperando · en_linea · alarma_fuera · sin_servidor
-  const st = { vista: 'inicio', conexion: 'demo', alarma: null, historial: [], pendiente: null };
+  // conexion: demo (sin conectar) · conectando · reconectando · en_linea · sin_servidor · sin_permiso
+  const st = { vista: 'inicio', conexion: 'demo' };
 
   /*
     La cámara de la casa: el PC que mira la Tapo (camara.py --blok) publica en seguridad/<código>/camara/…
-    Lo que llega aquí es lo último que se sabe; nada de esto lo manda el ESP32.
+    Lo que llega aquí es lo último que se sabe.
   */
   // Con comodín: el servidor (EMQX gratuito) acepta como máximo 10 suscripciones por conexión y rechaza el resto
   // sin avisar. Con un tema por mensaje eran 17 y se perdían la foto de ahora, el escaneo y los contactos.
@@ -130,7 +124,7 @@
       vapid: null,         // clave pública de los avisos push de la cámara
       clave: null,         // clave pública para cifrar el escaneo de caras
       avisos: null,        // {telefonos, ultimo, motivo}
-      ajustes: { avisar: 'siempre', familiares: false, sirena: true, saludo: true, zona: null },
+      ajustes: { familiares: false, sirena: true, saludo: true, zona: null },
       zonaEdicion: null,   // {puntos: [[x, y], ...]} mientras se marca la zona en la pantalla «Zona de vigilancia»
       perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
       dispositivo: null,   // estado y ajustes de la cámara que publica la PC (camara/dispositivo)
@@ -143,14 +137,6 @@
   // Segundos que la sirena espera una cara de la familia (los publica la PC; 5 desde 2026-12-01)
   const graciaSirena = () => (cam.estado && typeof cam.estado.gracia === 'number' ? Math.round(cam.estado.gracia) : 5);
   let cam = camaraVacia();
-
-  const EVENTOS = {
-    movimiento: { titulo: 'Movimiento detectado', icono: 'persona', tono: 'peligro' },
-    armada: { titulo: 'Empezó a vigilar', icono: 'escudoCheck', tono: 'ok' },
-    desarmada: { titulo: 'Alarma desarmada', icono: 'escudo', tono: '' },
-    encendida: { titulo: 'La alarma se encendió', icono: 'power', tono: '' },
-    prueba: { titulo: 'Prueba de sirena', icono: 'volumen', tono: '' },
-  };
 
   /* ---------- Fechas y horas ---------- */
 
@@ -178,217 +164,19 @@
     return `${etiquetaDia(ms)}, ${fmtHora.format(ms)}`;
   }
 
-  function senal(rssi) {
-    if (typeof rssi !== 'number') return '—';
-    const txt = rssi >= -60 ? 'Buena' : rssi >= -72 ? 'Regular' : 'Débil';
-    return `${txt} (${rssi} dBm)`;
-  }
-
-  function segundosRestantes(a) {
-    if (!a || !a.armandoHasta) return 0;
-    return Math.max(0, Math.ceil((a.armandoHasta - Date.now()) / 1000));
-  }
-
-  /* ---------- Sonido (solo en la demostración: el de verdad lo hace la alarma) ---------- */
-
-  const sonido = (function () {
-    let ctx = null;
-    let osc = null;
-    let cambio = null;
-    let fin = null;
-
-    function asegurar() {
-      try {
-        if (!ctx) {
-          const AC = window.AudioContext || window.webkitAudioContext;
-          if (!AC) return null;
-          ctx = new AC();
-        }
-        if (ctx.state === 'suspended') ctx.resume();
-      } catch (e) { return null; }
-      return ctx;
-    }
-
-    function detener() {
-      clearInterval(cambio);
-      clearTimeout(fin);
-      if (osc) {
-        try { osc.stop(); } catch (e) { /* ya estaba parado */ }
-        osc.disconnect();
-        osc = null;
-      }
-    }
-
-    function tocar(segundos, dosTonos) {
-      const c = asegurar();
-      if (!c) return;
-      detener();
-      const volumen = c.createGain();
-      volumen.gain.value = 0.05;
-      volumen.connect(c.destination);
-      osc = c.createOscillator();
-      osc.type = 'square';
-      osc.frequency.value = dosTonos ? 1800 : 2000;
-      osc.connect(volumen);
-      osc.start();
-      if (dosTonos) {
-        let alto = true;
-        cambio = setInterval(() => {
-          alto = !alto;
-          if (osc) osc.frequency.value = alto ? 1800 : 1200;
-        }, 400);
-      }
-      fin = setTimeout(detener, segundos * 1000);
-    }
-
-    return { asegurar, tocar, detener };
-  })();
-
-  /* ---------- Modo demostración: la misma lógica del ESP32, simulada ---------- */
-
-  const demo = {
-    estado: 'desarmada',
-    armandoHasta: 0,
-    sensorHasta: 0,
-    alarmaDesde: 0,
-    ultimo: 0,
-    historial: [],
-
-    reiniciar() {
-      const ahora = Math.floor(Date.now() / 1000);
-      const m = 60;
-      const h = 3600;
-      this.estado = 'desarmada';
-      this.armandoHasta = 0;
-      this.sensorHasta = 0;
-      this.alarmaDesde = 0;
-      this.ultimo = ahora - (3 * h + 14 * m);
-      this.historial = [
-        { t: ahora - (3 * h + 12 * m), e: 'desarmada' },
-        { t: ahora - (3 * h + 14 * m), e: 'movimiento' },
-        { t: ahora - (5 * h + 41 * m), e: 'armada' },
-        { t: ahora - (20 * h + 7 * m), e: 'desarmada' },
-        { t: ahora - (29 * h + 3 * m), e: 'armada' },
-        { t: ahora - (30 * h + 26 * m), e: 'encendida' },
-      ];
-    },
-
-    evento(e) {
-      this.historial.unshift({ t: Math.floor(Date.now() / 1000), e });
-      if (this.historial.length > 15) this.historial.length = 15;
-    },
-
-    sirenaSonando() {
-      return this.estado === 'alarma' && Date.now() - this.alarmaDesde < DEMO.sirenaS * 1000;
-    },
-
-    foto() {
-      return {
-        estado: this.estado,
-        sensor: Date.now() < this.sensorHasta ? 1 : 0,
-        armandoHasta: this.estado === 'armando' ? this.armandoHasta : 0,
-        rssi: -58,
-        telegram: 1,
-        sirena: this.sirenaSonando() ? 1 : 0,
-        ultimo: this.ultimo,
-      };
-    },
-
-    publicar() {
-      st.historial = this.historial.slice();
-      aplicarEstado(this.foto());
-    },
-
-    comando(cmd) {
-      if (cmd === 'armar' && this.estado === 'desarmada') {
-        this.estado = 'armando';
-        this.armandoHasta = Date.now() + DEMO.armadoS * 1000;
-      } else if (cmd === 'desarmar' && this.estado !== 'desarmada') {
-        this.estado = 'desarmada';
-        this.armandoHasta = 0;
-        sonido.detener();
-        this.evento('desarmada');
-      } else if (cmd === 'probar' && this.estado === 'desarmada') {
-        this.evento('prueba');
-        sonido.tocar(1, false);
-      }
-      this.publicar();
-    },
-
-    mover() {
-      const ahora = Date.now();
-      this.sensorHasta = ahora + DEMO.sensorS * 1000;
-      if (this.estado === 'vigilando' || (this.estado === 'alarma' && !this.sirenaSonando())) {
-        this.estado = 'alarma';
-        this.alarmaDesde = ahora;
-        this.ultimo = Math.floor(ahora / 1000);
-        this.evento('movimiento');
-        sonido.tocar(DEMO.sirenaS, true);
-      } else if (this.estado === 'armando') {
-        nota('El sensor vio a alguien, pero la alarma todavía se está armando.');
-      } else if (this.estado === 'desarmada') {
-        nota('El sensor vio a alguien, pero la alarma está desarmada: no sonó.');
-      }
-      this.publicar();
-    },
-
-    tick() {
-      let cambio = false;
-      if (this.estado === 'armando' && Date.now() >= this.armandoHasta) {
-        this.estado = 'vigilando';
-        this.armandoHasta = 0;
-        this.evento('armada');
-        cambio = true;
-      }
-      const f = this.foto();
-      if (st.alarma && (st.alarma.sensor !== f.sensor || st.alarma.sirena !== f.sirena)) cambio = true;
-      if (cambio) this.publicar();
-    },
-  };
-
-  /* ---------- Conexión real con el ESP32 (MQTT) ---------- */
+  /* ---------- Conexión con el servidor de mensajes (MQTT) ---------- */
   /*
-    conexion: demo · conectando · reconectando · esperando · en_linea · alarma_fuera · sin_servidor
-
     Al salir de la app el teléfono corta la conexión para ahorrar batería.
     Al volver:
       - se reconecta de inmediato (no se espera a descubrir que se cortó),
-      - se sigue mostrando el último estado conocido, con «Actualizando…»,
-      - los botones funcionan: la orden espera y sale apenas hay conexión,
+      - se sigue mostrando lo último que se sabía de la cámara,
       - «Sin internet» solo aparece si de verdad no se pudo en GRACIA_MS.
   */
   const GRACIA_MS = 10000;
-  const CLAVE_ULTIMO = 'mi-alarma:ultimo';
 
   let cliente = null;
-  let esperaAlarma = null;
   let gracia = null;
-  let ordenEnEspera = null;
   const base = () => `seguridad/${prefs.codigo}/`;
-
-  // Lo último que se supo de la alarma, para mostrarlo al instante al abrir la app
-  function guardarUltimo() {
-    if (prefs.modo !== 'real' || !st.alarma) return;
-    try {
-      localStorage.setItem(CLAVE_ULTIMO, JSON.stringify({ codigo: prefs.codigo, alarma: st.alarma, historial: st.historial }));
-    } catch (e) { /* sin almacenamiento: solo se pierde el arranque rápido */ }
-  }
-
-  function leerUltimo() {
-    try {
-      const u = JSON.parse(localStorage.getItem(CLAVE_ULTIMO));
-      if (u && u.codigo === prefs.codigo && u.alarma && ESTADOS.includes(u.alarma.estado)) return u;
-    } catch (e) { /* nada guardado */ }
-    return null;
-  }
-
-  function cancelarPendiente() {
-    if (st.pendiente) {
-      clearTimeout(st.pendiente.timer);
-      st.pendiente = null;
-    }
-    ordenEnEspera = null;
-  }
 
   let generacion = 0;   // cada conectar() nuevo deja sin efecto a los anteriores
   let intentos = [];
@@ -396,7 +184,6 @@
 
   function desconectar() {
     generacion++;
-    clearTimeout(esperaAlarma);
     clearTimeout(gracia);
     clearTimeout(refuerzo);
     intentos.forEach((c) => { try { c.end(true); } catch (e) { /* ya estaba cerrado */ } });
@@ -419,27 +206,19 @@
     }, GRACIA_MS);
   }
 
-  // reanudar: volver a conectar sin borrar lo que se ve ni la orden que espera
+  // reanudar: volver a conectar sin borrar lo que se ve
   function conectar(opciones = {}) {
     const reanudar = !!opciones.reanudar;
     desconectar();
-    if (!reanudar) cancelarPendiente();
 
     if (prefs.modo !== 'real' || !prefs.codigo) {
       prefs.modo = 'demo';
       st.conexion = 'demo';
-      demo.publicar();
+      render();
       return;
     }
 
-    sonido.detener();
-
-    if (!reanudar) {
-      const ultimo = usaAlarma() ? leerUltimo() : null;
-      st.alarma = ultimo ? ultimo.alarma : null;
-      st.historial = ultimo ? ultimo.historial : [];
-      cam = camaraVacia();
-    }
+    if (!reanudar) cam = camaraVacia();
 
     if (!window.mqtt) {
       st.conexion = 'sin_servidor';
@@ -453,7 +232,7 @@
       return;
     }
 
-    st.conexion = st.alarma ? 'reconectando' : 'conectando';
+    st.conexion = reanudar ? 'reconectando' : 'conectando';
     render();
 
     const gen = generacion;
@@ -494,31 +273,15 @@
           intentos = [c];
         }
         clearTimeout(gracia);
-        // Solo cámara: no se escucha a la alarma (lo que quedó guardado de ella en el servidor no debe sonar aquí)
-        const temasAlarma = usaAlarma() ? [b + 'conexion', b + 'estado', b + 'historial', b + 'vapid'] : [];
-        c.subscribe(temasAlarma.concat(TEMAS_CAMARA.map((t) => b + t)), { qos: 1 });
-        if (usaAlarma()) registrarTelefono(c); // en cada conexión: si la alarma lo olvidó, lo vuelve a anotar
+        c.subscribe(TEMAS_CAMARA.map((t) => b + t), { qos: 1 });
         registrarTelefonoCamara(c);
         if (prefs.contactosPendientes) { // cambiados sin conexión: el servidor manda primero los viejos y luego estos
           c.publish(b + 'contactos', JSON.stringify(prefs.contactos), { qos: 1, retain: true });
           prefs.contactosPendientes = false;
           guardarPrefs();
         }
-        if (ordenEnEspera) {
-          c.publish(b + 'cmd', ordenEnEspera, { qos: 1, retain: false });
-          ordenEnEspera = null;
-        }
-        if (st.conexion !== 'en_linea') {
-          st.conexion = 'esperando';
-          render();
-        }
-        clearTimeout(esperaAlarma);
-        esperaAlarma = setTimeout(() => {
-          if (gen === generacion && st.conexion === 'esperando') {
-            st.conexion = 'alarma_fuera';
-            render();
-          }
-        }, ESPERA_ALARMA_MS);
+        st.conexion = 'en_linea';
+        render();
       });
 
       c.on('message', (tema, datos) => {
@@ -526,7 +289,6 @@
         const corto = tema.slice(b.length);
         if (corto.startsWith('camara/')) recibirCamara(corto.slice(7), datos); // las fotos llegan en binario
         else if (corto === 'contactos') recibirContactos(datos.toString());
-        else recibir(corto, datos.toString());
       });
 
       c.on('error', (err) => {
@@ -543,7 +305,7 @@
 
       c.on('close', () => {
         if (gen !== generacion || ganador !== c) return;
-        if (st.conexion === 'en_linea' || st.conexion === 'esperando') empezarGracia(c);
+        if (st.conexion === 'en_linea') empezarGracia(c);
       });
 
       return c;
@@ -555,129 +317,13 @@
       render();
       return;
     }
-    cliente = primero; // mientras tanto, las órdenes quedan esperando en este
+    cliente = primero;
     empezarGracia(primero);
 
     // Si en 1.2 s no conectó, se abre un segundo intento en paralelo
     refuerzo = setTimeout(() => {
       if (gen === generacion && !ganador) intentar();
     }, 1200);
-  }
-
-  function recibir(tema, texto) {
-    if (tema === 'vapid') {
-      // Cada alarma puede tener sus propias claves de avisos: si cambió, se vuelve a suscribir
-      if (/^[A-Za-z0-9_-]{80,}$/.test(texto)) {
-        st.vapid = texto;
-        if (prefs.avisos && prefs.vapidUsada && prefs.vapidUsada !== texto) {
-          suscribirAvisos().catch(() => { /* se reintenta al abrir la app */ });
-        }
-      }
-      return;
-    }
-    if (tema === 'conexion') {
-      st.conexion = texto === 'en_linea' ? 'en_linea' : 'alarma_fuera';
-      render();
-    } else if (tema === 'estado') {
-      let d;
-      try { d = JSON.parse(texto); } catch (e) { return; }
-      aplicarEstado({
-        estado: d.estado,
-        sensor: d.sensor ? 1 : 0,
-        armandoHasta: d.estado === 'armando' && d.restante ? Date.now() + d.restante * 1000 : 0,
-        rssi: typeof d.rssi === 'number' ? d.rssi : null,
-        telegram: d.telegram ? 1 : 0,
-        sirena: d.sirena ? 1 : 0,
-        ultimo: d.ultimo || 0,
-        avisos: d.avisos || 0,
-        ultimoAviso: d.ultimoAviso || 0,
-        motivo: typeof d.motivo === 'string' ? d.motivo : '',
-        fw: typeof d.fw === 'string' ? d.fw : '',
-        ota: typeof d.ota === 'string' ? d.ota : '',
-        sens: ['alta', 'normal', 'baja'].includes(d.sens) ? d.sens : '',
-        radar: d.radar ? 1 : 0,
-        doble: d.doble === undefined ? null : (d.doble ? 1 : 0),
-        conSirena: d.conSirena === undefined ? null : (d.conSirena ? 1 : 0),
-        pirN: typeof d.pirN === 'number' ? d.pirN : null,
-        pirUlt: typeof d.pirHace === 'number' ? (d.pirHace >= 0 ? Date.now() - d.pirHace * 1000 : 0) : null,
-        radarUlt: typeof d.radarHace === 'number' ? (d.radarHace >= 0 ? Date.now() - d.radarHace * 1000 : 0) : null,
-        encendida: typeof d.seg === 'number' ? Date.now() - d.seg * 1000 : null,
-        radarN: typeof d.radarN === 'number' ? d.radarN : null,
-        calentando: d.calentando ? 1 : 0,
-      });
-    } else if (tema === 'historial') {
-      try {
-        const h = JSON.parse(texto);
-        if (Array.isArray(h)) {
-          st.historial = h.filter((ev) => ev && typeof ev.e === 'string');
-          guardarUltimo();
-          render();
-        }
-      } catch (e) { /* mensaje dañado: se ignora */ }
-    }
-  }
-
-  const RESPUESTA_ESPERADA = {
-    armar: (e) => e === 'armando' || e === 'vigilando',
-    desarmar: (e) => e === 'desarmada',
-    probar: () => true,
-    'aviso-prueba': () => true,
-    actualizar: () => true,
-  };
-
-  const EN_CAMINO = ['conectando', 'reconectando', 'esperando'];
-  const SIN_ALARMA = ['alarma_fuera', 'sin_servidor', 'sin_permiso'];
-
-  function enviar(cmd) {
-    if (prefs.modo !== 'real') {
-      demo.comando(cmd);
-      return;
-    }
-    if (st.pendiente) return;
-
-    const conectado = !!(cliente && cliente.connected);
-    if (!cliente || (!conectado && !EN_CAMINO.includes(st.conexion)) || st.conexion === 'alarma_fuera') {
-      nota('La alarma no está conectada. Revisa que esté enchufada y con WiFi.', 'error');
-      return;
-    }
-
-    // Conectado: sale ya. Reconectando: espera y sale apenas haya conexión.
-    if (conectado) cliente.publish(base() + 'cmd', cmd, { qos: 1, retain: false });
-    else ordenEnEspera = cmd;
-
-    st.pendiente = {
-      cmd,
-      timer: setTimeout(() => {
-        const nuncaSalio = ordenEnEspera !== null;
-        st.pendiente = null;
-        ordenEnEspera = null; // una orden vieja nunca debe llegar tarde a la alarma
-        nota(nuncaSalio
-          ? 'No se pudo conectar con la alarma. Revisa tu internet e inténtalo otra vez.'
-          : 'La alarma no respondió. Revisa que esté encendida y con WiFi.', 'error');
-        render();
-      }, ESPERA_RESPUESTA_MS + (conectado ? 0 : GRACIA_MS)),
-    };
-    render();
-  }
-
-  function aplicarEstado(nuevo) {
-    if (!ESTADOS.includes(nuevo.estado)) return;
-    const antes = st.alarma;
-    st.alarma = nuevo;
-
-    if (st.pendiente && (RESPUESTA_ESPERADA[st.pendiente.cmd] || (() => true))(nuevo.estado)) {
-      clearTimeout(st.pendiente.timer);
-      st.pendiente = null;
-    }
-
-    const entro = nuevo.estado === 'alarma' && (!antes || antes.estado !== 'alarma');
-    const otraVez = antes && antes.estado === 'alarma' && nuevo.estado === 'alarma' &&
-      nuevo.ultimo && nuevo.ultimo !== antes.ultimo;
-    if (entro || otraVez) avisarAlarma(nuevo);
-
-    render();
-    guardarUltimo();
-    if (entro || otraVez) golpeAlarma();
   }
 
   /* ---------- Avisos ---------- */
@@ -693,106 +339,11 @@
     notaTimer = setTimeout(() => { delete el.dataset.visible; }, tipo === 'error' ? 6000 : 3500);
   }
 
-  function avisarAlarma(a) {
-    const hora = a.ultimo ? fmtHora.format(a.ultimo * 1000) : '';
-    try { if (navigator.vibrate) navigator.vibrate([500, 200, 500, 200, 900]); } catch (e) { /* sin vibración */ }
-
-    if (st.vista !== 'alarma') nota(`¡Movimiento detectado${hora ? ' · ' + hora : ''}! Ve a Alarma para apagarla.`, 'error');
-
-    if (prefs.avisos && document.visibilityState !== 'visible' && 'Notification' in window &&
-        Notification.permission === 'granted' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.ready
-        .then((r) => r.showNotification('¡Movimiento detectado!', {
-          body: `${prefs.nombre}${hora ? ' · ' + hora : ''}. Abre la app para apagar la alarma.`,
-          tag: 'alarma',
-          renotify: true,
-          icon: 'iconos/icon-192.png',
-          badge: 'iconos/insignia-96.png',
-        }))
-        .catch(() => {});
-    }
-  }
-
-  /* ---------- Avisos push: llegan aunque la app esté cerrada ----------
-     El teléfono le pide a Apple o Google una «dirección de aviso» y la app se la
-     anota a la alarma por MQTT (push/alta). Cuando hay alarma, el ESP32 manda el
-     aviso firmado con su clave VAPID directo a esa dirección. Sin servidor propio. */
-
+  // Claves en base64url (la de los avisos push de la cámara, la del cifrado del escaneo, Face ID) a bytes
   function claveABytes(b64url) {
     const relleno = '='.repeat((4 - (b64url.length % 4)) % 4);
     const binario = atob((b64url + relleno).replace(/-/g, '+').replace(/_/g, '/'));
     return Uint8Array.from(binario, (c) => c.charCodeAt(0));
-  }
-
-  async function suscribirAvisos() {
-    const clave = st.vapid || VAPID_PUBLICA;
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (sub && prefs.vapidUsada && prefs.vapidUsada !== clave) {
-      // Suscrito con la clave de otra alarma: hay que darse de baja y volver a suscribirse
-      if (cliente && cliente.connected) cliente.publish(base() + 'push/baja', sub.endpoint, { qos: 1 });
-      await sub.unsubscribe();
-      sub = null;
-    }
-    if (!sub) {
-      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: claveABytes(clave) });
-    }
-    prefs.vapidUsada = clave;
-    prefs.pushDireccion = sub.endpoint;
-    guardarPrefs();
-    registrarTelefono(cliente);
-  }
-
-  async function desactivarAvisos() {
-    try {
-      if ('serviceWorker' in navigator) {
-        const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.getSubscription();
-        if (sub) {
-          if (prefs.modo === 'real' && cliente && cliente.connected) {
-            cliente.publish(base() + 'push/baja', sub.endpoint, { qos: 1 });
-          }
-          await sub.unsubscribe();
-        }
-      }
-    } catch (e) { /* ya no estaba suscrito */ }
-    prefs.pushDireccion = '';
-  }
-
-  // Se llama en cada conexión: si la alarma se reinició o lo olvidó, lo vuelve a anotar
-  function registrarTelefono(c) {
-    if (prefs.modo !== 'real' || !prefs.avisos || !prefs.pushDireccion || !c || !c.connected) return;
-    c.publish(base() + 'push/alta', prefs.pushDireccion, { qos: 1 });
-  }
-
-  // El aviso llega sin contenido, igual que uno de verdad. Esta marca le dice al
-  // service worker que es de prueba, para que no muestre «¡Alerta!».
-  function marcarPrueba() {
-    if (!('caches' in window)) return Promise.resolve();
-    return caches.open('mi-alarma-datos')
-      .then((c) => c.put('prueba-aviso', new Response(String(Date.now()))))
-      .catch(() => {});
-  }
-
-  function textoActualizacion(a) {
-    const ota = (a && a.ota) || '';
-    if (ota === 'buscando') return 'Buscando una versión nueva…';
-    if (ota === 'al_dia') return 'Está al día.';
-    if (ota.startsWith('descargando')) {
-      const pct = ota.split(':')[1];
-      return `Descargando${pct ? ' ' + pct + ' %' : '…'} No la desconectes.`;
-    }
-    if (ota === 'listo') return 'Instalada. Se está reiniciando…';
-    if (ota === 'armada') return 'Desármala para poder actualizarla.';
-    if (ota === 'error') return 'No se pudo actualizar. Inténtalo más tarde.';
-    return '';
-  }
-
-  function textoUltimoAviso(a) {
-    if (!a || !a.ultimoAviso) return '';
-    if (a.ultimoAviso === 201) return 'El último aviso se entregó bien.';
-    if (a.ultimoAviso === -1) return 'El último aviso no salió: la alarma todavía no sabía la hora.';
-    return `El último aviso no se entregó (código ${a.ultimoAviso}${a.motivo ? ' · ' + esc(a.motivo) : ''}).`;
   }
 
   const esIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
@@ -801,8 +352,8 @@
   /* ---------- Pantallas ---------- */
 
   // El botón fuerte lleva el texto a la izquierda y un círculo con el ícono a la derecha
-  function boton({ cmd, accion, texto, tipo, ic, deshabilitado }) {
-    const attr = cmd ? `data-cmd="${cmd}"` : `data-accion="${accion}"`;
+  function boton({ accion, texto, tipo, ic, deshabilitado }) {
+    const attr = `data-accion="${accion}"`;
     const fuerte = tipo === 'fuerte' || tipo === 'peligro';
     const interior = fuerte
       ? `<span>${texto}</span><span class="boton-circulo">${icono(ic || 'adelante', 'ic--20')}</span>`
@@ -829,176 +380,18 @@
   }
 
   function avisoConexion() {
-    // Si ya se sabe algo de la alarma, reconectar no merece un aviso: basta «Actualizando…» arriba
-    if (EN_CAMINO.includes(st.conexion) && st.alarma) return '';
-    // Solo cámara: lo de la alarma no aplica; los problemas de servidor y contraseña, sí
-    if (!usaAlarma() && ['esperando', 'alarma_fuera', 'reconectando'].includes(st.conexion)) return '';
     switch (st.conexion) {
       case 'conectando':
-      case 'reconectando':
         return aviso('wifi', 'Conectando…', `Buscando el servidor para hablar con <strong>${esc(prefs.codigo)}</strong>.`);
-      case 'esperando':
-        return aviso('wifi', 'Buscando tu alarma…', `Código <strong>${esc(prefs.codigo)}</strong>.`);
       case 'sin_permiso':
         return prefs.clave
           ? aviso('wifiOff', 'La contraseña no es correcta', 'El servidor no aceptó el código y la contraseña. Revísalos: distinguen mayúsculas y minúsculas.', true)
-          : aviso('wifiOff', 'Falta la contraseña', 'Escribe la contraseña de tu alarma para conectarte.', true);
+          : aviso('wifiOff', 'Falta la contraseña', 'Escribe la contraseña de BloK para conectarte.', true);
       case 'sin_servidor':
         return aviso('wifiOff', 'Sin internet', 'Este teléfono no llega al servidor. Revisa tus datos o tu WiFi: la app se vuelve a conectar sola.');
-      case 'alarma_fuera':
-        return aviso('wifiOff', 'Tu alarma no está conectada',
-          `Revisa que esté enchufada y que su WiFi funcione. ¿Cambiaste de WiFi o de casa? Conecta tu celular a la red que empieza con <strong>«BloK»</strong> (la contraseña es tu código: <strong>${esc(prefs.codigo)}</strong>) y elige tu WiFi nuevo.`, true);
       default:
         return '';
     }
-  }
-
-  // La tarjeta negra protagonista: estado, radar y accesos rápidos
-  function heroe(a) {
-    const real = prefs.modo === 'real';
-    const viejo = real && SIN_ALARMA.includes(st.conexion);
-    let clase = 'heroe--' + a.estado;
-    let centro = icono('escudo');
-    let titulo = '';
-    let texto = '';
-
-    switch (a.estado) {
-      case 'desarmada':
-        titulo = 'Desarmada';
-        texto = !viejo && a.calentando
-          ? 'Recién encendida: el sensor tarda un minuto en estar listo. Puedes armarla igual.'
-          : 'No está vigilando. Ármala antes de salir.';
-        break;
-      case 'armando':
-        titulo = 'Armándose';
-        if (viejo) {
-          texto = 'Se estaba armando cuando se perdió la conexión.';
-        } else {
-          texto = a.calentando
-            ? 'El sensor se está preparando: tarda un minuto después de enchufarla. Empieza a vigilar solo.'
-            : 'Sal de la zona del sensor antes de que empiece a vigilar.';
-          centro = `<span class="cuenta"><span data-cuenta>${segundosRestantes(a)}</span><small>s</small></span>`;
-        }
-        break;
-      case 'vigilando':
-        centro = icono('escudoCheck');
-        titulo = 'Vigilando';
-        texto = a.conSirena === 0
-          ? 'Te avisa al celular si alguien pasa frente al sensor. La sirena está en silencio.'
-          : 'Te avisa si alguien pasa frente al sensor.';
-        break;
-      case 'alarma':
-        centro = icono('escudoAlerta');
-        titulo = '¡Movimiento detectado!';
-        texto = a.conSirena === 0 ? 'La sirena está en silencio: solo te avisó al celular.'
-          : a.sirena ? 'La sirena está sonando.' : 'La sirena ya se apagó, pero sigue en alarma.';
-        break;
-    }
-    if (viejo) {
-      clase = 'heroe--desarmada';
-      texto += ' Es el último estado conocido.';
-    }
-
-    // En vez de lo que ve el sensor: desde cuándo está así la alarma
-    const desde = desdeCuando(a);
-    const pastilla = desde
-      ? `<span class="pastilla-vidrio">${icono('reloj')}<span class="pastilla-texto">${desde}</span></span>`
-      : '<span></span>';
-
-    // Accesos rápidos; durante la alarma no se muestran, para que «Apagar alarma» quede a la vista
-    const accionesRapidas = [];
-    if (a.estado === 'desarmada' && !st.pendiente) {
-      accionesRapidas.push(`<button type="button" class="accion" data-cmd="probar"${viejo ? ' disabled' : ''}>
-        <span class="accion-circulo">${icono('volumen')}</span><span>Probar sirena</span></button>`);
-    }
-    if (!real && a.estado !== 'alarma') {
-      accionesRapidas.push(`<button type="button" class="accion" data-accion="simular">
-        <span class="accion-circulo">${icono('persona')}</span><span>Simular persona</span></button>`);
-    }
-
-    return `<section class="heroe ${clase}">
-      <div class="heroe-arriba">
-        ${pastilla}
-        <a class="circulo circulo--blanco" href="#historial" aria-label="Ver el historial">${icono('diagonal', 'ic--20')}</a>
-      </div>
-      <div class="radar" aria-hidden="true">
-        <span class="radar-anillo"></span><span class="radar-anillo"></span><span class="radar-anillo"></span>
-        <span class="radar-centro">${centro}</span>
-      </div>
-      <div class="heroe-texto">
-        <h2 class="heroe-titulo">${titulo}</h2>
-        <p class="heroe-sub">${texto}</p>
-      </div>
-      ${accionesRapidas.length ? `<div class="heroe-acciones">${accionesRapidas.join('')}</div>` : ''}
-    </section>`;
-  }
-
-  // Un solo botón fuerte: armar, desarmar o apagar
-  function acciones(a) {
-    const real = prefs.modo === 'real';
-    // Mientras reconecta los botones siguen activos: la orden espera y sale apenas conecta
-    const apagada = real && SIN_ALARMA.includes(st.conexion);
-    const ocupado = !!st.pendiente;
-    const deshabilitado = apagada || ocupado || !a;
-    let principal;
-
-    if (ocupado) {
-      principal = boton({ cmd: st.pendiente.cmd, texto: 'Enviando a la alarma…', tipo: 'fuerte', ic: 'reloj', deshabilitado: true });
-    } else if (!a || a.estado === 'desarmada') {
-      principal = boton({ cmd: 'armar', texto: 'Armar alarma', tipo: 'fuerte', ic: 'adelante', deshabilitado });
-    } else if (a.estado === 'alarma') {
-      principal = boton({ cmd: 'desarmar', texto: 'Apagar alarma', tipo: 'peligro', ic: 'volumenX', deshabilitado });
-    } else {
-      principal = boton({ cmd: 'desarmar', texto: 'Desarmar alarma', tipo: 'fuerte', ic: 'x', deshabilitado });
-    }
-
-    const ayuda = apagada ? '<p class="ayuda">Los botones se activan cuando la alarma esté conectada.</p>' : '';
-    return `<div class="acciones">${principal}${ayuda}</div>`;
-  }
-
-  function ficha(ic, etiqueta, valor, tono) {
-    return `<div class="ficha">
-      <span class="ficha-icono${tono ? ' ficha-icono--' + tono : ''}">${icono(ic)}</span>
-      <span class="ficha-etiqueta">${etiqueta}</span>
-      <span class="ficha-valor">${valor}</span>
-    </div>`;
-  }
-
-  // «Desde las 10:32 p. m.»: el último evento que llevó a la alarma al estado actual
-  function desdeCuando(a) {
-    let seg = 0;
-    if (a.estado === 'alarma') {
-      seg = a.ultimo;
-    } else if (a.estado === 'vigilando' || a.estado === 'desarmada') {
-      const buscado = a.estado === 'vigilando' ? ['armada'] : ['desarmada', 'encendida'];
-      const ev = st.historial.find((e) => buscado.includes(e.e) && e.t);
-      seg = ev ? ev.t : 0;
-    }
-    if (!seg) return '';
-    const ms = seg * 1000;
-    const hora = fmtHora.format(ms);
-    const articulo = hora.startsWith('1:') ? 'la' : 'las';
-    const dia = etiquetaDia(ms);
-    if (dia === 'Hoy') return `Desde ${articulo} ${hora}`;
-    return `Desde ${dia === 'Ayer' ? 'ayer' : dia.toLowerCase()}, ${hora}`;
-  }
-
-  function fichaAvisos(a) {
-    if (prefs.modo !== 'real') return 'Demostración';
-    if (!a.avisos) return 'Desactivados';
-    return `${a.avisos} ${a.avisos === 1 ? 'teléfono' : 'teléfonos'}`;
-  }
-
-  function detalles(a) {
-    return `<section class="grupo">
-      <h2 class="rotulo-seccion">Detalles</h2>
-      <div class="mosaico">
-        ${ficha('reloj', 'Última detección', a.ultimo ? cuando(a.ultimo) : 'Ninguna')}
-        ${ficha('campana', 'Avisos', fichaAvisos(a))}
-        ${ficha(typeof a.rssi === 'number' ? 'wifi' : 'wifiOff', 'Señal WiFi', senal(a.rssi))}
-        ${ficha('enviar', 'Telegram', a.telegram ? 'Activado' : 'Sin configurar')}
-      </div>
-    </section>`;
   }
 
   // Eventos de la cámara (historial que publica la PC): el título depende de quién era
@@ -1018,7 +411,7 @@
   }
 
   function filaEvento(ev, conDia) {
-    const info = ev.camara ? infoEventoCamara(ev) : EVENTOS[ev.e] || { titulo: ev.e, icono: 'info', tono: '' };
+    const info = infoEventoCamara(ev);
     const hora = !ev.t ? 'Hora desconocida' : conDia ? cuando(ev.t) : fmtHora.format(ev.t * 1000);
     return `<div class="fila">
       <span class="fila-icono${info.tono ? ' fila-icono--' + info.tono : ''}">${icono(info.icono)}</span>
@@ -1027,14 +420,13 @@
     </div>`;
   }
 
-  // La alarma y la cámara juntas, de lo más nuevo a lo más viejo
+  // Lo que ha visto la cámara, de lo más nuevo a lo más viejo
   function todosLosEventos() {
-    return (usaAlarma() ? st.historial : []).concat(cam.historial.map((ev) => Object.assign({ camara: true }, ev)))
-      .sort((a, b) => (b.t || 0) - (a.t || 0));
+    return cam.historial.slice().sort((a, b) => (b.t || 0) - (a.t || 0));
   }
 
-  function ultimos(conCamara) {
-    const h = (conCamara ? todosLosEventos() : st.historial).slice(0, 3);
+  function ultimos() {
+    const h = todosLosEventos().slice(0, 3);
     if (!h.length) return '';
     return `<section class="grupo">
       <h2 class="rotulo-seccion">Últimos eventos</h2>
@@ -1061,25 +453,14 @@
     return `<a class="volver" href="#inicio">${icono('derecha')}<span>Inicio</span></a>`;
   }
 
-  function textoEstado(a) {
-    if (!a) return 'Esperando conexión';
-    return { desarmada: 'Desarmada', armando: 'Armando…', vigilando: 'Vigilando', alarma: '¡Sonando!' }[a.estado] || 'Sin datos';
-  }
-
   function vistaInicio() {
-    const a = st.alarma;
     const real = prefs.modo === 'real';
-    const partes = [titular('Tu casa', eventosDeHoy() + (real ? '' : ' · datos de ejemplo'))];
-    // Inicio: tarjetas (el usuario la prefiere así; la tarjeta grande con radar va en la pantalla Cámara)
-    const tarjetaAlarma = usaAlarma() ? `
-      <a class="tarjeta${a && a.estado === 'alarma' ? ' tarjeta--alerta' : a ? ' tarjeta--negra' : ''}" href="#alarma">
-        <span class="tarjeta-icono">${icono('escudo')}</span>
-        <span class="tarjeta-titulo">Alarma</span>
-        <span class="tarjeta-sub">${textoEstado(a)}</span>
-      </a>` : '';
-    partes.push(`<section class="mosaico menu">${tarjetaAlarma}
-      <a class="tarjeta${usaAlarma() ? '' : ' tarjeta--sola'}${alertaActiva() || sirenaSonando() ? ' tarjeta--alerta' : camaraEnLinea() ? ' tarjeta--negra' : ''}" href="${alertaActiva() ? '#alerta' : '#camara'}">
-        <span class="tarjeta-icono">${icono(alertaActiva() || sirenaSonando() ? 'escudoAlerta' : 'camara')}</span>
+    const urgente = alertaActiva() || sirenaSonando();
+    const partes = [titular('Tu casa', eventosDeHoy())];
+    // Inicio: la tarjeta de la cámara (la grande con radar va en la pantalla Cámara)
+    partes.push(`<section class="mosaico menu">
+      <a class="tarjeta tarjeta--sola${urgente ? ' tarjeta--alerta' : camaraEnLinea() ? ' tarjeta--negra' : ''}" href="${alertaActiva() ? '#alerta' : '#camara'}">
+        <span class="tarjeta-icono">${icono(urgente ? 'escudoAlerta' : 'camara')}</span>
         <span class="tarjeta-titulo">Cámara</span>
         <span class="tarjeta-sub">${textoCamara()}</span>
       </a>
@@ -1087,7 +468,7 @@
     partes.push(botonApagarSirena());
     if (alertaActiva()) partes.push(botonesEmergencia());
     if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
-    partes.push(ultimos(true));
+    partes.push(ultimos());
     return partes.join('');
   }
 
@@ -1154,7 +535,7 @@
     if (eventos.length) {
       partes.push(`<section class="grupo">
         <h2 class="rotulo-seccion">Últimos de la cámara</h2>
-        <div class="lista">${eventos.map((ev) => filaEvento(Object.assign({ camara: true }, ev), true)).join('')}</div>
+        <div class="lista">${eventos.map((ev) => filaEvento(ev, true)).join('')}</div>
       </section>`);
     }
     partes.push(`<section class="grupo"><div class="lista">
@@ -1580,7 +961,7 @@
 
   const conectadoAlServidor = () => prefs.modo === 'real' && !!(cliente && cliente.connected);
   const camaraEnLinea = () => conectadoAlServidor() && cam.conexion === 'en_linea';
-  // Una alerta pide atención si sigue activa y la PC avisó (con «solo con la alarma armada», desarmada no avisa)
+  // Una alerta pide atención si sigue activa y la PC avisó
   const alertaActiva = () => !!(cam.alerta && cam.alerta.estado === 'activa' && cam.alerta.aviso);
 
   function textoDe(datos) {
@@ -1607,7 +988,7 @@
   }
 
   function textoCamara() {
-    if (prefs.modo !== 'real') return 'Demostración';
+    if (prefs.modo !== 'real') return 'Sin conectar';
     if (!conectadoAlServidor()) return 'Sin conexión';
     if (cam.conexion !== 'en_linea') return cam.conexion ? 'Apagada' : 'Buscando…';
     if (sirenaSonando()) return '¡Sirena sonando!';
@@ -1686,14 +1067,14 @@
       case 'dispositivo': recibirDispositivo(jsonDe(datos)); break;
       case 'ajustes': {
         const a = jsonDe(datos);
-        if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares, sirena: a.sirena !== false, saludo: a.saludo !== false, zona: zonaValida(a.zona) };
+        if (a) cam.ajustes = { familiares: !!a.familiares, sirena: a.sirena !== false, saludo: a.saludo !== false, zona: zonaValida(a.zona) };
         break;
       }
       case 'registro': recibirRegistro(jsonDe(datos)); return;
       default: return;
     }
     render();
-    golpe(); // al pasar a desconocido o sirena, el centro del radar da un golpe (como la alarma)
+    golpe(); // al pasar a desconocido o sirena, el centro del radar da un golpe
   }
 
   // La cámara vio a alguien y espera una cara de la familia: con la app abierta, se va a esa pantalla, donde se
@@ -1840,7 +1221,7 @@
   }
 
   /*
-    La tarjeta negra de la cámara: el mismo radar que la alarma (estilos.css: .heroe, .radar, @keyframes onda).
+    La tarjeta negra de la cámara: el radar de BloK (estilos.css: .heroe, .radar, @keyframes onda).
     Vigilando: anillos verdes lentos · Vio a alguien: ámbar y más rápido · Familia: verde y calmado ·
     Desconocido o sirena: la capa roja aparece con un fundido, latido rápido y golpe del centro (golpeAlarma) ·
     Apagada o sin señal: quieta. Al ser el mismo elemento entre un estado y otro, los colores se animan solos.
@@ -2560,9 +1941,8 @@
   }
 
   /* ---------- Avisos push de la cámara ----------
-     Los de la alarma los firma el ESP32 con su propia clave; los de la cámara, la PC con la suya. Como cada
-     suscripción push va atada a una sola clave, los de la cámara usan un segundo service worker (sw-camara.js,
-     alcance ./camara/) con su propia suscripción. */
+     Los firma la PC de la casa con su propia clave. Llegan a su propio service worker (sw-camara.js, alcance
+     ./camara/) con su propia suscripción: la del service worker de la app (sw.js) era la de la alarma. */
 
   async function registroCamara() {
     const reg = await navigator.serviceWorker.register('sw-camara.js', { scope: './camara/' });
@@ -2634,7 +2014,7 @@
             ${icono('derecha', 'ic--20 fila-flecha')}
           </button>
         </div>
-        <p class="ayuda-lista">Cuando ${usaAlarma() ? 'la alarma suena o ' : ''}la cámara ve a un desconocido, la app te muestra un botón para llamar a cada uno con un toque.${prefs.modo === 'real' ? ' Se comparten con tu familia.' : ''}</p>
+        <p class="ayuda-lista">Cuando la cámara ve a un desconocido, la app te muestra un botón para llamar a cada uno con un toque.${prefs.modo === 'real' ? ' Se comparten con tu familia.' : ''}</p>
       </section>`;
   }
 
@@ -2660,14 +2040,6 @@
         + (av.ultimo === 201 ? ' El último aviso se entregó bien.'
           : av.ultimo ? ` El último aviso no se entregó (código ${av.ultimo}).` : '');
     }
-    const opciones = [
-      { valor: 'siempre', titulo: 'Siempre', texto: 'De día y de noche, esté como esté la alarma.' },
-      { valor: 'armada', titulo: 'Solo con la alarma armada', texto: 'Desarmada, la cámara lo anota en el historial pero no avisa.' },
-    ].map((o) => `
-          <label class="fila" for="avisar-${o.valor}">
-            <span class="fila-texto"><span class="fila-titulo">${o.titulo}</span><span class="fila-sub">${o.texto}</span></span>
-            <input type="radio" class="opcion" name="avisar" id="avisar-${o.valor}" value="${o.valor}"${cam.ajustes.avisar === o.valor ? ' checked' : ''}${deshabilitado}>
-          </label>`).join('');
     return `<section class="grupo">
         <h2 class="rotulo-seccion">Cámara</h2>
         <div class="lista">
@@ -2698,8 +2070,6 @@
             ${icono('derecha', 'ic--20 fila-flecha')}
           </button>` : ''}
         </div>
-        ${usaAlarma() ? `<div class="lista" role="radiogroup" aria-label="Cuándo avisa la cámara">${opciones}
-        </div>` : ''}
         <div class="lista">
           <label class="fila" for="swFamiliares">
             <span class="fila-texto"><span class="fila-titulo">Avisar cuando llega alguien de la familia</span><span class="fila-sub">Por ejemplo: «Faby está en casa».</span></span>
@@ -2713,7 +2083,7 @@
   function hojaContactos() {
     const c = prefs.contactos;
     abrirHoja('Teléfonos de emergencia', `<form class="formulario" id="formContactos" novalidate>
-      <p class="hoja-texto">Aparecen como botones para llamar cuando ${usaAlarma() ? 'suena la alarma o ' : ''}la cámara ve a un desconocido.${prefs.modo === 'real' ? ' Toda tu familia los va a ver.' : ''}</p>
+      <p class="hoja-texto">Aparecen como botones para llamar cuando la cámara ve a un desconocido.${prefs.modo === 'real' ? ' Toda tu familia los va a ver.' : ''}</p>
       <div class="campo">
         <label for="inCasetaNombre">Nombre</label>
         <input id="inCasetaNombre" name="casetaNombre" maxlength="40" autocomplete="off" value="${esc(c.casetaNombre || 'Caseta de seguridad')}">
@@ -2809,38 +2179,12 @@
     montarCamara();
   });
 
-  function vistaAlarma() {
-    const a = st.alarma;
-    const real = prefs.modo === 'real';
-    const partes = [volverInicio(), titular('Alarma', textoEstado(a) + (real ? '' : ' · datos de ejemplo'))];
-
-    if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
-
-    if (a) {
-      partes.push(`<div class="principal">${heroe(a)}${acciones(a)}</div>`);
-      if (a.estado === 'alarma') partes.push(botonesEmergencia());
-    } else if (real) {
-      partes.push(vacio('escudo', 'Esperando a tu alarma', 'Cuando la alarma se conecte, aquí vas a ver si está vigilando.'));
-    }
-
-    if (a) partes.push(detalles(a));
-    partes.push(ultimos());
-
-    return partes.join('');
-  }
-
   function vistaHistorial() {
     const h = todosLosEventos();
-    const cabeza = titular('Historial', usaAlarma() ? 'Lo que ha pasado con tu alarma y tu cámara' : 'Lo que ha visto tu cámara');
+    const cabeza = titular('Historial', 'Lo que ha visto tu cámara');
     if (!h.length) {
-      if (!usaAlarma()) {
-        return cabeza + vacio('historial', 'Todavía no hay eventos',
-          'Cuando la cámara vea a alguien desconocido o llegue alguien de la familia, va a aparecer aquí.');
-      }
-      const sinAlarma = prefs.modo === 'real' && st.conexion !== 'en_linea';
       return cabeza + vacio('historial', 'Todavía no hay eventos',
-        sinAlarma ? 'Cuando la alarma se conecte, aquí vas a ver lo que ha pasado.'
-                  : 'Cuando la alarma se arme o detecte movimiento, va a aparecer aquí.');
+        'Cuando la cámara vea a alguien desconocido o llegue alguien de la familia, va a aparecer aquí.');
     }
 
     const grupos = [];
@@ -2854,143 +2198,14 @@
       actual.eventos.push(ev);
     });
 
-    const pie = prefs.modo === 'demo' ? 'Datos de ejemplo del modo demostración.'
-      : usaAlarma() ? 'La alarma guarda sus últimos 15 eventos y la cámara, los últimos 30.'
-      : 'La cámara guarda sus últimos 30 eventos.';
-
     return cabeza + grupos.map((g) => `<section class="grupo">
         <h2 class="rotulo-seccion">${esc(g.dia)}</h2>
         <div class="lista">${g.eventos.map((ev) => filaEvento(ev, false)).join('')}</div>
-      </section>`).join('') + `<p class="pie">${pie}</p>`;
-  }
-
-  const SENSIBILIDADES = [
-    { valor: 'alta', titulo: 'Alta', texto: 'Suena con la primera detección. Puede dar alguna falsa alarma.' },
-    { valor: 'normal', titulo: 'Normal (recomendada)', texto: 'Dos detecciones seguidas, o unos segundos de movimiento.' },
-    { valor: 'baja', titulo: 'Baja', texto: 'Tres detecciones seguidas. Para lugares con cortinas, sol o mascotas.' },
-  ];
-
-  function sensibilidadActual() {
-    if (prefs.modo !== 'real') return prefs.sensDemo || 'normal';
-    return (st.alarma && st.alarma.sens) || '';
-  }
-
-  // «hace 3 min», «hace un momento»…
-  function haceTexto(ms) {
-    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
-    if (s < 10) return 'hace un momento';
-    if (s < 60) return `hace ${s} s`;
-    if (s < 3600) return `hace ${Math.round(s / 60)} min`;
-    if (s < 86400) { const h = Math.round(s / 3600); return `hace ${h} ${h === 1 ? 'hora' : 'horas'}`; }
-    const d = Math.round(s / 86400); return `hace ${d} ${d === 1 ? 'día' : 'días'}`;
-  }
-
-  // Ajustes → Sensores: si el sensor de calor y el radar están trabajando (se actualiza en vivo)
-  function seccionSensores() {
-    const a = st.alarma;
-    if (prefs.modo !== 'real' || !a || a.pirN == null) return '';
-    const fuera = SIN_ALARMA.includes(st.conexion);
-    const estado = (vivo, n, ult) => {
-      if (fuera) return 'Sin conexión con la alarma: no se puede revisar ahora.';
-      if (vivo) return 'Funcionando · está viendo movimiento ahora.';
-      if (n > 0) return `Funcionando · detectó ${haceTexto(ult)} · ${n} ${n === 1 ? 'vez' : 'veces'} desde que se encendió.`;
-      return `No ha detectado nada desde que se encendió${a.encendida ? ' (' + haceTexto(a.encendida) + ')' : ''}. Pasa frente a él para probarlo.`;
-    };
-    const fila = (ic, titulo, sub) => `
-          <div class="fila">
-            <span class="fila-icono">${icono(ic)}</span>
-            <span class="fila-texto"><span class="fila-titulo">${titulo}</span><span class="fila-sub">${sub}</span></span>
-          </div>`;
-    const filas = fila('persona', 'Sensor de calor', estado(a.sensor, a.pirN, a.pirUlt)) +
-      (a.radarN != null ? fila('wifi', 'Radar', estado(a.radar, a.radarN, a.radarUlt)) : '');
-    return `<section class="grupo">
-        <h2 class="rotulo-seccion">Sensores</h2>
-        <div class="lista">${filas}
-        </div>
-        <p class="ayuda-lista">Se actualiza en vivo: pasa frente a la alarma y mira cómo cambia. Si uno nunca detecta nada, revisa sus cables.</p>
-      </section>`;
-  }
-
-  // Ajustes → Sirena: sonar o quedarse en silencio (solo si la alarma lo informa, 2.6 en adelante)
-  function seccionSirena() {
-    const a = st.alarma;
-    if (prefs.modo !== 'real' || !a || a.conSirena == null) return '';
-    const deshabilitado = st.conexion !== 'en_linea' || !!st.pendiente;
-    return `<section class="grupo">
-        <h2 class="rotulo-seccion">Sirena</h2>
-        <div class="lista">
-          <label class="fila" for="swSirena">
-            <span class="fila-texto"><span class="fila-titulo">Sirena</span><span class="fila-sub">${a.conSirena
-              ? 'Suena cuando detecta a alguien.'
-              : 'En silencio: si detecta a alguien, la app se pone en rojo y te avisa al celular, pero no suena.'}</span></span>
-            <input type="checkbox" role="switch" class="interruptor" id="swSirena"${a.conSirena ? ' checked' : ''}${deshabilitado ? ' disabled' : ''}>
-          </label>
-        </div>
-        <p class="ayuda-lista">Apágala si quieres que la alarma te avise sin hacer ruido. Todo lo demás funciona igual. «Probar sirena» suena siempre, para revisar que funciona.</p>
-      </section>`;
-  }
-
-  function seccionSensor() {
-    const real = prefs.modo === 'real';
-    const actual = sensibilidadActual();
-    if (real && !actual) return ''; // la alarma todavía no la informa (versión vieja o sin conexión)
-    const deshabilitado = real && (st.conexion !== 'en_linea' || !!st.pendiente);
-    const filas = SENSIBILIDADES.map((s) => `
-          <label class="fila" for="sens-${s.valor}">
-            <span class="fila-texto"><span class="fila-titulo">${s.titulo}</span><span class="fila-sub">${s.texto}</span></span>
-            <input type="radio" class="opcion" name="sens" id="sens-${s.valor}" value="${s.valor}"${actual === s.valor ? ' checked' : ''}${deshabilitado ? ' disabled' : ''}>
-          </label>`).join('');
-    // Doble confirmación (sensor de calor + radar): solo si la alarma la informa (2.2 en adelante)
-    const a = st.alarma;
-    const filaDoble = real && a && a.doble != null ? `
-        <div class="lista">
-          <label class="fila" for="swDoble">
-            <span class="fila-texto"><span class="fila-titulo">Doble confirmación</span><span class="fila-sub">${a.radarN
-              ? 'Suena solo si el sensor de calor y el radar ven movimiento a la vez.'
-              : 'Ojo: el radar no ha detectado nada desde que se encendió la alarma. Revisa que esté conectado o apaga esto.'}</span></span>
-            <input type="checkbox" role="switch" class="interruptor" id="swDoble"${a.doble ? ' checked' : ''}${deshabilitado ? ' disabled' : ''}>
-          </label>
-        </div>` : '';
-    return `<section class="grupo">
-        <h2 class="rotulo-seccion">Sensibilidad del sensor</h2>
-        <div class="lista" role="radiogroup" aria-label="Sensibilidad del sensor">${filas}
-        </div>${filaDoble}
-        <p class="ayuda-lista">Si a veces no te detecta, súbela. Si da falsas alarmas, bájala. También ayuda que el sensor vea pasar a la gente de lado, no de frente.</p>
-      </section>`;
+      </section>`).join('') + '<p class="pie">La cámara guarda sus últimos 30 eventos.</p>';
   }
 
   function vistaAjustes() {
     const real = prefs.modo === 'real';
-    const a = st.alarma;
-    const telegram = !a ? 'Se sabrá cuando la alarma se conecte' : a.telegram ? 'Activado en la alarma' : 'Sin configurar';
-    const subAvisos = !real
-      ? 'En la demostración, solo con la app abierta'
-      : prefs.avisos ? 'Te llegan aunque la app esté cerrada' : 'Para enterarte aunque la app esté cerrada';
-    const conPush = real && prefs.avisos;
-    const telefonos = a && a.avisos ? `La alarma avisa a ${a.avisos} ${a.avisos === 1 ? 'teléfono' : 'teléfonos'}. ` : '';
-    const ayudaAvisos = conPush
-      ? `${telefonos}${textoUltimoAviso(a)}`
-      : 'Actívalos para que te llegue una notificación cuando la alarma detecte a alguien.';
-
-    const conAlarma = usaAlarma();
-    const seccionAvisosAlarma = `
-      <section class="grupo">
-        <h2 class="rotulo-seccion">Avisos de la alarma</h2>
-        <div class="lista">
-          <label class="fila" for="swAvisos">
-            <span class="fila-icono">${icono('campana')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Avisos en este teléfono</span><span class="fila-sub">${subAvisos}</span></span>
-            <input type="checkbox" role="switch" class="interruptor" id="swAvisos"${prefs.avisos ? ' checked' : ''}>
-          </label>
-          <div class="fila">
-            <span class="fila-icono">${icono('enviar')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Avisos por Telegram</span><span class="fila-sub">${telegram}</span></span>
-          </div>
-        </div>
-        ${ayudaAvisos ? `<p class="ayuda-lista">${ayudaAvisos}</p>` : ''}
-        ${conPush ? boton({ accion: 'aviso-prueba', texto: 'Mandarme un aviso de prueba', tipo: 'suave', ic: 'campana', deshabilitado: !!st.pendiente }) : ''}
-      </section>`;
-
     // Con cuentas (cuentas.js): quién entró, Face ID para entrar e invitar a la familia (el panel del admin es aparte)
     const info = cuentas ? cuentas.info() : null;
     const filaCuenta = (accion, ic, tituloFila, sub) => `<button type="button" class="fila" data-accion="${accion}">
@@ -3018,7 +2233,7 @@
       </section>` : '';
 
     return `
-      ${titular('Ajustes', conAlarma ? 'Tu alarma, tu cámara y este teléfono' : 'Tu cámara y este teléfono')}
+      ${titular('Ajustes', 'Tu cámara y este teléfono')}
       ${seccionCuenta}
 
       <section class="grupo">
@@ -3031,30 +2246,15 @@
           </button>
           ${cuentas ? '' : `<button type="button" class="fila" data-accion="conectar">
             <span class="fila-icono">${icono(real ? 'wifi' : 'escudo')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Conexión</span><span class="fila-sub">${real ? 'Código ' + esc(prefs.codigo) : 'Modo demostración'}</span></span>
+            <span class="fila-texto"><span class="fila-titulo">Conexión</span><span class="fila-sub">${real ? 'Código ' + esc(prefs.codigo) : 'Sin conectar'}</span></span>
             ${icono('derecha', 'ic--20 fila-flecha')}
           </button>`}
-          <label class="fila" for="swAlarma">
-            <span class="fila-icono">${icono('escudo')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Alarma BloK</span><span class="fila-sub">${conAlarma ? 'Se muestra junto con la cámara' : 'Apagada: la app muestra solo la cámara'}</span></span>
-            <input type="checkbox" role="switch" class="interruptor" id="swAlarma"${conAlarma ? ' checked' : ''}>
-          </label>
-          ${conAlarma && real && a && a.fw ? `<div class="fila">
-            <span class="fila-icono">${icono('descargar')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Programa de la alarma</span><span class="fila-sub">Versión ${esc(a.fw)}${textoActualizacion(a) ? ' · ' + textoActualizacion(a) : ''}</span></span>
-          </div>` : ''}
         </div>
-        ${conAlarma && real && a && a.fw && st.conexion === 'en_linea'
-          ? boton({ cmd: 'actualizar', texto: 'Buscar actualización', tipo: 'suave', ic: 'descargar',
-                    deshabilitado: !!st.pendiente || (a.ota || '').startsWith('descargando') })
-          : ''}
       </section>
 
       ${seccionCamara()}
 
       ${seccionEmergencias()}
-
-      ${conAlarma ? seccionAvisosAlarma + seccionSirena() + seccionSensores() + seccionSensor() : ''}
 
       <section class="grupo">
         <h2 class="rotulo-seccion">Pantalla</h2>
@@ -3066,8 +2266,6 @@
           </label>
         </div>
       </section>
-
-      ${real ? '' : `<section class="grupo">${boton({ accion: 'reiniciar-demo', texto: 'Reiniciar la demostración', tipo: 'suave', ic: 'reiniciar' })}</section>`}
 
       <p class="pie">BloK · versión ${VERSION} · prototipo</p>`;
   }
@@ -3177,7 +2375,7 @@
   }
 
   function hojaNombre() {
-    abrirHoja('Nombre de la alarma', `<form class="formulario" id="formNombre" novalidate>
+    abrirHoja('Nombre de tu casa', `<form class="formulario" id="formNombre" novalidate>
       <div class="campo">
         <label for="inNombre">Nombre</label>
         <input id="inNombre" name="nombre" maxlength="24" autocomplete="off" value="${esc(prefs.nombre)}" aria-describedby="ayNombre errNombre">
@@ -3193,16 +2391,16 @@
   function hojaConexion() {
     const real = prefs.modo === 'real';
     abrirHoja('Conectar BloK', `<form class="formulario" id="formConexion" novalidate>
-      <p class="hoja-texto">Escribe el código y la contraseña de BloK${usaAlarma() ? ' (los de tu alarma)' : ''}. Son los mismos para toda tu familia y para la PC de la cámara.</p>
+      <p class="hoja-texto">Escribe el código y la contraseña de BloK. Son los mismos para toda tu familia y para la PC de la cámara.</p>
       <div class="campo">
-        <label for="inCodigo">Código de la alarma</label>
+        <label for="inCodigo">Código de BloK</label>
         <input id="inCodigo" name="codigo" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
                placeholder="casa-4q8z2w" value="${esc(prefs.codigo)}" aria-describedby="ayCodigo errCodigo">
         <p class="campo-ayuda" id="ayCodigo">Letras minúsculas, números y guiones. Mínimo 6.</p>
         <p class="campo-error" id="errCodigo" hidden></p>
       </div>
       <div class="campo">
-        <label for="inClave">Contraseña de la alarma</label>
+        <label for="inClave">Contraseña de BloK</label>
         <input id="inClave" name="clave" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"
                value="${esc(prefs.clave || '')}" aria-describedby="ayClave errClave">
         <p class="campo-ayuda" id="ayClave">Distingue mayúsculas y minúsculas.</p>
@@ -3219,7 +2417,7 @@
       </details>
       <div class="formulario-botones">
         <button type="submit" class="boton boton--fuerte"><span>Conectar</span><span class="boton-circulo">${icono('adelante', 'ic--20')}</span></button>
-        ${real ? '<button type="button" class="boton boton--suave" data-accion="usar-demo">Usar el modo demostración</button>' : ''}
+        ${real ? '<button type="button" class="boton boton--suave" data-accion="usar-demo">Desconectar este teléfono</button>' : ''}
       </div>
     </form>`);
   }
@@ -3238,26 +2436,16 @@
 
   /* ---------- Dibujar ---------- */
 
+  // El estado que importa es el de la cámara
   function chipDe() {
-    if (prefs.modo === 'real' && !usaAlarma()) { // solo cámara: el estado que importa es el de la cámara
-      if (st.conexion === 'sin_servidor') return ['punto--aviso', 'Sin internet'];
-      if (st.conexion === 'sin_permiso') return ['punto--aviso', 'Revisa la contraseña'];
-      if (!conectadoAlServidor()) return ['punto--cargando', 'Conectando…'];
-      if (sirenaSonando()) return ['punto--peligro', '¡Sirena!'];
-      if (alertaActiva()) return ['punto--peligro', '¡Desconocido!'];
-      if (cam.conexion === 'en_linea') return ['punto--ok', 'Cámara en línea'];
-      return cam.conexion ? ['punto--aviso', 'Cámara apagada'] : ['punto--cargando', 'Buscando la cámara…'];
-    }
-    switch (st.conexion) {
-      case 'demo': return ['punto--accion', 'Demostración'];
-      case 'en_linea': return ['punto--ok', 'En línea'];
-      case 'alarma_fuera': return ['punto--aviso', 'Sin conexión'];
-      case 'sin_servidor': return ['punto--aviso', 'Sin internet'];
-      case 'sin_permiso': return ['punto--aviso', 'Revisa la contraseña'];
-      case 'reconectando':
-      case 'esperando': return ['punto--cargando', st.alarma ? 'Actualizando…' : 'Conectando…'];
-      default: return ['punto--cargando', 'Conectando…'];
-    }
+    if (prefs.modo !== 'real') return ['punto--apagado', 'Sin conectar'];
+    if (st.conexion === 'sin_servidor') return ['punto--aviso', 'Sin internet'];
+    if (st.conexion === 'sin_permiso') return ['punto--aviso', 'Revisa la contraseña'];
+    if (!conectadoAlServidor()) return ['punto--cargando', 'Conectando…'];
+    if (sirenaSonando()) return ['punto--peligro', '¡Sirena!'];
+    if (alertaActiva()) return ['punto--peligro', '¡Desconocido!'];
+    if (cam.conexion === 'en_linea') return ['punto--ok', 'Cámara en línea'];
+    return cam.conexion ? ['punto--aviso', 'Cámara apagada'] : ['punto--cargando', 'Buscando la cámara…'];
   }
 
   /*
@@ -3306,9 +2494,8 @@
     const [clase, texto] = chipDe();
     pintar($('#chip'), `<span class="chip-cuerpo"><span class="punto ${clase}"></span>${texto}</span><span class="sr">. Toca para cambiar la conexión</span>`);
 
-    const sonando = usaAlarma() && !!(st.alarma && st.alarma.estado === 'alarma');
-    document.title = sonando ? '¡Alarma! · BloK' : alertaActiva() ? '¡Desconocido! · BloK' : 'BloK';
-    $('#insigniaInicio').hidden = !sonando && !alertaActiva();
+    document.title = alertaActiva() ? '¡Desconocido! · BloK' : 'BloK';
+    $('#insigniaInicio').hidden = !alertaActiva();
     const pestana = HIJAS.includes(st.vista) ? 'inicio' : st.vista;
     document.querySelectorAll('.pestana').forEach((p) => {
       if (p.dataset.vista === pestana) p.setAttribute('aria-current', 'page');
@@ -3319,7 +2506,6 @@
     const html =
       st.vista === 'historial' ? vistaHistorial() :
       st.vista === 'ajustes' ? vistaAjustes() :
-      st.vista === 'alarma' ? vistaAlarma() :
       st.vista === 'camara' ? vistaCamara() :
       st.vista === 'alerta' ? vistaAlerta() :
       st.vista === 'familia' ? vistaFamilia() :
@@ -3360,7 +2546,7 @@
     desde la derecha; volver, desde la izquierda. Las pestañas de abajo cambian al instante (como en iOS).
     Mismas curva y duración que el cajón de las hojas (--ease-drawer). Con «reducir movimiento», nada.
   */
-  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, alarma: 1, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, dispositivo: 2, zona: 3 };
+  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, dispositivo: 2, zona: 3 };
 
   function animarPaso(c, de, a) {
     if (menosMovimiento.matches || !c.animate) return;
@@ -3374,22 +2560,7 @@
     );
   }
 
-  // Cada número nuevo de la cuenta regresiva entra desde abajo
-  function actualizarCuentas() {
-    const s = String(segundosRestantes(st.alarma));
-    document.querySelectorAll('[data-cuenta]').forEach((el) => {
-      if (el.textContent === s) return;
-      el.textContent = s;
-      if (!menosMovimiento.matches && el.animate) {
-        el.animate(
-          [{ opacity: 0.3, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
-          { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
-        );
-      }
-    });
-  }
-
-  // Al entrar en alarma, el centro del radar da un golpe: el cambio de estado no pasa desapercibido
+  // Al pasar a desconocido o sirena, el centro del radar da un golpe: el cambio de estado no pasa desapercibido
   function golpeAlarma() {
     const centro = document.querySelector('.heroe .radar-centro');
     if (!centro || menosMovimiento.matches || !centro.animate) return;
@@ -3436,25 +2607,10 @@
       tocarZona(e, lienzo);
       return;
     }
-    const el = e.target.closest('[data-cmd], [data-accion]');
+    const el = e.target.closest('[data-accion]');
     if (!el || el.disabled) return;
-    if (prefs.modo === 'demo') sonido.asegurar(); // el navegador solo deja sonar después de un toque
-
-    if (el.dataset.cmd) {
-      enviar(el.dataset.cmd);
-      return;
-    }
 
     switch (el.dataset.accion) {
-      case 'simular':
-        demo.mover();
-        break;
-      case 'aviso-prueba':
-        marcarPrueba().then(() => {
-          enviar('aviso-prueba');
-          nota('Pedido enviado. Cierra la app: en unos segundos te llega el aviso.');
-        });
-        break;
       case 'conectar':
         if (cuentas) { location.hash = '#ajustes'; break; }
         hojaConexion();
@@ -3479,13 +2635,7 @@
         guardarPrefs();
         cerrarHoja();
         conectar();
-        nota('Modo demostración activado.');
-        break;
-      case 'reiniciar-demo':
-        sonido.detener();
-        demo.reiniciar();
-        demo.publicar();
-        nota('La demostración volvió a empezar.');
+        nota('Este teléfono quedó sin conectar.');
         break;
       case 'contactos':
         hojaContactos();
@@ -3734,7 +2884,7 @@
       const input = f.elements.nombre;
       const nombre = input.value.trim();
       if (!nombre) {
-        marcarError(input, 'errNombre', 'Escribe un nombre para la alarma.');
+        marcarError(input, 'errNombre', 'Escribe un nombre para tu casa.');
         input.focus();
         return;
       }
@@ -3762,7 +2912,7 @@
       }
 
       if (servidor !== SERVIDOR_PUBLICO && !clave) {
-        marcarError(inClave, 'errClave', 'Escribe la contraseña de la alarma.');
+        marcarError(inClave, 'errClave', 'Escribe la contraseña de BloK.');
         ok = false;
       } else {
         marcarError(inClave, 'errClave', '');
@@ -3882,18 +3032,6 @@
       return;
     }
 
-    if (e.target.id === 'swSirena') {
-      enviar('sirena:' + (e.target.checked ? '1' : '0'));
-      nota(e.target.checked ? 'Sirena activada: va a sonar si detecta a alguien.' : 'Sirena en silencio: solo te va a avisar al celular.');
-      return;
-    }
-
-    if (e.target.id === 'swDoble') {
-      enviar('doble:' + (e.target.checked ? '1' : '0'));
-      nota(e.target.checked ? 'Doble confirmación activada: suena con el sensor de calor y el radar.' : 'Doble confirmación apagada: suena solo con el sensor de calor.');
-      return;
-    }
-
     if (e.target.id === 'inFotoCamara' || e.target.id === 'inFotoGaleria') {
       const archivo = e.target.files && e.target.files[0];
       const id = e.target.dataset.id;
@@ -3930,30 +3068,14 @@
       return;
     }
 
-    if (e.target.id === 'swAlarma') {
-      prefs.conAlarma = e.target.checked;
-      // Sin alarma no existe «solo con la alarma armada»: la cámara pasa a avisar siempre
-      if (!prefs.conAlarma && cam.ajustes.avisar === 'armada') {
-        cam.ajustes.avisar = 'siempre';
-        publicarAjustesCamara();
-      }
-      guardarPrefs();
-      conectar(); // se vuelve a suscribir con o sin los temas de la alarma
-      nota(prefs.conAlarma ? 'Alarma activada: aparece junto con la cámara.' : 'Listo: la app muestra solo la cámara.');
-      return;
-    }
-
-    if (e.target.name === 'avisar' || e.target.id === 'swFamiliares' || e.target.id === 'swSirenaCamara' || e.target.id === 'swSaludoCamara') {
-      if (e.target.name === 'avisar') cam.ajustes.avisar = e.target.value;
-      else if (e.target.id === 'swSirenaCamara') cam.ajustes.sirena = e.target.checked;
+    if (e.target.id === 'swFamiliares' || e.target.id === 'swSirenaCamara' || e.target.id === 'swSaludoCamara') {
+      if (e.target.id === 'swSirenaCamara') cam.ajustes.sirena = e.target.checked;
       else if (e.target.id === 'swSaludoCamara') cam.ajustes.saludo = e.target.checked;
       else cam.ajustes.familiares = e.target.checked;
       if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
       else if (e.target.id === 'swSirenaCamara') nota(e.target.checked ? 'Sirena activada.' : 'Sirena apagada: la cámara solo te avisa al celular.');
       else if (e.target.id === 'swSaludoCamara') nota(e.target.checked ? 'Listo: la cámara te va a saludar al reconocerte.' : 'Saludo apagado: la cámara reconoce en silencio.');
-      else nota(e.target.name === 'avisar'
-        ? (e.target.value === 'armada' ? 'La cámara va a avisar solo con la alarma armada.' : 'La cámara va a avisar siempre.')
-        : (e.target.checked ? 'Te va a avisar cuando llegue alguien de la familia.' : 'Ya no avisa cuando llega alguien de la familia.'));
+      else nota(e.target.checked ? 'Te va a avisar cuando llegue alguien de la familia.' : 'Ya no avisa cuando llega alguien de la familia.');
       render();
       return;
     }
@@ -3995,70 +3117,12 @@
       return;
     }
 
-    if (e.target.name === 'sens') {
-      const valor = e.target.value;
-      if (prefs.modo !== 'real') {
-        prefs.sensDemo = valor;
-        guardarPrefs();
-        render();
-      } else {
-        enviar('sens:' + valor);
-      }
-      nota(`Sensibilidad: ${valor}.`);
-      return;
-    }
-
-    if (e.target.id !== 'swAvisos') return;
-
-    if (!e.target.checked) {
-      await desactivarAvisos();
-      prefs.avisos = false;
-      guardarPrefs();
-      render();
-      return;
-    }
-
-    const puedePush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-    if (!puedePush) {
-      e.target.checked = false;
-      nota(esIOS()
-        ? 'En iPhone, primero agrega la app a la pantalla de inicio. Después activa los avisos desde ahí.'
-        : 'Este navegador no permite avisos.', 'error');
-      return;
-    }
-
-    let permiso = Notification.permission;
-    if (permiso === 'default') {
-      try { permiso = await Notification.requestPermission(); } catch (err) { permiso = 'denied'; }
-    }
-    if (permiso !== 'granted') {
-      prefs.avisos = false;
-      guardarPrefs();
-      nota('El teléfono no dio permiso para avisos. Puedes activarlo en los ajustes del teléfono.', 'error');
-      render();
-      return;
-    }
-
-    prefs.avisos = true;
-    if (prefs.modo === 'real') {
-      try {
-        await suscribirAvisos();
-        nota('Listo: te avisaremos aunque la app esté cerrada.');
-      } catch (err) {
-        prefs.avisos = false;
-        nota('No se pudieron activar los avisos en este teléfono. Inténtalo otra vez.', 'error');
-      }
-    } else {
-      nota('Listo. En la demostración los avisos llegan solo con la app abierta.');
-    }
-    guardarPrefs();
-    render();
   });
 
   /*
     Al volver a la app: si estuvo fuera más de un momento, el teléfono ya cortó
     la conexión aunque la app no lo sepa. Se reconecta de una vez, sin borrar
-    lo que se ve ni la orden que esté esperando.
+    lo que se ve.
   */
   let ocultaDesde = 0;
 
@@ -4083,7 +3147,6 @@
   /* ---------- Arranque ---------- */
 
   aplicarLetra();
-  demo.reiniciar();
   st.vista = vistaDelEnlace();
   if (cuentas) {
     // En Firebase Hosting se entra con una cuenta (cuentas.js) y la conexión de la casa sale de ahí: nadie escribe
@@ -4093,7 +3156,7 @@
       ui: { icono, esc, boton, titular, nota },
       alEntrar: (casa) => {
         Object.assign(prefs, { modo: 'real', servidor: casa.mqtt.servidor || SERVIDOR_POR_DEFECTO, codigo: casa.mqtt.codigo,
-                               clave: casa.mqtt.clave, nombre: casa.nombre, conAlarma: casa.conAlarma });
+                               clave: casa.mqtt.clave, nombre: casa.nombre });
         guardarPrefs();
         conectar();
         render();
@@ -4111,8 +3174,6 @@
   conectar();
 
   setInterval(() => {
-    if (prefs.modo === 'demo') demo.tick();
-    actualizarCuentas();
     // La cuenta regresiva del aviso de la cámara (cuántos segundos quedan para mostrar la cara o usar Face ID)
     document.querySelectorAll('[data-hasta]').forEach((el) => {
       const s = String(Math.max(0, Math.ceil(Number(el.dataset.hasta) - Date.now() / 1000)));
@@ -4139,11 +3200,13 @@
       navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => { /* sin internet */ });
     });
 
-    // Avisos ya activados (o activados en una versión anterior): se asegura la
-    // suscripción push. Con el permiso ya dado no hace falta tocar nada.
-    if (prefs.modo === 'real' && prefs.avisos && 'PushManager' in window &&
-        'Notification' in window && Notification.permission === 'granted') {
-      suscribirAvisos().catch(() => { /* se reintenta la próxima vez que se abra */ });
+    // Quien tenía los avisos de la alarma: se da de baja esa suscripción (era la del service worker de la app;
+    // la de la cámara es aparte, en sw-camara.js, y no se toca)
+    if (habiaAlarma && 'PushManager' in window) {
+      navigator.serviceWorker.ready
+        .then((r) => r.pushManager.getSubscription())
+        .then((sub) => sub && sub.unsubscribe())
+        .catch(() => { /* ya no estaba */ });
     }
     // Los avisos de la cámara se renuevan cuando la PC manda su clave (tema camara/vapid, en recibirCamara)
 

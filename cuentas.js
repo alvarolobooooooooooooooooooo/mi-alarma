@@ -9,7 +9,7 @@
 
   Datos (Firestore; las reglas están en el repositorio de la PC, firebase/firestore.rules.plantilla):
     usuarios/{uid}             nombre, correo, casas {casa: rol}
-    casas/{casa}               nombre, cliente {nombre, telefono, direccion, nota}, plan {monto, dia}, conAlarma,
+    casas/{casa}               nombre, cliente {nombre, telefono, direccion, nota}, plan {monto, dia},
                                miembros {uid: 'dueño'|'familia'}, miembrosInfo {uid: {nombre, correo}},
                                ultimoPeriodoPagado 'AAAA-MM'
     casas/{casa}/privado/mqtt  servidor, codigo, clave (solo miembros y admin)
@@ -61,7 +61,7 @@
   let db = null;
   let usuario = null;    // firebase.User
   let perfil = null;     // usuarios/{uid}
-  let casaActual = null; // {id, nombre, rol, conAlarma}
+  let casaActual = null; // {id, nombre, rol}
   let nombreNuevo = '';  // al crear una cuenta con correo: el nombre va en el perfil desde que se crea
   let desbloqueado = false;
   let ocultaDesde = 0;
@@ -369,8 +369,7 @@
       const [casa, mqtt] = await Promise.all([db.doc('casas/' + id).get(), db.doc(`casas/${id}/privado/mqtt`).get()]);
       if (!casa.exists || !mqtt.exists) throw Object.assign(new Error('Tu casa todavía no está lista. Avísale al administrador.'), { code: '' });
       const c = casa.data();
-      casaActual = { id, nombre: c.nombre || 'Casa', rol: (perfil.casas || {})[id] || (c.miembros || {})[usuario.uid] || '',
-                     conAlarma: c.conAlarma === true };
+      casaActual = { id, nombre: c.nombre || 'Casa', rol: (perfil.casas || {})[id] || (c.miembros || {})[usuario.uid] || '' };
       localStorage.setItem('blok:casa:' + usuario.uid, id);
       ocultar();
       cb.alEntrar({ ...casaActual, mqtt: mqtt.data() });

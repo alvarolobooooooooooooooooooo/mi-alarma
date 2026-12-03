@@ -265,7 +265,7 @@ h1, h2, h3 { text-wrap: balance; }
 }
 .punto--ok { background: var(--verde); box-shadow: 0 0 0 3px rgba(46, 217, 1, .22); }
 .punto--aviso { background: var(--aviso); }
-.punto--accion { background: var(--verde); }
+.punto--apagado { background: var(--gris); }  /* sin conectar */
 .punto--peligro { background: var(--rojo); }
 
 /* «Actualizando…»: el punto late mientras la app se reconecta */
@@ -431,18 +431,6 @@ h1, h2, h3 { text-wrap: balance; }
     color 300ms var(--ease-out);
 }
 .radar-centro .ic { width: 32px; height: 32px; }
-
-/* Cada número de la cuenta regresiva entra desde abajo (lo mueve app.js) */
-[data-cuenta] { display: inline-block; }
-
-.cuenta {
-  font-size: var(--t-32);
-  font-weight: 600;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: var(--verde);
-}
-.cuenta small { font-size: var(--t-16); font-weight: 500; }
 
 .heroe-texto {
   display: flex;
@@ -684,52 +672,12 @@ label.fila:active { background: var(--superficie-2); }
 
 .aviso .enlace { align-self: flex-start; padding: 0; }
 
-/* ---------- Fichas de datos (2 por fila) ---------- */
+/* ---------- Mosaico de tarjetas (2 por fila) ---------- */
 
 .mosaico {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--e-3);
-}
-
-.ficha {
-  min-width: 0;
-  padding: var(--e-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--e-1);
-  border-radius: var(--c-24);
-  background: var(--superficie);
-  box-shadow: var(--sombra);
-}
-
-.ficha-icono {
-  width: 40px;
-  height: 40px;
-  margin-bottom: var(--e-2);
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--superficie-2);
-  color: var(--tinta);
-  transition: background-color 250ms var(--ease-out), color 250ms var(--ease-out);
-}
-.ficha-icono .ic { width: 20px; height: 20px; }
-.ficha-icono--peligro { background: var(--rojo-suave); color: var(--rojo-texto); }
-
-.ficha-etiqueta {
-  font-size: var(--t-14);
-  color: var(--tinta-3);
-}
-
-.ficha-valor {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--e-2);
-  font-size: var(--t-16);
-  font-weight: 600;
-  line-height: 1.3;
-  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Listas ---------- */

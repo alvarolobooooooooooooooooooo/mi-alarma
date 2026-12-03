@@ -1,7 +1,7 @@
 {
   "name": "BloK",
   "short_name": "BloK",
-  "description": "Arma, desarma y vigila tu alarma desde el teléfono.",
+  "description": "Tu casa vigilada: la cámara, la familia y las alertas en tu teléfono.",
   "lang": "es",
   "start_url": "./#inicio",
   "scope": "./",

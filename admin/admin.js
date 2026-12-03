@@ -367,7 +367,7 @@
 
   function pantallaCasaForm(c) {
     const nueva = !c;
-    c = c || { plan: { monto: '', dia: 1 }, cliente: {}, conAlarma: false };
+    c = c || { plan: { monto: '', dia: 1 }, cliente: {} };
     const cl = c.cliente || {};
     const m = c.mqtt || {};
     mostrar(`${volver(nueva ? 'admin-inicio' : 'ver-casa-actual')}
@@ -383,10 +383,6 @@
         ${campo('fClave', 'Contraseña de conexión (EMQX)', `type="password" maxlength="80" autocomplete="new-password" value="${esc(m.clave || '')}"`)}
         ${campo('fServidor', 'Servidor', `maxlength="120" autocapitalize="off" value="${esc(m.servidor || 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt')}"`)}
         ${campo('fNota', 'Nota', `maxlength="200" value="${esc(cl.nota || '')}"`, 'Por ejemplo: cámara del muro de afuera.')}
-        <label class="fila cuentas-interruptor" for="fAlarma">
-          <span class="fila-texto"><span class="fila-titulo">Tiene la alarma BloK</span><span class="fila-sub">Si no, la app muestra solo la cámara</span></span>
-          <input type="checkbox" role="switch" class="interruptor" id="fAlarma"${c.conAlarma ? ' checked' : ''}>
-        </label>
         ${error('errCasa')}
         <div class="formulario-botones">${enviarBtn(nueva ? 'Crear la casa' : 'Guardar')}</div>
       </form>`, 2);
@@ -401,7 +397,7 @@
       nombre,
       cliente: { nombre: form.fCliente.value.trim(), telefono: form.fTelefono.value.trim(),
                  direccion: form.fDireccion.value.trim(), nota: form.fNota.value.trim() },
-      plan: { monto, dia }, conAlarma: form.fAlarma.checked,
+      plan: { monto, dia },
     };
     const mqtt = { codigo: form.fCodigo.value.trim(), clave: form.fClave.value, servidor: form.fServidor.value.trim() };
     ocupado(form, true);
