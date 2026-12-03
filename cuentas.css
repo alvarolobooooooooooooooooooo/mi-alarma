@@ -159,3 +159,16 @@ html.con-cuentas, html.con-cuentas body { overflow: hidden; }
 @media (prefers-color-scheme: dark) {
   .cuentas-pastilla--ok { color: var(--verde); }
 }
+
+/* Botón de Google: su logo y sus colores (guía de marca de «Sign in with Google»: claro y oscuro) */
+.cuentas-google {
+  justify-content: center;
+  gap: var(--e-3);
+  background: #FFFFFF;
+  color: #1F1F1F;
+  border: 1px solid #747775;
+}
+.cuentas-google-g { width: 22px; height: 22px; flex: none; }
+@media (prefers-color-scheme: dark) {
+  .cuentas-google { background: #131314; color: #E3E3E3; border-color: #8E918F; }
+}
