@@ -3595,15 +3595,26 @@
     );
   }
 
-  // Esconder y volver a mostrar la página obliga al iPhone a medirla otra vez
+  // Esconder y volver a mostrar la página obliga al iPhone a medirla otra vez. Pero esconderla reinicia todas las
+  // animaciones CSS: al abrir la app desde un aviso (la pantalla vuelve encogida) y entrar a Cámara, los anillos del
+  // radar volvían a empezar en cada cura y se veía un zoom a saltos (lo vio el usuario, 2026-12-03). Por eso cada
+  // animación se deja donde iba.
   function curarPantalla() {
     const y = window.scrollY;
     const hoja = document.getElementById('hoja');
     const yHoja = hoja ? hoja.scrollTop : 0;
+    const iban = document.getAnimations ? document.getAnimations()
+      .filter((a) => a.animationName && a.effect && a.effect.target && !a.effect.pseudoElement)
+      .map((a) => ({ el: a.effect.target, nombre: a.animationName, t: a.currentTime })) : [];
     document.body.style.display = 'none';
     void document.body.offsetHeight;
     document.body.style.display = '';
     void document.body.offsetHeight;
+    iban.forEach(({ el, nombre, t }) => {
+      if (t === null || !el.isConnected) return;
+      const nueva = el.getAnimations().find((a) => a.animationName === nombre && !a.effect.pseudoElement);
+      if (nueva) nueva.currentTime = t;
+    });
     window.scrollTo(0, y);
     if (hoja) hoja.scrollTop = yHoja;
   }
