@@ -237,9 +237,19 @@
   }
 
   async function cargarCasas() {
-    const snap = await db.collection('casas').get();
+    const [snap, lote] = await Promise.all([db.collection('casas').get(), db.doc('config/lote').get().catch(() => null)]);
     admin.casas = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '', 'es'));
+    admin.lote = lote && lote.exists ? lote.data() : null;
+  }
+
+  // Cómo va el alta automática de una casa (la hace la PC: aprovisionar.py; escribe casas/{id}.alta)
+  function textoAlta(c) {
+    const a = c.alta || {};
+    if (a.estado === 'vigilando') return '';
+    if (a.estado === 'falta_camara') return 'Falta preparar su cámara';
+    if (a.estado === 'esperando') return 'Esperando conexión';
+    return 'La PC le asigna la conexión';
   }
 
   async function abrirAdmin() {
@@ -267,18 +277,33 @@
         <div class="cuentas-dato${porVencer ? ' cuentas-dato--aviso' : ''}"><span class="cuentas-dato-valor">${porVencer}</span><span class="cuentas-dato-rotulo">Por vencer</span></div>
         <div class="cuentas-dato${atrasadas ? ' cuentas-dato--peligro' : ''}"><span class="cuentas-dato-valor">${atrasadas}</span><span class="cuentas-dato-rotulo">Atrasadas</span></div>
       </section>
+      ${avisoLote()}
       ${btn('nueva-casa', 'Nueva casa', 'fuerte', 'casa')}
       <section class="grupo">
         <h2 class="rotulo-seccion">Casas</h2>
         ${casas.length ? `<div class="lista">${casas.map((c, i) => `<button type="button" class="fila" data-c="ver-casa" data-id="${esc(c.id)}">
           <span class="fila-icono">${icono('casa')}</span>
           <span class="fila-texto"><span class="fila-titulo">${esc(c.nombre || c.id)}</span>
-            <span class="fila-sub">${esc([c.cliente && c.cliente.nombre, Object.keys(c.miembros || {}).length + ' en la app'].filter(Boolean).join(' · '))}</span></span>
+            <span class="fila-sub">${esc([c.cliente && c.cliente.nombre, Object.keys(c.miembros || {}).length + ' en la app', textoAlta(c)].filter(Boolean).join(' · '))}</span></span>
           <span class="cuentas-pastilla cuentas-pastilla--${estados[i].tono || 'nada'}">${esc(estados[i].texto)}</span>
           ${icono('derecha', 'ic--20 fila-flecha')}</button>`).join('')}</div>`
         : '<p class="ayuda-lista">Todavía no hay casas. Crea la primera con «Nueva casa».</p>'}
       </section>
       ${btn('salir', 'Cerrar sesión', 'suave')}`, 0);
+  }
+
+  // Pocas credenciales de conexión en el lote de la PC (credenciales.py): hay que generar otro e importarlo en EMQX
+  function avisoLote() {
+    const l = admin.lote;
+    if (!l || !l.aviso) return '';
+    const texto = l.libres
+      ? `Quedan ${l.libres} para casas nuevas. Genera otro lote en la PC (Menú → Casas) e impórtalo en EMQX.`
+      : 'Las casas nuevas no pueden conectarse hasta que generes otro lote en la PC (Menú → Casas) y lo importes en EMQX.';
+    return `<section class="aviso">
+        <span class="aviso-icono">${icono('wifi', 'ic--20')}</span>
+        <div class="aviso-cuerpo"><h2 class="aviso-titulo">${l.libres ? 'Quedan pocas credenciales de conexión' : 'No quedan credenciales de conexión'}</h2>
+        <p class="aviso-texto">${esc(texto)}</p></div>
+      </section>`;
   }
 
   async function abrirCasa(id) {
@@ -322,7 +347,8 @@
           ${cliente.direccion ? `<div class="fila"><span class="fila-icono">${icono('casa')}</span><span class="fila-texto"><span class="fila-titulo">Dirección</span><span class="fila-sub">${esc(cliente.direccion)}</span></span></div>` : ''}
           ${cliente.nota ? `<div class="fila"><span class="fila-icono">${icono('info')}</span><span class="fila-texto"><span class="fila-titulo">Nota</span><span class="fila-sub">${esc(cliente.nota)}</span></span></div>` : ''}
           <div class="fila"><span class="fila-icono">${icono('wifi')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Conexión (EMQX)</span><span class="fila-sub">${c.mqtt ? 'Código ' + esc(c.mqtt.codigo) : 'Falta: sin esto la app no se conecta'}</span></span></div>
+            <span class="fila-texto"><span class="fila-titulo">Conexión</span><span class="fila-sub">${esc([c.mqtt ? 'Código ' + c.mqtt.codigo : '',
+              (c.alta && c.alta.texto) || (c.mqtt ? '' : 'La PC le asigna la conexión sola en un minuto (tiene que estar vigilando).')].filter(Boolean).join(' · '))}</span></span></div>
         </div>
         ${btn('nuevo-pago', 'Registrar pago', 'fuerte', 'check')}
         ${btn('editar-casa', 'Editar la casa', 'suave', 'letra')}
@@ -369,9 +395,8 @@
     const nueva = !c;
     c = c || { plan: { monto: '', dia: 1 }, cliente: {} };
     const cl = c.cliente || {};
-    const m = c.mqtt || {};
     mostrar(`${volver(nueva ? 'admin-inicio' : 'ver-casa-actual')}
-      ${titular(nueva ? 'Nueva casa' : 'Editar la casa', nueva ? 'Los datos del cliente, la mensualidad y la conexión.' : esc(c.nombre || ''))}
+      ${titular(nueva ? 'Nueva casa' : 'Editar la casa', nueva ? 'Los datos del cliente y la mensualidad. La conexión la asigna la PC sola.' : esc(c.nombre || ''))}
       <form class="formulario" data-form="casa" novalidate>
         ${campo('fNombre', 'Nombre de la casa', `maxlength="40" required value="${esc(c.nombre || '')}" autofocus`, 'Como la vas a reconocer: «Casa López, Col. Kennedy».')}
         ${campo('fCliente', 'Nombre del cliente', `maxlength="60" value="${esc(cl.nombre || '')}"`)}
@@ -379,9 +404,6 @@
         ${campo('fDireccion', 'Dirección', `maxlength="120" value="${esc(cl.direccion || '')}"`)}
         ${campo('fMonto', 'Mensualidad (lempiras)', `type="number" inputmode="decimal" min="0" step="any" value="${esc((c.plan && c.plan.monto) || '')}"`)}
         ${campo('fDia', 'Día de cobro (1 a 28)', `type="number" inputmode="numeric" min="1" max="28" value="${esc((c.plan && c.plan.dia) || 1)}"`)}
-        ${campo('fCodigo', 'Código de conexión (usuario en EMQX)', `maxlength="40" autocapitalize="off" autocomplete="off" value="${esc(m.codigo || '')}"`, 'El mismo que pusiste en EMQX y en la PC para esta casa.')}
-        ${campo('fClave', 'Contraseña de conexión (EMQX)', `type="password" maxlength="80" autocomplete="new-password" value="${esc(m.clave || '')}"`)}
-        ${campo('fServidor', 'Servidor', `maxlength="120" autocapitalize="off" value="${esc(m.servidor || 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt')}"`)}
         ${campo('fNota', 'Nota', `maxlength="200" value="${esc(cl.nota || '')}"`, 'Por ejemplo: cámara del muro de afuera.')}
         ${error('errCasa')}
         <div class="formulario-botones">${enviarBtn(nueva ? 'Crear la casa' : 'Guardar')}</div>
@@ -399,7 +421,6 @@
                  direccion: form.fDireccion.value.trim(), nota: form.fNota.value.trim() },
       plan: { monto, dia },
     };
-    const mqtt = { codigo: form.fCodigo.value.trim(), clave: form.fClave.value, servidor: form.fServidor.value.trim() };
     ocupado(form, true);
     try {
       const nueva = !admin.pila.includes('editar');
@@ -407,7 +428,6 @@
       const lote = db.batch();
       if (nueva) lote.set(ref, { ...datos, miembros: {}, miembrosInfo: {}, creada: firebase.firestore.FieldValue.serverTimestamp() });
       else lote.update(ref, datos);
-      if (mqtt.codigo && mqtt.clave) lote.set(db.doc(`casas/${ref.id}/privado/mqtt`), mqtt);
       await lote.commit();
       nota(nueva ? 'Casa creada.' : 'Cambios guardados.');
       await abrirCasa(ref.id);
