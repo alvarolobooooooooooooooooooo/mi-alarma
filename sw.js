@@ -4,7 +4,7 @@
   internet. Los mensajes con la alarma (MQTT) nunca pasan por aquí.
   Al cambiar cualquier archivo de la app, sube el número de CACHE.
 */
-const CACHE = 'mi-alarma-v44';
+const CACHE = 'mi-alarma-v45';
 
 const ARCHIVOS = [
   './',
@@ -12,6 +12,8 @@ const ARCHIVOS = [
   'estilos.css',
   'camara.css',
   'app.js',
+  'cuentas.js',
+  'cuentas.css',
   'manifest.webmanifest',
   'vendor/mqtt.min.js',
   'vendor/hls.min.js',
@@ -44,7 +46,10 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const pedido = e.request;
-  if (pedido.method !== 'GET' || new URL(pedido.url).origin !== self.location.origin) return;
+  const url = new URL(pedido.url);
+  if (pedido.method !== 'GET' || url.origin !== self.location.origin) return;
+  // /__/: el inicio de sesión de Firebase (Hosting) y su configuración; nunca desde lo guardado
+  if (url.pathname.startsWith('/__/')) return;
 
   // La página: primero la red (para tener la última versión); sin internet, la guardada.
   if (pedido.mode === 'navigate') {

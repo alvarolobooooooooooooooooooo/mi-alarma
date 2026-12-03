@@ -34,6 +34,8 @@
   const ESTADOS = ['desarmada', 'armando', 'vigilando', 'alarma'];
 
   const $ = (s) => document.querySelector(s);
+  // Cuentas (cuentas.js): solo en Firebase Hosting; en GitHub Pages la app sigue con código y contraseña a mano
+  const cuentas = window.BlokCuentas && window.BlokCuentas.activo() ? window.BlokCuentas : null;
 
   /* ---------- Íconos: un solo juego (Lucide), trazo 2 y puntas redondas ---------- */
 
@@ -2989,8 +2991,36 @@
         ${conPush ? boton({ accion: 'aviso-prueba', texto: 'Mandarme un aviso de prueba', tipo: 'suave', ic: 'campana', deshabilitado: !!st.pendiente }) : ''}
       </section>`;
 
+    // Con cuentas (cuentas.js): quién entró, Face ID para entrar, invitar a la familia y, para el admin, el panel
+    const info = cuentas ? cuentas.info() : null;
+    const filaCuenta = (accion, ic, tituloFila, sub) => `<button type="button" class="fila" data-accion="${accion}">
+            <span class="fila-icono">${icono(ic)}</span>
+            <span class="fila-texto"><span class="fila-titulo">${tituloFila}</span>${sub ? `<span class="fila-sub">${sub}</span>` : ''}</span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </button>`;
+    const seccionCuenta = info ? `
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Tu cuenta</h2>
+        <div class="lista">
+          <div class="fila">
+            <span class="fila-icono">${icono('usuarios')}</span>
+            <span class="fila-texto"><span class="fila-titulo">${esc(info.nombre || info.correo || 'Tu cuenta')}</span><span class="fila-sub">${esc([info.correo, info.casa ? (info.casa.rol === 'dueño' ? 'Dueño de ' : 'Familia en ') + info.casa.nombre : ''].filter(Boolean).join(' · '))}</span></span>
+          </div>
+          ${info.faceIdPosible ? `<label class="fila" for="swFaceIdCuenta">
+            <span class="fila-icono">${icono('escanear')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Entrar con Face ID</span><span class="fila-sub">${info.faceId ? 'BloK te pide Face ID al abrirla' : 'Para entrar sin escribir tu contraseña'}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swFaceIdCuenta"${info.faceId ? ' checked' : ''}>
+          </label>` : ''}
+          ${info.casa && info.casa.rol === 'dueño' ? filaCuenta('cuenta-invitar', 'enviar', 'Invitar a mi familia', 'Para que vean la cámara y reciban los avisos') : ''}
+          ${info.variasCasas ? filaCuenta('cuenta-casas', 'casa', 'Cambiar de casa', '') : ''}
+          ${info.esAdmin ? filaCuenta('cuenta-admin', 'usuarios', 'Administración', 'Casas, cámaras, invitaciones y pagos') : ''}
+          ${filaCuenta('cuenta-salir', 'x', 'Cerrar sesión', '')}
+        </div>
+      </section>` : '';
+
     return `
       ${titular('Ajustes', conAlarma ? 'Tu alarma, tu cámara y este teléfono' : 'Tu cámara y este teléfono')}
+      ${seccionCuenta}
 
       <section class="grupo">
         <h2 class="rotulo-seccion">Tu casa</h2>
@@ -3000,11 +3030,11 @@
             <span class="fila-texto"><span class="fila-titulo">Nombre</span><span class="fila-sub">${esc(prefs.nombre)}</span></span>
             ${icono('derecha', 'ic--20 fila-flecha')}
           </button>
-          <button type="button" class="fila" data-accion="conectar">
+          ${cuentas ? '' : `<button type="button" class="fila" data-accion="conectar">
             <span class="fila-icono">${icono(real ? 'wifi' : 'escudo')}</span>
             <span class="fila-texto"><span class="fila-titulo">Conexión</span><span class="fila-sub">${real ? 'Código ' + esc(prefs.codigo) : 'Modo demostración'}</span></span>
             ${icono('derecha', 'ic--20 fila-flecha')}
-          </button>
+          </button>`}
           <label class="fila" for="swAlarma">
             <span class="fila-icono">${icono('escudo')}</span>
             <span class="fila-texto"><span class="fila-titulo">Alarma BloK</span><span class="fila-sub">${conAlarma ? 'Se muestra junto con la cámara' : 'Apagada: la app muestra solo la cámara'}</span></span>
@@ -3427,7 +3457,20 @@
         });
         break;
       case 'conectar':
+        if (cuentas) { location.hash = '#ajustes'; break; }
         hojaConexion();
+        break;
+      case 'cuenta-admin':
+        cuentas.abrirAdmin();
+        break;
+      case 'cuenta-invitar':
+        cuentas.invitarFamilia();
+        break;
+      case 'cuenta-casas':
+        cuentas.elegirCasa();
+        break;
+      case 'cuenta-salir':
+        if (confirm('¿Cerrar sesión en este teléfono?')) cuentas.cerrarSesion();
         break;
       case 'nombre':
         hojaNombre();
@@ -3820,6 +3863,22 @@
   });
 
   document.addEventListener('change', async (e) => {
+    if (e.target.id === 'swFaceIdCuenta' && cuentas) {
+      if (e.target.checked) {
+        try {
+          await cuentas.activarFaceId();
+          nota('Listo: la próxima vez que abras BloK, entras con Face ID.');
+        } catch (err) {
+          e.target.checked = false;
+          nota(err && err.name === 'NotAllowedError' ? 'Face ID cancelado.' : (err && err.message) || 'No se pudo activar Face ID.', 'error');
+        }
+      } else {
+        cuentas.desactivarFaceId();
+        nota('Face ID apagado: BloK abre sin pedirlo.');
+      }
+      render();
+      return;
+    }
     if (e.target.id === 'swLetra') {
       prefs.letraGrande = e.target.checked;
       guardarPrefs();
@@ -4030,6 +4089,29 @@
   aplicarLetra();
   demo.reiniciar();
   st.vista = vistaDelEnlace();
+  if (cuentas) {
+    // En Firebase Hosting se entra con una cuenta (cuentas.js) y la conexión de la casa sale de ahí: nadie escribe
+    // códigos ni contraseñas. Mientras tanto, la app no se conecta con lo que haya quedado guardado.
+    prefs.modo = 'demo';
+    cuentas.iniciar({
+      ui: { icono, esc, boton, titular, nota },
+      alEntrar: (casa) => {
+        Object.assign(prefs, { modo: 'real', servidor: casa.mqtt.servidor || SERVIDOR_POR_DEFECTO, codigo: casa.mqtt.codigo,
+                               clave: casa.mqtt.clave, nombre: casa.nombre, conAlarma: casa.conAlarma });
+        guardarPrefs();
+        conectar();
+        render();
+      },
+      alSalir: () => {
+        desconectar();
+        Object.assign(prefs, { modo: 'demo', codigo: '', clave: '' });
+        guardarPrefs();
+        cam = camaraVacia();
+        conectar();
+        render();
+      },
+    });
+  }
   conectar();
 
   setInterval(() => {

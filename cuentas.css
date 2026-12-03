@@ -1,0 +1,161 @@
+/* BloK · cuentas (cuentas.js): entrar, Face ID, invitaciones y panel de administración. Usa las mismas piezas que
+   la app (titular, botones, listas, campos); aquí solo lo propio de esta capa, que va encima de todo. */
+
+.cuentas {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  background: var(--fondo);
+  padding: calc(env(safe-area-inset-top) + var(--e-6)) var(--e-4) calc(env(safe-area-inset-bottom) + var(--e-8));
+}
+.cuentas[hidden] { display: none; }
+html.con-cuentas, html.con-cuentas body { overflow: hidden; }
+
+.cuentas-dentro {
+  max-width: var(--columna);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-4);
+}
+
+.cuentas-marca {
+  width: 64px;
+  height: 64px;
+  margin-top: var(--e-6);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--heroe);
+  color: var(--verde);
+}
+.cuentas-marca .ic { width: 32px; height: 32px; }
+
+.cuentas-cargando {
+  color: var(--tinta-2);
+  font-size: var(--t-16);
+}
+
+.cuentas-aviso {
+  padding: var(--e-3) var(--e-4);
+  border-radius: var(--c-16);
+  background: var(--aviso-suave);
+  color: var(--aviso-texto);
+  font-size: var(--t-14);
+}
+
+.cuentas-o {
+  display: flex;
+  align-items: center;
+  gap: var(--e-3);
+  color: var(--tinta-3);
+  font-size: var(--t-14);
+}
+.cuentas-o::before,
+.cuentas-o::after { content: ""; flex: 1; height: 1px; background: var(--linea-campo); opacity: .5; }
+
+.cuentas-enlaces {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-3);
+}
+
+/* Un botón con la forma del enlace «Volver» de la app */
+.cuentas button.volver {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Campos que la app no tenía: lista desplegable */
+.campo select {
+  width: 100%;
+  min-height: var(--boton);
+  padding: 0 var(--e-4);
+  border: 1px solid var(--linea-campo);
+  border-radius: var(--c-16);
+  background: var(--superficie-2);
+  font-size: var(--t-16);
+  color: var(--tinta);
+}
+
+.cuentas-interruptor {
+  border-radius: var(--c-16);
+  background: var(--superficie);
+}
+
+/* El código de una invitación: grande, para dictarlo o copiarlo */
+.cuentas-codigo {
+  padding: var(--e-6) var(--e-4);
+  border-radius: var(--c-24);
+  background: var(--heroe);
+  color: var(--sobre-heroe);
+  text-align: center;
+  font-size: var(--t-32);
+  font-weight: 600;
+  letter-spacing: .12em;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+/* Panel: tres números arriba */
+.cuentas-resumen {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--e-3);
+}
+.cuentas-dato {
+  padding: var(--e-4) var(--e-3);
+  border-radius: var(--c-16);
+  background: var(--superficie);
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-1);
+}
+.cuentas-dato-valor { font-size: var(--t-24); font-weight: 600; font-variant-numeric: tabular-nums; }
+.cuentas-dato-rotulo { font-size: var(--t-12); color: var(--tinta-3); }
+.cuentas-dato--aviso { background: var(--aviso-suave); color: var(--aviso-texto); }
+.cuentas-dato--peligro { background: var(--rojo-suave); color: var(--rojo-texto); }
+.cuentas-dato--aviso .cuentas-dato-rotulo,
+.cuentas-dato--peligro .cuentas-dato-rotulo { color: inherit; }
+
+/* Estado del pago en cada casa */
+.cuentas-pastilla {
+  flex: none;
+  padding: var(--e-1) var(--e-3);
+  border-radius: var(--pildora);
+  font-size: var(--t-12);
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--superficie-2);
+  color: var(--tinta-2);
+}
+.cuentas-pastilla--ok { background: rgba(46, 217, 1, .16); color: #1F6E00; }
+.cuentas-pastilla--aviso { background: var(--aviso-suave); color: var(--aviso-texto); }
+.cuentas-pastilla--peligro { background: var(--rojo-suave); color: var(--rojo-texto); }
+
+/* Quitar algo de una lista */
+.cuentas-quitar {
+  flex: none;
+  width: var(--toque);
+  height: var(--toque);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--tinta-3);
+  cursor: pointer;
+}
+.cuentas-quitar:active { background: var(--superficie-2); }
+
+@media (prefers-color-scheme: dark) {
+  .cuentas-pastilla--ok { color: var(--verde); }
+}
