@@ -172,3 +172,142 @@ html.con-cuentas, html.con-cuentas body { overflow: hidden; }
 @media (prefers-color-scheme: dark) {
   .cuentas-google { background: #131314; color: #E3E3E3; border-color: #8E918F; }
 }
+
+/* Mientras arranca con cuentas, la app de atrás no se asoma (index.html pone la clase antes de dibujar nada) */
+html.cuentas-arrancando .barra,
+html.cuentas-arrancando .contenido,
+html.cuentas-arrancando .pestanas { visibility: hidden; }
+
+/* Pantallas centradas: cargando y desbloquear con Face ID */
+.cuentas-centro {
+  min-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--e-6) - var(--e-8));
+  min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--e-6) - var(--e-8));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--e-3);
+  text-align: center;
+}
+.cuentas-nombre-marca {
+  margin-top: var(--e-2);
+  font-size: var(--t-32);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.cuentas-centro .cuentas-cargando { font-size: var(--t-16); color: var(--tinta-3); }
+
+/* El logo grande: escudo en su círculo y anillos que salen como ondas */
+.cuentas-logo {
+  position: relative;
+  width: 220px;
+  height: 220px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.cuentas-logo-anillo {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--anillo-verde);
+  opacity: 0;
+}
+.cuentas-logo--calmo .cuentas-logo-anillo { opacity: .25; }
+.cuentas-logo--calmo .cuentas-logo-anillo:nth-child(2) { inset: 22px; opacity: .4; }
+.cuentas-logo--calmo .cuentas-logo-anillo:nth-child(3) { inset: 44px; opacity: .6; }
+.cuentas-logo-centro {
+  position: relative;
+  width: 116px;
+  height: 116px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: var(--heroe);
+  color: var(--verde);
+  box-shadow: var(--sombra-alta);
+}
+.cuentas-logo-centro .ic { width: 54px; height: 54px; }
+button.cuentas-logo-centro { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button.cuentas-logo-centro:active { transform: scale(.96); }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* --fase: cuentas.js la pone para seguir al mismo compás que el logo de la precarga (sin salto al cambiar) */
+  .cuentas-logo--latiendo .cuentas-logo-anillo { animation: cuentas-onda 2.4s var(--ease-out) var(--fase, 0ms) infinite; }
+  .cuentas-logo--latiendo .cuentas-logo-anillo:nth-child(2) { animation-delay: calc(var(--fase, 0ms) + .8s); }
+  .cuentas-logo--latiendo .cuentas-logo-anillo:nth-child(3) { animation-delay: calc(var(--fase, 0ms) + 1.6s); }
+  .cuentas-logo--latiendo .cuentas-logo-centro { animation: cuentas-latido 2.4s var(--ease-in-out) var(--fase, 0ms) infinite; }
+  .cuentas-precarga .cuentas-cargando { animation: cuentas-parpadeo 2.4s ease-in-out infinite; }
+  .cuentas-logo--calmo .cuentas-logo-anillo { animation: onda 3.6s ease-out infinite; }
+  .cuentas-logo--calmo .cuentas-logo-anillo:nth-child(2) { animation-delay: .8s; }
+  .cuentas-logo--calmo .cuentas-logo-anillo:nth-child(3) { animation-delay: 1.6s; }
+  .cuentas-centro .cuentas-cargando { animation: cuentas-parpadeo 2.4s ease-in-out infinite; }
+  button.cuentas-logo-centro { transition: transform 160ms var(--ease-out); }
+}
+@keyframes cuentas-onda {
+  0% { transform: scale(.53); opacity: .9; }
+  100% { transform: scale(1); opacity: 0; }
+}
+@keyframes cuentas-latido {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+}
+@keyframes cuentas-parpadeo {
+  0%, 100% { opacity: .55; }
+  50% { opacity: 1; }
+}
+
+/* Bloqueo con Face ID: saludo y logo en el centro, el botón abajo */
+.cuentas-centro--bloqueo {
+  justify-content: space-between;
+  align-items: stretch;
+}
+.cuentas-bloqueo-arriba {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--e-3);
+  padding: var(--e-8) 0;
+}
+.cuentas-bloqueo-titulo {
+  margin-top: var(--e-4);
+  font-size: var(--t-40);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+.cuentas-bloqueo-sub {
+  max-width: 30ch;
+  font-size: var(--t-16);
+  color: var(--tinta-2);
+}
+.cuentas-bloqueo-acciones {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-2);
+}
+.cuentas-enlace {
+  min-height: var(--toque);
+  border: 0;
+  background: none;
+  color: var(--tinta-2);
+  font: inherit;
+  font-size: var(--t-16);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* La precarga (index.html): igual que la pantalla de carga de cuentas.js y en el mismo lugar */
+.cuentas-precarga { display: none; }
+html.cuentas-arrancando .cuentas-precarga {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--fondo);
+  padding: calc(env(safe-area-inset-top) + var(--e-6)) var(--e-4) calc(env(safe-area-inset-bottom) + var(--e-8));
+}

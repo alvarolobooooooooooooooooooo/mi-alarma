@@ -15,11 +15,31 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BloK">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script>
+  // Con cuentas (Firebase Hosting): hasta entrar a la casa solo se ve la pantalla de cuentas, sin asomar la app vacía
+  if (/^blok-seguridad\.(firebaseapp\.com|web\.app)$/.test(location.hostname) || localStorage.getItem('blok:cuentas') === '1') {
+    document.documentElement.classList.add('cuentas-arrancando');
+  }
+</script>
 <link rel="stylesheet" href="estilos.css">
 <link rel="stylesheet" href="camara.css">
 <link rel="stylesheet" href="cuentas.css">
 </head>
 <body>
+
+<!-- Con cuentas: el logo animado aparece al instante, antes de que llegue ningún programa (cuentas.css; solo con
+     la clase «cuentas-arrancando», que pone el script de arriba). Después lo reemplaza la pantalla de carga de
+     cuentas.js, en el mismo lugar. -->
+<div class="cuentas-precarga" aria-hidden="true">
+  <div class="cuentas-centro">
+    <div class="cuentas-logo cuentas-logo--latiendo">
+      <span class="cuentas-logo-anillo"></span><span class="cuentas-logo-anillo"></span><span class="cuentas-logo-anillo"></span>
+      <span class="cuentas-logo-centro"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg></span>
+    </div>
+    <p class="cuentas-nombre-marca">BloK</p>
+    <p class="cuentas-cargando">Abriendo…</p>
+  </div>
+</div>
 
 <header class="barra">
   <div class="barra-dentro">

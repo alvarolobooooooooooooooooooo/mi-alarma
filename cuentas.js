@@ -132,22 +132,26 @@
   function mostrar(html, prof = 0) {
     if (!capa) return;
     const aparece = capa.hidden || profundidad === null;
+    // Recién abierta, la precarga (index.html) ya muestra esta misma pantalla: se cambia sin animación, ni se nota
+    const sinCorte = aparece && prof === -1 && document.documentElement.classList.contains('cuentas-arrancando');
     capa.hidden = false;
     document.documentElement.classList.add('con-cuentas');
     capa.innerHTML = `<div class="cuentas-dentro">${html}</div>`;
     const dentro = capa.firstElementChild;
     capa.scrollTop = 0;
-    if (aparece && capa.animate) capa.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' });
-    if (aparece || (profundidad < 0 && prof >= 0)) {
-      dentro.classList.add('entrada');
-      setTimeout(() => dentro.classList.remove('entrada'), 700);
-    } else if (dentro.animate) {
-      if (prof !== profundidad && !menosMovimiento.matches) {
-        const desde = prof > profundidad ? 32 : -32;
-        dentro.animate([{ opacity: 0, transform: `translateX(${desde}px)` }, { opacity: 1, transform: 'translateX(0)' }],
-          { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
-      } else {
-        dentro.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease' });
+    if (!sinCorte) {
+      if (aparece && capa.animate) capa.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' });
+      if (aparece || (profundidad < 0 && prof >= 0)) {
+        dentro.classList.add('entrada');
+        setTimeout(() => dentro.classList.remove('entrada'), 700);
+      } else if (dentro.animate) {
+        if (prof !== profundidad && !menosMovimiento.matches) {
+          const desde = prof > profundidad ? 32 : -32;
+          dentro.animate([{ opacity: 0, transform: `translateX(${desde}px)` }, { opacity: 1, transform: 'translateX(0)' }],
+            { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+        } else {
+          dentro.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease' });
+        }
       }
     }
     profundidad = prof;
@@ -161,7 +165,7 @@
       capa.hidden = true;
       capa.innerHTML = '';
       profundidad = null;
-      document.documentElement.classList.remove('con-cuentas');
+      document.documentElement.classList.remove('con-cuentas', 'cuentas-arrancando');
     };
     if (!capa.animate) { quitar(); return; }
     capa.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease' }).finished.then(quitar, quitar);
@@ -202,8 +206,26 @@
 
   let modoCorreo = 'entrar';  // entrar · crear · olvide
 
+  // El logo grande: el escudo en su círculo, con anillos que salen como ondas (el radar de la app). latiendo: más
+  // rápido, para cargar; si no, calmo. comoBoton: tocarlo hace lo mismo que el botón principal (Face ID).
+  function logoGrande(latiendo, comoBoton) {
+    const centro = comoBoton
+      ? `<button type="button" class="cuentas-logo-centro" data-c="${comoBoton}" aria-label="Entrar con Face ID">${ui.icono('escudo')}</button>`
+      : `<span class="cuentas-logo-centro">${ui.icono('escudo')}</span>`;
+    // Al compás del logo de la precarga (que empezó al cargar la página): así el cambio no se nota
+    const fase = latiendo && document.timeline ? ` style="--fase: -${Math.round(document.timeline.currentTime % 2400)}ms"` : '';
+    return `<div class="cuentas-logo ${latiendo ? 'cuentas-logo--latiendo' : 'cuentas-logo--calmo'}"${fase}${comoBoton ? '' : ' aria-hidden="true"'}>
+      <span class="cuentas-logo-anillo"></span><span class="cuentas-logo-anillo"></span><span class="cuentas-logo-anillo"></span>
+      ${centro}
+    </div>`;
+  }
+
   function pantallaCargando(texto) {
-    mostrar(`${marca()}<p class="cuentas-cargando" role="status">${ui.esc(texto || 'Abriendo BloK…')}</p>`, -1);
+    mostrar(`<div class="cuentas-centro">
+        ${logoGrande(true)}
+        <p class="cuentas-nombre-marca">BloK</p>
+        <p class="cuentas-cargando" role="status">${ui.esc(texto || 'Abriendo…')}</p>
+      </div>`, -1);
   }
 
   function pantallaEntrar(aviso) {
@@ -312,7 +334,7 @@
       return;
     }
     if (faceIdActivo() && !desbloqueado) {
-      pantallaBloqueo();
+      pantallaBloqueo('', true);
       return;
     }
     await continuar();
@@ -487,11 +509,38 @@
     desbloqueado = true;
   }
 
-  function pantallaBloqueo(aviso) {
-    mostrar(`${marca()}${ui.titular('BloK', 'Desbloquea con Face ID para entrar.')}
-      ${aviso ? `<p class="cuentas-aviso">${ui.esc(aviso)}</p>` : ''}
-      ${btn('desbloquear', 'Entrar con Face ID', 'fuerte', 'escanear')}
-      ${btn('salir', 'Entrar de otra forma', 'suave')}`);
+  function pantallaBloqueo(aviso, probarYa) {
+    const nombre = ((usuario && usuario.displayName) || (perfil && perfil.nombre) || '').trim().split(/\s+/)[0];
+    mostrar(`<div class="cuentas-centro cuentas-centro--bloqueo">
+        <div class="cuentas-bloqueo-arriba">
+          ${logoGrande(false, 'desbloquear')}
+          <h1 class="cuentas-bloqueo-titulo">${nombre ? `Hola, ${ui.esc(nombre)}` : 'BloK'}</h1>
+          <p class="cuentas-bloqueo-sub">${casaActual ? `${ui.esc(casaActual.nombre)} · ` : ''}BloK está bloqueado. Usa Face ID para entrar.</p>
+          ${aviso ? `<p class="cuentas-aviso">${ui.esc(aviso)}</p>` : ''}
+        </div>
+        <div class="cuentas-bloqueo-acciones">
+          ${btn('desbloquear', 'Entrar con Face ID', 'fuerte', 'escanear')}
+          <button type="button" class="cuentas-enlace" data-c="salir">Entrar de otra forma</button>
+        </div>
+      </div>`, 0);
+    // Al abrir la app se pide Face ID solo (si el teléfono lo deja sin un toque; si no, queda el botón)
+    if (probarYa) setTimeout(() => intentarDesbloqueo(true), 350);
+  }
+
+  let desbloqueando = false;
+  async function intentarDesbloqueo(solo) {
+    if (desbloqueando) return;
+    desbloqueando = true;
+    try {
+      await desbloquear();
+      if (casaActual) ocultar();  // volvió a la app: la casa ya estaba abierta
+      else await continuar();
+    } catch (e) {
+      // Pedido solo al abrir: si el teléfono no lo dejó o se canceló, queda la pantalla con el botón, sin regaño
+      if (!solo) pantallaBloqueo(e && e.name === 'NotAllowedError' ? 'Face ID cancelado. Vuelve a probar o entra de otra forma.' : 'No se pudo usar Face ID en este teléfono.');
+    } finally {
+      desbloqueando = false;
+    }
   }
 
   // Volver a la app después de un rato: si tiene Face ID, se vuelve a pedir
@@ -500,7 +549,7 @@
     if (document.visibilityState === 'hidden') { ocultaDesde = Date.now(); return; }
     if (ocultaDesde && Date.now() - ocultaDesde > BLOQUEO_TRAS_MS && capa && capa.hidden) {
       desbloqueado = false;
-      pantallaBloqueo();
+      pantallaBloqueo('', true);
     }
     ocultaDesde = 0;
   });
@@ -514,15 +563,7 @@
     'modo-olvide': () => { modoCorreo = 'olvide'; pantallaEntrar(); },
     salir: () => cerrarSesion(),
     reintentar: () => (usuario ? alEntrarUsuario(usuario) : pantallaEntrar()),
-    desbloquear: async () => {
-      try {
-        await desbloquear();
-        if (casaActual) ocultar();  // volvió a la app: la casa ya estaba abierta
-        else await continuar();
-      } catch (e) {
-        pantallaBloqueo(e && e.name === 'NotAllowedError' ? 'Face ID cancelado. Vuelve a probar o entra de otra forma.' : 'No se pudo usar Face ID en este teléfono.');
-      }
-    },
+    desbloquear: () => intentarDesbloqueo(false),
     casa: (b) => entrarCasa(b.dataset.id),
     unirme: async (b) => {
       b.disabled = true;

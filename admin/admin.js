@@ -166,8 +166,16 @@
 
   /* ---------- Entrar (solo el administrador) ---------- */
 
+  // El logo grande de cuentas.js (anillos que salen del escudo, como el radar de la app)
   function pantallaCargando(texto) {
-    mostrar(`${marca()}<p class="cuentas-cargando" role="status">${esc(texto || 'Abriendo la administración…')}</p>`, -1);
+    mostrar(`<div class="cuentas-centro">
+        <div class="cuentas-logo cuentas-logo--latiendo" aria-hidden="true">
+          <span class="cuentas-logo-anillo"></span><span class="cuentas-logo-anillo"></span><span class="cuentas-logo-anillo"></span>
+          <span class="cuentas-logo-centro">${icono('escudo')}</span>
+        </div>
+        <p class="cuentas-nombre-marca">BloK</p>
+        <p class="cuentas-cargando" role="status">${esc(texto || 'Abriendo la administración…')}</p>
+      </div>`, -1);
   }
 
   function pantallaEntrar(aviso) {
