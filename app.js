@@ -124,7 +124,8 @@
       vapid: null,         // clave pública de los avisos push de la cámara
       clave: null,         // clave pública para cifrar el escaneo de caras
       avisos: null,        // {telefonos, ultimo, motivo}
-      ajustes: { familiares: false, sirena: true, saludo: true, zona: null },
+      // gracia_s: tiempo para reconocer a la familia tras el pitido · pausa_s: pausa tras reconocerla (Ajustes)
+      ajustes: { familiares: false, sirena: true, saludo: true, gracia_s: 10, pausa_s: 30, zona: null },
       zonaEdicion: null,   // {puntos: [[x, y], ...]} mientras se marca la zona en la pantalla «Zona de vigilancia»
       perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
       dispositivo: null,   // estado y ajustes de la cámara que publica la PC (camara/dispositivo)
@@ -135,7 +136,16 @@
   const sirenaCamara = () => (cam.estado && typeof cam.estado.sirena === 'string' ? cam.estado.sirena : null);
   const sirenaSonando = () => sirenaCamara() === 'alarma';
   // Segundos que la sirena espera una cara de la familia (los publica la PC; 5 desde 2026-12-01)
-  const graciaSirena = () => (cam.estado && typeof cam.estado.gracia === 'number' ? Math.round(cam.estado.gracia) : 5);
+  const graciaSirena = () => (cam.estado && typeof cam.estado.gracia === 'number' ? Math.round(cam.estado.gracia) : cam.ajustes.gracia_s);
+  // Los tiempos de la sirena que se eligen en Ajustes (la PC los usa al momento)
+  const GRACIAS = [10, 20, 30, 45];
+  const PAUSAS = [30, 60, 180, 300];
+  const textoTiempo = (s) => (s < 60 ? `${s} s` : s === 60 ? '1 min' : `${s / 60} min`);
+  // Lo que falta para una hora (epoch), para leerlo de un vistazo: «45 s» o «4:05 min»
+  function faltan(hasta) {
+    const s = Math.max(0, Math.ceil(hasta - Date.now() / 1000));
+    return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min`;
+  }
   let cam = camaraVacia();
 
   /* ---------- Fechas y horas ---------- */
@@ -996,7 +1006,7 @@
     if (cam.estado && cam.estado.senal === false) return 'Sin señal de la cámara';
     if (sirenaCamara() === 'aviso') return 'Vio a alguien: esperando una cara de la familia';
     if (sirenaCamara() === 'familia' || sirenaCamara() === 'silenciada') {
-      return cam.estado && cam.estado.reanuda ? 'En pausa: ya no hay nadie, vuelve en unos segundos' : 'En pausa: familia a la vista';
+      return cam.estado && cam.estado.reanuda ? 'En pausa: ya no hay nadie a la vista' : 'En pausa: familia a la vista';
     }
     return 'Vigilando' + (cam.estado && cam.estado.noche ? ' · de noche' : '');
   }
@@ -1067,7 +1077,8 @@
       case 'dispositivo': recibirDispositivo(jsonDe(datos)); break;
       case 'ajustes': {
         const a = jsonDe(datos);
-        if (a) cam.ajustes = { familiares: !!a.familiares, sirena: a.sirena !== false, saludo: a.saludo !== false, zona: zonaValida(a.zona) };
+        if (a) cam.ajustes = { familiares: !!a.familiares, gracia_s: GRACIAS.includes(a.gracia_s) ? a.gracia_s : 10,
+                               pausa_s: PAUSAS.includes(a.pausa_s) ? a.pausa_s : 30, sirena: a.sirena !== false, saludo: a.saludo !== false, zona: zonaValida(a.zona) };
         break;
       }
       case 'registro': recibirRegistro(jsonDe(datos)); return;
@@ -1264,9 +1275,8 @@
       centro = 'persona';
       titulo = 'Vio a alguien';
       const hasta = Math.round(Number(cam.estado && cam.estado.hasta)) || 0; // solo un número entra al HTML
-      const faltan = Math.max(0, Math.ceil(hasta - Date.now() / 1000));
       texto = hasta
-        ? `Muéstrale tu cara a la cámara o usa Face ID: si en <strong data-hasta="${hasta}">${faltan}</strong> s no reconoce a nadie de la familia, suena la sirena.`
+        ? `Muéstrale tu cara a la cámara o usa Face ID: si en <strong data-hasta="${hasta}">${faltan(hasta)}</strong> no reconoce a nadie de la familia, suena la sirena.`
         : `Esperando una cara de la familia: si en ${graciaSirena()} s no la reconoce, suena la sirena.`;
       textoEsHtml = true;
     } else if (sir === 'familia' || sir === 'silenciada') {
@@ -1277,7 +1287,7 @@
       const reanuda = Math.round(Number(cam.estado && cam.estado.reanuda)) || 0; // solo un número entra al HTML
       if (reanuda && reanuda * 1000 > Date.now()) {
         titulo = 'Ya no hay nadie';
-        texto = `La sirena y las alertas vuelven en <strong data-hasta="${reanuda}">${Math.max(0, Math.ceil(reanuda - Date.now() / 1000))}</strong> s, si no aparece nadie.`;
+        texto = `La sirena y las alertas vuelven en <strong data-hasta="${reanuda}">${faltan(reanuda)}</strong>, si no aparece nadie.`;
         textoEsHtml = true;
       } else if (sir === 'familia') {
         titulo = 'Familia a la vista';
@@ -1381,7 +1391,9 @@
     // queda guardada una alerta ya cerrada: antes, al reconocerte, la pantalla mostraba esa alerta vieja
     if (!(a && a.estado === 'activa') && (sirenaCamara() === 'familia' || sirenaCamara() === 'silenciada')) {
       const quien = cam.estado && typeof cam.estado.quien === 'string' ? cam.estado.quien : '';
-      partes.push(titular(quien ? `Te reconoció: ${esc(quien)}` : 'En pausa', 'Las alertas vuelven cuando no quede nadie a la vista'));
+      partes.push(titular(quien ? `Te reconoció: ${esc(quien)}` : 'En pausa', sirenaCamara() === 'familia'
+        ? `Las alertas vuelven tras ${textoTiempo(cam.ajustes.pausa_s)} sin nadie a la vista`
+        : 'Las alertas vuelven cuando no quede nadie a la vista'));
       partes.push(`<div class="principal">${heroeCamara('#camara')}</div>`);
       return partes.join('');
     }
@@ -2077,6 +2089,31 @@
           </label>
         </div>
         <p class="ayuda-lista">${ayuda}</p>
+      </section>${sirenaCamara() !== null ? seccionTiempos(deshabilitado) : ''}`;
+  }
+
+  // Pocas opciones en una fila, como el selector de iOS: la elegida lleva una pastilla que se desliza hasta ella
+  function segmentos(nombre, valores, actual, deshabilitado, etiqueta) {
+    return `<div class="segmentos" role="radiogroup" aria-label="${etiqueta}">${valores.map((v) => `
+              <label class="segmento"><input type="radio" name="${nombre}" value="${v}"${v === actual ? ' checked' : ''}${deshabilitado}><span>${textoTiempo(v)}</span></label>`).join('')}
+            </div>`;
+  }
+
+  // Los tiempos de la sirena (pedido del usuario, 2026-12-03): cuánto espera a reconocer y cuánto dura la pausa
+  function seccionTiempos(deshabilitado) {
+    return `<section class="grupo">
+        <h2 class="rotulo-seccion">Tiempos de la sirena</h2>
+        <div class="lista">
+          <div class="fila fila--columna">
+            <span class="fila-texto"><span class="fila-titulo">Para reconocerte</span><span class="fila-sub">Después del pitido, cuánto espera tu cara o tu Face ID antes de sonar.</span></span>
+            ${segmentos('gracia', GRACIAS, cam.ajustes.gracia_s, deshabilitado, 'Tiempo para reconocerte')}
+          </div>
+          <div class="fila fila--columna">
+            <span class="fila-texto"><span class="fila-titulo">Pausa al reconocerte</span><span class="fila-sub">Después de reconocerte, no pita ni avisa hasta que pase este tiempo sin ver a nadie.</span></span>
+            ${segmentos('pausa', PAUSAS, cam.ajustes.pausa_s, deshabilitado, 'Pausa al reconocerte')}
+          </div>
+        </div>
+        <p class="ayuda-lista">Más tiempo es más cómodo para la familia; menos tiempo es más seguro.</p>
       </section>`;
   }
 
@@ -3068,6 +3105,18 @@
       return;
     }
 
+    if (e.target.name === 'gracia' || e.target.name === 'pausa') {
+      const s = Number(e.target.value);
+      if (e.target.name === 'gracia') cam.ajustes.gracia_s = s;
+      else cam.ajustes.pausa_s = s;
+      if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
+      else nota(e.target.name === 'gracia'
+        ? `Listo: después del pitido espera ${textoTiempo(s)} a reconocerte.`
+        : `Listo: después de reconocerte, vuelve a vigilar tras ${textoTiempo(s)} sin nadie.`);
+      render();
+      return;
+    }
+
     if (e.target.id === 'swFamiliares' || e.target.id === 'swSirenaCamara' || e.target.id === 'swSaludoCamara') {
       if (e.target.id === 'swSirenaCamara') cam.ajustes.sirena = e.target.checked;
       else if (e.target.id === 'swSaludoCamara') cam.ajustes.saludo = e.target.checked;
@@ -3176,7 +3225,7 @@
   setInterval(() => {
     // La cuenta regresiva del aviso de la cámara (cuántos segundos quedan para mostrar la cara o usar Face ID)
     document.querySelectorAll('[data-hasta]').forEach((el) => {
-      const s = String(Math.max(0, Math.ceil(Number(el.dataset.hasta) - Date.now() / 1000)));
+      const s = faltan(Number(el.dataset.hasta));
       if (el.textContent !== s) el.textContent = s;
     });
   }, 500);

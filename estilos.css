@@ -1228,6 +1228,74 @@ button.fila, label.fila { cursor: pointer; }
   .opcion::after { transition: none; }
 }
 
+/* Selector de pocas opciones en una fila (como el de iOS): la elegida lleva una pastilla que se desliza hasta ella.
+   Lo usan los tiempos de la sirena (Ajustes → Tiempos de la sirena). */
+.fila--columna {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--e-3);
+  padding-top: var(--e-3);
+  padding-bottom: var(--e-4);
+}
+
+.segmentos {
+  --sel: 0;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 3px;
+  border-radius: var(--pildora);
+  background: var(--superficie-2);
+}
+.segmentos::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 4);
+  border-radius: var(--pildora);
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .1), 0 3px 8px rgba(0, 0, 0, .08);
+  transform: translateX(calc(var(--sel) * 100%));
+  transition: transform 340ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.segmentos:has(.segmento:nth-child(2) input:checked) { --sel: 1; }
+.segmentos:has(.segmento:nth-child(3) input:checked) { --sel: 2; }
+.segmentos:has(.segmento:nth-child(4) input:checked) { --sel: 3; }
+
+.segmento {
+  position: relative;
+  z-index: 1;
+  min-height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--pildora);
+  font-size: var(--t-14);
+  font-weight: 500;
+  color: var(--tinta-2);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 200ms var(--ease-out);
+}
+.segmento input { position: absolute; opacity: 0; pointer-events: none; }
+.segmento:has(input:checked) { color: var(--tinta); font-weight: 600; }
+@media (hover: hover) and (pointer: fine) {  /* con teclado: en el celular, al tocar, no sale el aro */
+  .segmento:has(input:focus-visible) { outline: 2px solid var(--primario); outline-offset: -2px; }
+}
+.segmentos:has(input:disabled) { opacity: .5; }
+.segmentos:has(input:disabled) .segmento { cursor: not-allowed; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .segmentos::before { background: #3A3A3C; box-shadow: none; }
+}
+:root[data-theme="dark"] .segmentos::before { background: #3A3A3C; box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .segmentos::before, .segmento { transition: none; }
+}
+
 /* Menú de inicio: tarjetas grandes con el mismo lenguaje de BloK */
 .menu { margin-top: var(--e-4); }
 
