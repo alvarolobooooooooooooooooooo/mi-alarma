@@ -1,0 +1,640 @@
+/*
+  BloK · Administración: página propia del administrador (blok-seguridad.firebaseapp.com/admin/), aparte de la app
+  de los clientes. Solo entra la cuenta del administrador: las reglas de Firestore solo le dejan leer config/admin y
+  ver todas las casas (firebase/firestore.rules.plantilla, en el repositorio de la PC). Cualquier otra cuenta ve
+  «Esta cuenta no tiene acceso» y nada más.
+
+  Casas (cliente, mensualidad, día de cobro y estado del pago), pagos, cámaras, quién está en la app e invitaciones.
+  Mismo dominio que la app (así el inicio con Google funciona bien en el iPhone); con su propio ícono si se agrega a
+  la pantalla de inicio (admin/manifest.webmanifest).
+*/
+(() => {
+  'use strict';
+
+  // Datos públicos del proyecto (los mismos de cuentas.js; lo que protege los datos son las reglas)
+  const CONFIG = {
+      "apiKey": "AIzaSyAWVmxzfOKU_zlfIqqZax_qtYJD9lctbOk",
+      "authDomain": "blok-seguridad.firebaseapp.com",
+      "projectId": "blok-seguridad",
+      "storageBucket": "blok-seguridad.firebasestorage.app",
+      "messagingSenderId": "711663318226",
+      "appId": "1:711663318226:web:7efbf80019ac31962ca90b"
+  };
+  const METODOS = ['Efectivo', 'Transferencia', 'Tigo Money', 'Otro'];
+  const HOST_APP = 'blok-seguridad.firebaseapp.com';
+  const INVITACION_DIAS = 7;
+
+  let auth = null;
+  let db = null;
+  let usuario = null;
+  let capa = null;
+  let admin = { casas: [], casa: null, pagos: [], camaras: [], invitaciones: [], pila: [] };
+  let conCorreo = false;  // la pantalla de entrada muestra también el formulario con correo
+
+  /* ---------- Piezas de dibujo (las mismas de la app) ---------- */
+
+  const I = {
+    escudo: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+    casa: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    usuarios: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    camara: '<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    basura: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    enviar: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
+    reloj: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    wifi: '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>',
+    letra: '<path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/>',
+    derecha: '<path d="m9 18 6-6-6-6"/>',
+    adelante: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    reiniciar: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+    escanear: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
+  };
+
+  function icono(nombre, clase) {
+    return `<svg class="ic${clase ? ' ' + clase : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${I[nombre] || I.info}</svg>`;
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function titular(titulo, sub) {
+    return `<section class="titular"><h1 class="titular-texto">${esc(titulo)}</h1>${sub ? `<p class="titular-sub">${sub}</p>` : ''}</section>`;
+  }
+  let notaTimer = 0;
+  function nota(texto, tipo) {
+    const el = document.getElementById('nota');
+    el.textContent = texto;
+    el.className = 'nota' + (tipo === 'error' ? ' nota--error' : '');
+    el.dataset.visible = '';
+    clearTimeout(notaTimer);
+    notaTimer = setTimeout(() => { delete el.dataset.visible; }, tipo === 'error' ? 6000 : 3500);
+  }
+  const ui = { icono, esc, titular, nota };
+
+  const $c = (sel) => capa.querySelector(sel);
+  const ahora = () => new Date();
+  const periodo = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre',
+                 'noviembre', 'diciembre'];
+  const nombreMes = (p) => { const [a, m] = p.split('-').map(Number); return `${MESES[m - 1]} ${a}`; };
+  const lempiras = (n) => `L ${Number(n || 0).toLocaleString('es-HN', { maximumFractionDigits: 2 })}`;
+  const fechaCorta = (ts) => {
+    const d = ts && ts.toDate ? ts.toDate() : ts instanceof Date ? ts : null;
+    return d ? d.toLocaleDateString('es-HN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  };
+  const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+  function codigoAzar(n = 8) {
+    const letras = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';  // sin 0/O ni 1/I: se dictan por teléfono sin confusión
+    const b = crypto.getRandomValues(new Uint8Array(n));
+    return Array.from(b, (x) => letras[x % letras.length]).join('');
+  }
+
+  function mensajeError(e) {
+    const c = (e && e.code) || '';
+    return ({
+      'auth/invalid-email': 'Ese correo no es válido.',
+      'auth/invalid-credential': 'El correo o la contraseña no son correctos.',
+      'auth/invalid-login-credentials': 'El correo o la contraseña no son correctos.',
+      'auth/too-many-requests': 'Demasiados intentos. Espera un momento y vuelve a probar.',
+      'auth/network-request-failed': 'Sin conexión a internet. Revisa tu conexión y vuelve a probar.',
+      'auth/popup-closed-by-user': 'Se cerró la ventana de Google antes de terminar.',
+      'auth/cancelled-popup-request': 'Se cerró la ventana de Google antes de terminar.',
+      'permission-denied': 'No tienes permiso para esto.',
+      'unavailable': 'Sin conexión con el servidor. Revisa tu internet y vuelve a probar.',
+    })[c] || (e && e.message ? e.message : 'Algo falló. Vuelve a probar.');
+  }
+
+  /* ---------- Animaciones (las de la app: entrada escalonada y deslizar al ir y volver) ---------- */
+
+  const menosMovimiento = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let profundidad = null;  // 0 casas · 1 una casa · 2 formulario o invitación; -1 cargando o entrar
+
+  function mostrar(html, prof = 0) {
+    const primera = profundidad === null;
+    capa.innerHTML = `<div class="cuentas-dentro">${html}</div>`;
+    const dentro = capa.firstElementChild;
+    capa.scrollTop = 0;
+    window.scrollTo(0, 0);
+    if (primera || (profundidad < 0 && prof >= 0)) {
+      dentro.classList.add('entrada');  // estilos.css: los bloques entran escalonados (solo al abrir)
+      setTimeout(() => dentro.classList.remove('entrada'), 700);
+    } else if (prof !== profundidad && dentro.animate) {
+      if (menosMovimiento.matches) {
+        dentro.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease' });
+      } else {
+        const desde = prof > profundidad ? 32 : -32;  // más adentro: desde la derecha; volver: desde la izquierda
+        dentro.animate([{ opacity: 0, transform: `translateX(${desde}px)` }, { opacity: 1, transform: 'translateX(0)' }],
+          { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+      }
+    } else if (dentro.animate) {
+      dentro.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease' });
+    }
+    profundidad = prof;
+    const foco = capa.querySelector('[autofocus]');
+    if (foco && !matchMedia('(pointer: coarse)').matches) foco.focus();
+  }
+
+  const marca = () => `<div class="cuentas-marca" aria-hidden="true">${icono('escudo')}</div>`;
+  const error = (id) => `<p class="campo-error" id="${id}" hidden></p>`;
+  function ponerError(id, texto) {
+    const el = $c('#' + id);
+    if (!el) { nota(texto, 'error'); return; }
+    el.textContent = texto;
+    el.hidden = !texto;
+  }
+  function ocupado(form, si) {
+    form.querySelectorAll('button, input, select, textarea').forEach((x) => { x.disabled = si; });
+  }
+  const btn = (c, texto, tipo, ic, extra = '') => tipo === 'fuerte'
+    ? `<button type="button" class="boton boton--fuerte" data-c="${c}"${extra}><span>${texto}</span><span class="boton-circulo">${icono(ic || 'adelante', 'ic--20')}</span></button>`
+    : `<button type="button" class="boton boton--${tipo || 'suave'}" data-c="${c}"${extra}>${ic ? icono(ic, 'ic--20') : ''}<span>${texto}</span></button>`;
+  const enviarBtn = (texto, ic) => `<button type="submit" class="boton boton--fuerte"><span>${texto}</span><span class="boton-circulo">${icono(ic || 'adelante', 'ic--20')}</span></button>`;
+  const volver = (c = 'atras', texto = 'Volver') => `<button type="button" class="volver" data-c="${c}">${icono('derecha')}<span>${texto}</span></button>`;
+  const campo = (id, etiqueta, attrs = '', ayuda = '') => `<div class="campo">
+      <label for="${id}">${etiqueta}</label>
+      <input id="${id}" name="${id}" ${attrs}>
+      ${ayuda ? `<p class="campo-ayuda">${ayuda}</p>` : ''}
+    </div>`;
+  const G_LOGO = '<svg class="cuentas-google-g" viewBox="0 0 48 48" aria-hidden="true" focusable="false">'
+    + '<path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>'
+    + '<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>'
+    + '<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>'
+    + '<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>'
+    + '</svg>';
+
+  /* ---------- Entrar (solo el administrador) ---------- */
+
+  function pantallaCargando(texto) {
+    mostrar(`${marca()}<p class="cuentas-cargando" role="status">${esc(texto || 'Abriendo la administración…')}</p>`, -1);
+  }
+
+  function pantallaEntrar(aviso) {
+    mostrar(`${marca()}${titular('Administración de BloK', 'Solo para la cuenta del administrador.')}
+      ${aviso ? `<p class="cuentas-aviso">${esc(aviso)}</p>` : ''}
+      <button type="button" class="boton cuentas-google" data-c="google">${G_LOGO}<span>Continuar con Google</span></button>
+      ${conCorreo ? `<p class="cuentas-o"><span>o con tu correo</span></p>
+      <form class="formulario" data-form="entrar" novalidate>
+        ${campo('cCorreo', 'Correo', 'type="email" autocomplete="email" inputmode="email" required')}
+        ${campo('cClave', 'Contraseña', 'type="password" autocomplete="current-password" required')}
+        ${error('errEntrar')}
+        <div class="formulario-botones">${enviarBtn('Entrar')}</div>
+      </form>` : btn('con-correo', 'Entrar con correo', 'suave')}
+      ${error('errGoogle')}`, -1);
+  }
+
+  async function entrarConGoogle() {
+    const prov = new firebase.auth.GoogleAuthProvider();
+    prov.setCustomParameters({ prompt: 'select_account' });
+    try {
+      if (standalone()) { await auth.signInWithRedirect(prov); return; }
+      await auth.signInWithPopup(prov);
+    } catch (e) {
+      if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment'].includes(e.code)) {
+        await auth.signInWithRedirect(prov);
+        return;
+      }
+      ponerError('errGoogle', mensajeError(e));
+    }
+  }
+
+  async function alEntrar(u) {
+    usuario = u;
+    pantallaCargando('Revisando la cuenta…');
+    let esAdmin = false;
+    try {
+      esAdmin = (await db.doc('config/admin').get()).exists;
+    } catch (e) {
+      esAdmin = false;  // las reglas solo dejan leerlo al administrador
+    }
+    if (!esAdmin) {
+      mostrar(`${marca()}${titular('Esta cuenta no tiene acceso', esc(u.email || ''))}
+        <p class="ayuda-lista">La administración es solo para la cuenta del administrador.</p>
+        ${btn('salir', 'Cerrar sesión', 'fuerte', 'x')}`, -1);
+      return;
+    }
+    await abrirAdmin();
+  }
+
+  /* ---------- Panel de administración ---------- */
+
+  function estadoPago(c) {
+    const monto = c.plan && Number(c.plan.monto);
+    if (!monto) return { texto: 'Sin mensualidad', tono: '' };
+    const hoy = ahora();
+    if ((c.ultimoPeriodoPagado || '') >= periodo(hoy)) return { texto: 'Al día', tono: 'ok' };
+    const dia = Math.min(Math.max(Number(c.plan.dia) || 1, 1), 28);
+    const vence = new Date(hoy.getFullYear(), hoy.getMonth(), dia, 23, 59);
+    if (hoy <= vence) return { texto: `Vence el ${dia}`, tono: 'aviso' };
+    const dias = Math.floor((hoy - vence) / 864e5) + 1;
+    return { texto: `Atrasada ${dias} ${dias === 1 ? 'día' : 'días'}`, tono: 'peligro' };
+  }
+
+  async function cargarCasas() {
+    const snap = await db.collection('casas').get();
+    admin.casas = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '', 'es'));
+  }
+
+  async function abrirAdmin() {
+    admin.pila = [];
+    if (profundidad === null || profundidad < 0) pantallaCargando('Abriendo la administración…');  // navegando: la pantalla de ahora se queda hasta que llegan los datos
+    try {
+      await cargarCasas();
+      pantallaAdmin();
+    } catch (e) {
+      mostrar(`${marca()}${titular('No se pudo abrir', esc(mensajeError(e)))}${btn('admin-inicio', 'Volver a probar', 'fuerte', 'reiniciar')}${btn('salir', 'Cerrar sesión', 'suave')}`, 0);
+    }
+  }
+
+  function pantallaAdmin() {
+    admin.pila = ['inicio'];
+    const casas = admin.casas;
+    const estados = casas.map(estadoPago);
+    const atrasadas = estados.filter((e) => e.tono === 'peligro').length;
+    const porVencer = estados.filter((e) => e.tono === 'aviso').length;
+    const mensual = casas.reduce((s, c) => s + (Number(c.plan && c.plan.monto) || 0), 0);
+    mostrar(`
+      ${titular('Administración', `${casas.length} ${casas.length === 1 ? 'casa' : 'casas'} · ${lempiras(mensual)} al mes`)}
+      <section class="cuentas-resumen">
+        <div class="cuentas-dato"><span class="cuentas-dato-valor">${casas.length}</span><span class="cuentas-dato-rotulo">Casas</span></div>
+        <div class="cuentas-dato${porVencer ? ' cuentas-dato--aviso' : ''}"><span class="cuentas-dato-valor">${porVencer}</span><span class="cuentas-dato-rotulo">Por vencer</span></div>
+        <div class="cuentas-dato${atrasadas ? ' cuentas-dato--peligro' : ''}"><span class="cuentas-dato-valor">${atrasadas}</span><span class="cuentas-dato-rotulo">Atrasadas</span></div>
+      </section>
+      ${btn('nueva-casa', 'Nueva casa', 'fuerte', 'casa')}
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Casas</h2>
+        ${casas.length ? `<div class="lista">${casas.map((c, i) => `<button type="button" class="fila" data-c="ver-casa" data-id="${esc(c.id)}">
+          <span class="fila-icono">${icono('casa')}</span>
+          <span class="fila-texto"><span class="fila-titulo">${esc(c.nombre || c.id)}</span>
+            <span class="fila-sub">${esc([c.cliente && c.cliente.nombre, Object.keys(c.miembros || {}).length + ' en la app'].filter(Boolean).join(' · '))}</span></span>
+          <span class="cuentas-pastilla cuentas-pastilla--${estados[i].tono || 'nada'}">${esc(estados[i].texto)}</span>
+          ${icono('derecha', 'ic--20 fila-flecha')}</button>`).join('')}</div>`
+        : '<p class="ayuda-lista">Todavía no hay casas. Crea la primera con «Nueva casa».</p>'}
+      </section>
+      ${btn('salir', 'Cerrar sesión', 'suave')}`, 0);
+  }
+
+  async function abrirCasa(id) {
+    if (profundidad === null || profundidad < 0) pantallaCargando('Abriendo la casa…');  // navegando: la pantalla de ahora se queda hasta que llegan los datos
+    try {
+      const ref = db.doc('casas/' + id);
+      const [casa, pagos, camaras, invs, mqtt] = await Promise.all([
+        ref.get(), ref.collection('pagos').orderBy('fecha', 'desc').limit(24).get(),
+        ref.collection('camaras').get(), db.collection('invitaciones').where('casa', '==', id).get(),
+        db.doc(`casas/${id}/privado/mqtt`).get(),
+      ]);
+      if (!casa.exists) { await abrirAdmin(); return; }
+      admin.casa = { id, ...casa.data(), mqtt: mqtt.exists ? mqtt.data() : null };
+      admin.pagos = pagos.docs.map((d) => ({ id: d.id, ...d.data() }));
+      admin.camaras = camaras.docs.map((d) => ({ id: d.id, ...d.data() }));
+      admin.invitaciones = invs.docs.map((d) => ({ id: d.id, ...d.data() }))
+        .filter((i) => !i.usada_por && i.vence && i.vence.toDate() > ahora());
+      pantallaCasa();
+    } catch (e) {
+      nota(mensajeError(e), 'error');
+      await abrirAdmin();
+    }
+  }
+
+  function pantallaCasa() {
+    const c = admin.casa;
+    const est = estadoPago(c);
+    const miembros = Object.entries(c.miembros || {});
+    const info = c.miembrosInfo || {};
+    const cliente = c.cliente || {};
+    mostrar(`${volver('admin-inicio', 'Casas')}
+      ${titular(c.nombre || c.id, esc([cliente.nombre, cliente.telefono].filter(Boolean).join(' · ')) || 'Sin datos del cliente')}
+
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Servicio</h2>
+        <div class="lista">
+          <div class="fila"><span class="fila-icono">${icono('reloj')}</span>
+            <span class="fila-texto"><span class="fila-titulo">${c.plan && c.plan.monto ? lempiras(c.plan.monto) + ' al mes' : 'Sin mensualidad'}</span>
+            <span class="fila-sub">${c.plan && c.plan.monto ? 'Cobro el día ' + esc(c.plan.dia || 1) : 'Edita la casa para ponerla'}${c.ultimoPeriodoPagado ? ' · pagado hasta ' + nombreMes(c.ultimoPeriodoPagado) : ''}</span></span>
+            <span class="cuentas-pastilla cuentas-pastilla--${est.tono || 'nada'}">${esc(est.texto)}</span></div>
+          ${cliente.direccion ? `<div class="fila"><span class="fila-icono">${icono('casa')}</span><span class="fila-texto"><span class="fila-titulo">Dirección</span><span class="fila-sub">${esc(cliente.direccion)}</span></span></div>` : ''}
+          ${cliente.nota ? `<div class="fila"><span class="fila-icono">${icono('info')}</span><span class="fila-texto"><span class="fila-titulo">Nota</span><span class="fila-sub">${esc(cliente.nota)}</span></span></div>` : ''}
+          <div class="fila"><span class="fila-icono">${icono('wifi')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Conexión (EMQX)</span><span class="fila-sub">${c.mqtt ? 'Código ' + esc(c.mqtt.codigo) : 'Falta: sin esto la app no se conecta'}</span></span></div>
+        </div>
+        ${btn('nuevo-pago', 'Registrar pago', 'fuerte', 'check')}
+        ${btn('editar-casa', 'Editar la casa', 'suave', 'letra')}
+      </section>
+
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Pagos</h2>
+        ${admin.pagos.length ? `<div class="lista">${admin.pagos.map((p) => `<div class="fila">
+          <span class="fila-icono">${icono('check')}</span>
+          <span class="fila-texto"><span class="fila-titulo">${lempiras(p.monto)} · ${esc(nombreMes(p.periodo || periodo(p.fecha.toDate())))}</span>
+          <span class="fila-sub">${fechaCorta(p.fecha)} · ${esc(p.metodo || '')}${p.nota ? ' · ' + esc(p.nota) : ''}</span></span>
+          <button type="button" class="cuentas-quitar" data-c="borrar-pago" data-id="${esc(p.id)}" aria-label="Borrar este pago">${icono('basura', 'ic--20')}</button></div>`).join('')}</div>`
+        : '<p class="ayuda-lista">Todavía no hay pagos registrados.</p>'}
+      </section>
+
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Cámaras</h2>
+        ${admin.camaras.length ? `<div class="lista">${admin.camaras.map((k) => `<div class="fila">
+          <span class="fila-icono">${icono('camara')}</span>
+          <span class="fila-texto"><span class="fila-titulo">${esc(k.nombre || 'Cámara')}</span>
+          <span class="fila-sub">${esc([k.modelo, k.ip, k.nota].filter(Boolean).join(' · ') || 'Sin detalles')}</span></span>
+          <button type="button" class="cuentas-quitar" data-c="borrar-camara" data-id="${esc(k.id)}" aria-label="Quitar esta cámara">${icono('basura', 'ic--20')}</button></div>`).join('')}</div>`
+        : '<p class="ayuda-lista">Todavía no hay cámaras anotadas.</p>'}
+        ${btn('nueva-camara', 'Agregar cámara', 'suave', 'camara')}
+      </section>
+
+      <section class="grupo">
+        <h2 class="rotulo-seccion">En la app</h2>
+        ${miembros.length ? `<div class="lista">${miembros.map(([uid, rol]) => `<div class="fila">
+          <span class="fila-icono">${icono('usuarios')}</span>
+          <span class="fila-texto"><span class="fila-titulo">${esc((info[uid] && (info[uid].nombre || info[uid].correo)) || 'Sin nombre')}</span>
+          <span class="fila-sub">${esc([rol === 'dueño' ? 'Dueño' : 'Familia', info[uid] && info[uid].correo].filter(Boolean).join(' · '))}</span></span>
+          <button type="button" class="cuentas-quitar" data-c="quitar-miembro" data-id="${esc(uid)}" aria-label="Quitar de la casa">${icono('x', 'ic--20')}</button></div>`).join('')}</div>`
+        : '<p class="ayuda-lista">Nadie se ha unido todavía. Manda una invitación al dueño.</p>'}
+        ${admin.invitaciones.length ? `<p class="ayuda-lista">Invitaciones sin usar: ${admin.invitaciones.map((i) => `<strong>${esc(i.id)}</strong> (${i.rol === 'dueño' ? 'dueño' : 'familia'}, vence ${fechaCorta(i.vence)})`).join(', ')}</p>` : ''}
+        ${btn('invitar-dueno', 'Invitar al dueño', 'fuerte', 'enviar')}
+        ${btn('invitar-familia', 'Invitar a la familia', 'suave', 'usuarios')}
+      </section>
+
+      ${btn('borrar-casa', 'Borrar esta casa', 'peligro', 'basura')}`, 1);
+  }
+
+  function pantallaCasaForm(c) {
+    const nueva = !c;
+    c = c || { plan: { monto: '', dia: 1 }, cliente: {}, conAlarma: false };
+    const cl = c.cliente || {};
+    const m = c.mqtt || {};
+    mostrar(`${volver(nueva ? 'admin-inicio' : 'ver-casa-actual')}
+      ${titular(nueva ? 'Nueva casa' : 'Editar la casa', nueva ? 'Los datos del cliente, la mensualidad y la conexión.' : esc(c.nombre || ''))}
+      <form class="formulario" data-form="casa" novalidate>
+        ${campo('fNombre', 'Nombre de la casa', `maxlength="40" required value="${esc(c.nombre || '')}" autofocus`, 'Como la vas a reconocer: «Casa López, Col. Kennedy».')}
+        ${campo('fCliente', 'Nombre del cliente', `maxlength="60" value="${esc(cl.nombre || '')}"`)}
+        ${campo('fTelefono', 'Teléfono', `type="tel" inputmode="tel" maxlength="20" value="${esc(cl.telefono || '')}"`)}
+        ${campo('fDireccion', 'Dirección', `maxlength="120" value="${esc(cl.direccion || '')}"`)}
+        ${campo('fMonto', 'Mensualidad (lempiras)', `type="number" inputmode="decimal" min="0" step="any" value="${esc((c.plan && c.plan.monto) || '')}"`)}
+        ${campo('fDia', 'Día de cobro (1 a 28)', `type="number" inputmode="numeric" min="1" max="28" value="${esc((c.plan && c.plan.dia) || 1)}"`)}
+        ${campo('fCodigo', 'Código de conexión (usuario en EMQX)', `maxlength="40" autocapitalize="off" autocomplete="off" value="${esc(m.codigo || '')}"`, 'El mismo que pusiste en EMQX y en la PC para esta casa.')}
+        ${campo('fClave', 'Contraseña de conexión (EMQX)', `type="password" maxlength="80" autocomplete="new-password" value="${esc(m.clave || '')}"`)}
+        ${campo('fServidor', 'Servidor', `maxlength="120" autocapitalize="off" value="${esc(m.servidor || 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt')}"`)}
+        ${campo('fNota', 'Nota', `maxlength="200" value="${esc(cl.nota || '')}"`, 'Por ejemplo: cámara del muro de afuera.')}
+        <label class="fila cuentas-interruptor" for="fAlarma">
+          <span class="fila-texto"><span class="fila-titulo">Tiene la alarma BloK</span><span class="fila-sub">Si no, la app muestra solo la cámara</span></span>
+          <input type="checkbox" role="switch" class="interruptor" id="fAlarma"${c.conAlarma ? ' checked' : ''}>
+        </label>
+        ${error('errCasa')}
+        <div class="formulario-botones">${enviarBtn(nueva ? 'Crear la casa' : 'Guardar')}</div>
+      </form>`, 2);
+  }
+
+  async function guardarCasa(form) {
+    const nombre = form.fNombre.value.trim();
+    if (!nombre) { ponerError('errCasa', 'Escribe el nombre de la casa.'); return; }
+    const dia = Math.min(Math.max(parseInt(form.fDia.value, 10) || 1, 1), 28);
+    const monto = Math.max(0, parseFloat(form.fMonto.value) || 0);
+    const datos = {
+      nombre,
+      cliente: { nombre: form.fCliente.value.trim(), telefono: form.fTelefono.value.trim(),
+                 direccion: form.fDireccion.value.trim(), nota: form.fNota.value.trim() },
+      plan: { monto, dia }, conAlarma: form.fAlarma.checked,
+    };
+    const mqtt = { codigo: form.fCodigo.value.trim(), clave: form.fClave.value, servidor: form.fServidor.value.trim() };
+    ocupado(form, true);
+    try {
+      const nueva = !admin.pila.includes('editar');
+      const ref = nueva ? db.collection('casas').doc() : db.doc('casas/' + admin.casa.id);
+      const lote = db.batch();
+      if (nueva) lote.set(ref, { ...datos, miembros: {}, miembrosInfo: {}, creada: firebase.firestore.FieldValue.serverTimestamp() });
+      else lote.update(ref, datos);
+      if (mqtt.codigo && mqtt.clave) lote.set(db.doc(`casas/${ref.id}/privado/mqtt`), mqtt);
+      await lote.commit();
+      nota(nueva ? 'Casa creada.' : 'Cambios guardados.');
+      await abrirCasa(ref.id);
+    } catch (e) {
+      ponerError('errCasa', mensajeError(e));
+      ocupado(form, false);
+    }
+  }
+
+  function pantallaPagoForm() {
+    const c = admin.casa;
+    const hoy = ahora();
+    const sig = c.ultimoPeriodoPagado ? (() => { const [a, m] = c.ultimoPeriodoPagado.split('-').map(Number); return periodo(new Date(a, m, 1)); })() : periodo(hoy);
+    mostrar(`${volver('ver-casa-actual')}
+      ${titular('Registrar pago', esc(c.nombre || ''))}
+      <form class="formulario" data-form="pago" novalidate>
+        ${campo('pMonto', 'Monto (lempiras)', `type="number" inputmode="decimal" min="0" step="any" required value="${esc((c.plan && c.plan.monto) || '')}" autofocus`)}
+        ${campo('pPeriodo', 'Mes que paga', `type="month" required value="${sig}"`)}
+        ${campo('pFecha', 'Fecha del pago', `type="date" required value="${hoy.toISOString().slice(0, 10)}"`)}
+        <div class="campo"><label for="pMetodo">Cómo pagó</label>
+          <select id="pMetodo" name="pMetodo">${METODOS.map((x) => `<option>${x}</option>`).join('')}</select></div>
+        ${campo('pNota', 'Nota', 'maxlength="120"', 'Por ejemplo: número de transferencia.')}
+        ${error('errPago')}
+        <div class="formulario-botones">${enviarBtn('Guardar pago', 'check')}</div>
+      </form>`, 2);
+  }
+
+  async function guardarPago(form) {
+    const monto = parseFloat(form.pMonto.value);
+    const per = form.pPeriodo.value;
+    const fecha = form.pFecha.value ? new Date(form.pFecha.value + 'T12:00:00') : null;
+    if (!(monto > 0)) { ponerError('errPago', 'Escribe el monto.'); return; }
+    if (!/^\d{4}-\d{2}$/.test(per)) { ponerError('errPago', 'Elige el mes que paga.'); return; }
+    if (!fecha || isNaN(fecha)) { ponerError('errPago', 'Elige la fecha del pago.'); return; }
+    ocupado(form, true);
+    try {
+      const c = admin.casa;
+      const ref = db.doc('casas/' + c.id);
+      const lote = db.batch();
+      lote.set(ref.collection('pagos').doc(), { monto, periodo: per, fecha: firebase.firestore.Timestamp.fromDate(fecha),
+                                                metodo: form.pMetodo.value, nota: form.pNota.value.trim(),
+                                                registrado: firebase.firestore.FieldValue.serverTimestamp() });
+      if (!c.ultimoPeriodoPagado || per > c.ultimoPeriodoPagado) lote.update(ref, { ultimoPeriodoPagado: per });
+      await lote.commit();
+      nota(`Pago de ${lempiras(monto)} guardado.`);
+      await abrirCasa(c.id);
+    } catch (e) {
+      ponerError('errPago', mensajeError(e));
+      ocupado(form, false);
+    }
+  }
+
+  function pantallaCamaraForm() {
+    mostrar(`${volver('ver-casa-actual')}
+      ${titular('Agregar cámara', esc(admin.casa.nombre || ''))}
+      <form class="formulario" data-form="camara" novalidate>
+        ${campo('kNombre', 'Nombre', 'maxlength="40" required autofocus', 'Por ejemplo: Muro de afuera.')}
+        ${campo('kModelo', 'Modelo', 'maxlength="40" value="Tapo C100"')}
+        ${campo('kIp', 'IP en la casa', 'maxlength="40" autocapitalize="off" inputmode="decimal"', 'La que le dio el mini router (por ejemplo 192.168.10.199).')}
+        ${campo('kNota', 'Nota', 'maxlength="120"')}
+        ${error('errCamara')}
+        <div class="formulario-botones">${enviarBtn('Agregar', 'check')}</div>
+      </form>`, 2);
+  }
+
+  async function guardarCamara(form) {
+    const nombre = form.kNombre.value.trim();
+    if (!nombre) { ponerError('errCamara', 'Escribe un nombre.'); return; }
+    ocupado(form, true);
+    try {
+      await db.collection(`casas/${admin.casa.id}/camaras`).add({
+        nombre, modelo: form.kModelo.value.trim(), ip: form.kIp.value.trim(), nota: form.kNota.value.trim(),
+        creada: firebase.firestore.FieldValue.serverTimestamp(),
+      });
+      await abrirCasa(admin.casa.id);
+    } catch (e) {
+      ponerError('errCamara', mensajeError(e));
+      ocupado(form, false);
+    }
+  }
+
+  async function quitarMiembro(uid) {
+    const c = admin.casa;
+    const quien = (c.miembrosInfo && c.miembrosInfo[uid] && (c.miembrosInfo[uid].nombre || c.miembrosInfo[uid].correo)) || 'esta persona';
+    if (!confirm(`¿Quitar a ${quien} de ${c.nombre}? Ya no va a poder ver la cámara.`)) return;
+    const del = firebase.firestore.FieldValue.delete();
+    const lote = db.batch();
+    lote.update(db.doc('casas/' + c.id), { ['miembros.' + uid]: del, ['miembrosInfo.' + uid]: del });
+    lote.update(db.doc('usuarios/' + uid), { ['casas.' + c.id]: del });
+    await lote.commit();
+    await abrirCasa(c.id);
+  }
+
+  async function borrarCasa() {
+    const c = admin.casa;
+    const escrito = prompt(`Esto borra «${c.nombre}», sus cámaras, pagos y accesos. Para confirmar, escribe BORRAR`);
+    if ((escrito || '').trim().toUpperCase() !== 'BORRAR') return;
+    const ref = db.doc('casas/' + c.id);
+    const lote = db.batch();
+    admin.pagos.forEach((p) => lote.delete(ref.collection('pagos').doc(p.id)));
+    admin.camaras.forEach((k) => lote.delete(ref.collection('camaras').doc(k.id)));
+    admin.invitaciones.forEach((i) => lote.delete(db.doc('invitaciones/' + i.id)));
+    Object.keys(c.miembros || {}).forEach((uid) => lote.update(db.doc('usuarios/' + uid), { ['casas.' + c.id]: firebase.firestore.FieldValue.delete() }));
+    lote.delete(db.doc(`casas/${c.id}/privado/mqtt`));
+    lote.delete(ref);
+    await lote.commit();
+    nota('Casa borrada.');
+    await abrirAdmin();
+  }
+
+
+  async function invitar(rol) {
+    try {
+      const casa = admin.casa;
+      const codigo = codigoAzar();
+      const vence = new Date(Date.now() + INVITACION_DIAS * 864e5);
+      await db.doc('invitaciones/' + codigo).set({
+        casa: casa.id, casaNombre: casa.nombre, rol, creada_por: usuario.uid,
+        creada: firebase.firestore.FieldValue.serverTimestamp(),
+        vence: firebase.firestore.Timestamp.fromDate(vence), usada_por: null, usada_en: null,
+      });
+      const enlace = `https://${HOST_APP}/?invitacion=${codigo}`;
+      const texto = `Te invito a BloK (${casa.nombre}). Abre este enlace y entra con tu cuenta: ${enlace}\nCódigo: ${codigo}`;
+      mostrar(`${volver('ver-casa-actual', esc(casa.nombre))}${titular('Invitación lista', `Para ${rol === 'dueño' ? 'el dueño' : 'la familia'} de ${esc(casa.nombre)} · vence el ${fechaCorta(vence)}`)}
+        <section class="cuentas-codigo" aria-label="Código de invitación"><span>${esc(codigo)}</span></section>
+        <p class="ayuda-lista">Sirve una sola vez. Quien la abra entra con su cuenta de Google o su correo y queda unido a la casa.</p>
+        ${btn('compartir', 'Compartir por WhatsApp u otra app', 'fuerte', 'enviar', ` data-texto="${esc(texto)}"`)}
+        ${btn('copiar', 'Copiar el enlace', 'suave', 'check', ` data-texto="${esc(enlace)}"`)}`, 2);
+    } catch (e) {
+      nota(mensajeError(e), 'error');
+    }
+  }
+
+  /* ---------- Acciones ---------- */
+
+  const acciones = {
+    google: () => entrarConGoogle(),
+    'con-correo': () => { conCorreo = true; pantallaEntrar(); },
+    salir: async () => { try { await auth.signOut(); } catch (e) { /* sin internet */ } },
+    'admin-inicio': () => abrirAdmin(),
+    'nueva-casa': () => { admin.pila = ['inicio', 'nueva']; pantallaCasaForm(null); },
+    'ver-casa': (b) => abrirCasa(b.dataset.id),
+    'ver-casa-actual': () => abrirCasa(admin.casa.id),
+    'editar-casa': () => { admin.pila = ['inicio', 'casa', 'editar']; pantallaCasaForm(admin.casa); },
+    'nuevo-pago': () => pantallaPagoForm(),
+    'nueva-camara': () => pantallaCamaraForm(),
+    'borrar-pago': async (b) => {
+      if (!confirm('¿Borrar este pago?')) return;
+      await db.doc(`casas/${admin.casa.id}/pagos/${b.dataset.id}`).delete();
+      const quedan = admin.pagos.filter((p) => p.id !== b.dataset.id).map((p) => p.periodo).filter(Boolean).sort();
+      await db.doc('casas/' + admin.casa.id).update({ ultimoPeriodoPagado: quedan.length ? quedan[quedan.length - 1] : firebase.firestore.FieldValue.delete() });
+      await abrirCasa(admin.casa.id);
+    },
+    'borrar-camara': async (b) => {
+      if (!confirm('¿Quitar esta cámara de la lista?')) return;
+      await db.doc(`casas/${admin.casa.id}/camaras/${b.dataset.id}`).delete();
+      await abrirCasa(admin.casa.id);
+    },
+    'quitar-miembro': (b) => quitarMiembro(b.dataset.id).catch((e) => nota(mensajeError(e), 'error')),
+    'borrar-casa': () => borrarCasa().catch((e) => nota(mensajeError(e), 'error')),
+    'invitar-dueno': () => invitar('dueño'),
+    'invitar-familia': () => invitar('familia'),
+    compartir: async (b) => {
+      const texto = b.dataset.texto;
+      if (navigator.share) {
+        try { await navigator.share({ text: texto }); } catch (e) { /* cancelado */ }
+      } else {
+        await navigator.clipboard.writeText(texto).catch(() => {});
+        nota('Copiado: pégalo en WhatsApp.');
+      }
+    },
+    copiar: async (b) => {
+      await navigator.clipboard.writeText(b.dataset.texto).then(() => nota('Enlace copiado.')).catch(() => nota('No se pudo copiar.', 'error'));
+    },
+  };
+
+  const formularios = {
+    entrar: async (f) => {
+      ocupado(f, true);
+      try {
+        await auth.signInWithEmailAndPassword(f.cCorreo.value.trim(), f.cClave.value);
+      } catch (e) {
+        ponerError('errEntrar', mensajeError(e));
+        ocupado(f, false);
+      }
+    },
+    casa: (f) => guardarCasa(f),
+    pago: (f) => guardarPago(f),
+    camara: (f) => guardarCamara(f),
+  };
+
+  /* ---------- Arranque ---------- */
+
+  async function iniciar() {
+    capa = document.getElementById('admin');
+    capa.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-c]');
+      if (!b || b.disabled || !acciones[b.dataset.c]) return;
+      e.preventDefault();
+      Promise.resolve(acciones[b.dataset.c](b)).catch((err) => nota(mensajeError(err), 'error'));
+    });
+    capa.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target;
+      if (formularios[f.dataset.form]) Promise.resolve(formularios[f.dataset.form](f)).catch((err) => nota(mensajeError(err), 'error'));
+    });
+    pantallaCargando();
+    try {
+      firebase.initializeApp(CONFIG);
+      auth = firebase.auth();
+      auth.languageCode = 'es';
+      db = firebase.firestore();
+      await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
+      auth.getRedirectResult().catch((e) => { if (!usuario) pantallaEntrar(mensajeError(e)); });
+    } catch (e) {
+      mostrar(`${marca()}${titular('No se pudo abrir', 'Revisa tu internet y vuelve a abrir la página.')}`, -1);
+      return;
+    }
+    auth.onAuthStateChanged((u) => {
+      if (u) {
+        if (!usuario || usuario.uid !== u.uid) alEntrar(u);
+      } else {
+        usuario = null;
+        conCorreo = false;
+        pantallaEntrar();
+      }
+    });
+  }
+
+  iniciar();
+})();

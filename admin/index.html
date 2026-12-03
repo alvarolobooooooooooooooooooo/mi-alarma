@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BloK · Administración</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#DEDEDE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0B0B0B" media="(prefers-color-scheme: dark)">
+<link rel="preload" href="../fuentes/outfit.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="../iconos/favicon-32.png">
+<link rel="apple-touch-icon" href="../iconos/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BloK Admin">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="../estilos.css">
+<link rel="stylesheet" href="../cuentas.css">
+</head>
+<body>
+<main class="cuentas" id="admin" aria-label="Administración de BloK"></main>
+<div class="nota" id="nota" role="status" aria-live="polite"></div>
+<noscript><p class="sin-js">Esta página necesita JavaScript.</p></noscript>
+<script src="../vendor/firebase/firebase-app-compat.js" defer></script>
+<script src="../vendor/firebase/firebase-auth-compat.js" defer></script>
+<script src="../vendor/firebase/firebase-firestore-compat.js" defer></script>
+<script src="admin.js" defer></script>
+</body>
+</html>

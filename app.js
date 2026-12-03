@@ -2991,7 +2991,7 @@
         ${conPush ? boton({ accion: 'aviso-prueba', texto: 'Mandarme un aviso de prueba', tipo: 'suave', ic: 'campana', deshabilitado: !!st.pendiente }) : ''}
       </section>`;
 
-    // Con cuentas (cuentas.js): quién entró, Face ID para entrar, invitar a la familia y, para el admin, el panel
+    // Con cuentas (cuentas.js): quién entró, Face ID para entrar e invitar a la familia (el panel del admin es aparte)
     const info = cuentas ? cuentas.info() : null;
     const filaCuenta = (accion, ic, tituloFila, sub) => `<button type="button" class="fila" data-accion="${accion}">
             <span class="fila-icono">${icono(ic)}</span>
@@ -3013,7 +3013,6 @@
           </label>` : ''}
           ${info.casa && info.casa.rol === 'dueño' ? filaCuenta('cuenta-invitar', 'enviar', 'Invitar a mi familia', 'Para que vean la cámara y reciban los avisos') : ''}
           ${info.variasCasas ? filaCuenta('cuenta-casas', 'casa', 'Cambiar de casa', '') : ''}
-          ${info.esAdmin ? filaCuenta('cuenta-admin', 'usuarios', 'Administración', 'Casas, cámaras, invitaciones y pagos') : ''}
           ${filaCuenta('cuenta-salir', 'x', 'Cerrar sesión', '')}
         </div>
       </section>` : '';
@@ -3459,9 +3458,6 @@
       case 'conectar':
         if (cuentas) { location.hash = '#ajustes'; break; }
         hojaConexion();
-        break;
-      case 'cuenta-admin':
-        cuentas.abrirAdmin();
         break;
       case 'cuenta-invitar':
         cuentas.invitarFamilia();

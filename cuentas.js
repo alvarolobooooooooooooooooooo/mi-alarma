@@ -1,8 +1,8 @@
 /*
   BloK · cuentas (Firebase)
 
-  Entrar con Google o con correo, desbloquear con Face ID, unirse a una casa con una invitación y, para el
-  administrador, el panel del negocio: casas, cámaras, miembros, invitaciones y pagos.
+  Entrar con Google o con correo, desbloquear con Face ID y unirse a una casa con una invitación. El panel del
+  administrador es una página aparte (admin/): la app de los clientes no lo trae ni lo menciona.
 
   Solo se activa en Firebase Hosting (blok-seguridad.firebaseapp.com o .web.app) o, para pruebas, con
   localStorage 'blok:cuentas' = '1'. En GitHub Pages la app sigue como siempre (código y contraseña a mano).
@@ -16,7 +16,6 @@
     casas/{casa}/camaras/{id}  nombre, modelo, ip, nota
     casas/{casa}/pagos/{id}    monto, fecha, metodo, periodo 'AAAA-MM', nota
     invitaciones/{código}      casa, casaNombre, rol, creada_por, vence, usada_por
-    config/admin               solo lo puede leer el administrador: así la app sabe si mostrar el panel
 */
 (() => {
   'use strict';
@@ -36,7 +35,6 @@
                'vendor/firebase/firebase-firestore-compat.js'];
   const BLOQUEO_TRAS_MS = 5 * 60 * 1000;  // con Face ID: se vuelve a pedir si la app estuvo cerrada más que esto
   const INVITACION_DIAS = 7;
-  const METODOS = ['Efectivo', 'Transferencia', 'Tigo Money', 'Otro'];
 
   const activo = () => DOMINIOS.includes(location.hostname) || localStorage.getItem('blok:cuentas') === '1';
 
@@ -63,23 +61,16 @@
   let db = null;
   let usuario = null;    // firebase.User
   let perfil = null;     // usuarios/{uid}
-  let esAdmin = false;
   let casaActual = null; // {id, nombre, rol, conAlarma}
   let nombreNuevo = '';  // al crear una cuenta con correo: el nombre va en el perfil desde que se crea
   let desbloqueado = false;
   let ocultaDesde = 0;
   let capa = null;
-  let admin = { casas: [], casa: null, pagos: [], camaras: [], invitaciones: [], pila: [] };
 
   /* ---------- Utilidades ---------- */
 
   const $c = (sel) => capa.querySelector(sel);
   const ahora = () => new Date();
-  const periodo = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre',
-                 'noviembre', 'diciembre'];
-  const nombreMes = (p) => { const [a, m] = p.split('-').map(Number); return `${MESES[m - 1]} ${a}`; };
-  const lempiras = (n) => `L ${Number(n || 0).toLocaleString('es-HN', { maximumFractionDigits: 2 })}`;
   const fechaCorta = (ts) => {
     const d = ts && ts.toDate ? ts.toDate() : ts instanceof Date ? ts : null;
     return d ? d.toLocaleDateString('es-HN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -132,21 +123,48 @@
 
   /* ---------- Dibujo ---------- */
 
-  function mostrar(html) {
+  // Las animaciones de la app (app.js): al aparecer, los bloques entran escalonados (.entrada, estilos.css); al ir
+  // más adentro, la pantalla llega desde la derecha y al volver desde la izquierda (como animarPaso); con
+  // «reducir movimiento», solo un fundido corto.
+  const menosMovimiento = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let profundidad = null;  // -1 cargando · 0 entrar, unirse, bloqueo · 1 crear cuenta, invitación
+
+  function mostrar(html, prof = 0) {
     if (!capa) return;
+    const aparece = capa.hidden || profundidad === null;
     capa.hidden = false;
     document.documentElement.classList.add('con-cuentas');
     capa.innerHTML = `<div class="cuentas-dentro">${html}</div>`;
+    const dentro = capa.firstElementChild;
     capa.scrollTop = 0;
+    if (aparece && capa.animate) capa.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' });
+    if (aparece || (profundidad < 0 && prof >= 0)) {
+      dentro.classList.add('entrada');
+      setTimeout(() => dentro.classList.remove('entrada'), 700);
+    } else if (dentro.animate) {
+      if (prof !== profundidad && !menosMovimiento.matches) {
+        const desde = prof > profundidad ? 32 : -32;
+        dentro.animate([{ opacity: 0, transform: `translateX(${desde}px)` }, { opacity: 1, transform: 'translateX(0)' }],
+          { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+      } else {
+        dentro.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease' });
+      }
+    }
+    profundidad = prof;
     const foco = capa.querySelector('[autofocus]');
     if (foco && !matchMedia('(pointer: coarse)').matches) foco.focus();
   }
 
   function ocultar() {
-    if (!capa) return;
-    capa.hidden = true;
-    capa.innerHTML = '';
-    document.documentElement.classList.remove('con-cuentas');
+    if (!capa || capa.hidden) return;
+    const quitar = () => {
+      capa.hidden = true;
+      capa.innerHTML = '';
+      profundidad = null;
+      document.documentElement.classList.remove('con-cuentas');
+    };
+    if (!capa.animate) { quitar(); return; }
+    capa.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease' }).finished.then(quitar, quitar);
   }
 
   // El botón de Google con su logo y sus colores (guía de marca de «Sign in with Google»)
@@ -185,7 +203,7 @@
   let modoCorreo = 'entrar';  // entrar · crear · olvide
 
   function pantallaCargando(texto) {
-    mostrar(`${marca()}<p class="cuentas-cargando" role="status">${ui.esc(texto || 'Abriendo BloK…')}</p>`);
+    mostrar(`${marca()}<p class="cuentas-cargando" role="status">${ui.esc(texto || 'Abriendo BloK…')}</p>`, -1);
   }
 
   function pantallaEntrar(aviso) {
@@ -214,7 +232,8 @@
         ${modoCorreo === 'crear' ? btn('modo-entrar', 'Ya tengo cuenta', 'suave') : btn('modo-crear', 'Crear una cuenta', 'suave')}
         ${modoCorreo === 'entrar' ? btn('modo-olvide', 'Olvidé mi contraseña', 'suave') : ''}
       </div>`;
-    mostrar(`${marca()}${ui.titular(titulo, sub)}${aviso ? `<p class="cuentas-aviso">${ui.esc(aviso)}</p>` : ''}${formulario}`);
+    mostrar(`${marca()}${ui.titular(titulo, sub)}${aviso ? `<p class="cuentas-aviso">${ui.esc(aviso)}</p>` : ''}${formulario}`,
+            modoCorreo === 'entrar' ? 0 : 1);
   }
 
   async function entrarConGoogle() {
@@ -283,20 +302,11 @@
     return perfil;
   }
 
-  async function probarAdmin() {
-    try {
-      return (await db.doc('config/admin').get()).exists;
-    } catch (e) {
-      return false;  // las reglas solo dejan leerlo al administrador
-    }
-  }
-
   async function alEntrarUsuario(u) {
     usuario = u;
     pantallaCargando('Entrando…');
     try {
       await asegurarPerfil(u);
-      esAdmin = await probarAdmin();
     } catch (e) {
       mostrar(`${marca()}${ui.titular('No se pudo entrar', mensajeError(e))}${btn('reintentar', 'Volver a probar', 'fuerte', 'reiniciar')}${btn('salir', 'Cerrar sesión', 'suave')}`);
       return;
@@ -316,7 +326,6 @@
     }
     const ids = Object.keys(perfil.casas || {});
     if (!ids.length) {
-      if (esAdmin) { await abrirAdmin(); return; }
       pantallaSinCasa();
       return;
     }
@@ -342,7 +351,6 @@
     } catch (e) {
       mostrar(`${marca()}${ui.titular('No se pudo abrir tu casa', ui.esc(mensajeError(e)))}
         ${btn('reintentar', 'Volver a probar', 'fuerte', 'reiniciar')}
-        ${esAdmin ? btn('admin', 'Administración', 'suave', 'usuarios') : ''}
         ${btn('salir', 'Cerrar sesión', 'suave')}`);
     }
   }
@@ -367,7 +375,6 @@
         <span class="fila-icono">${ui.icono('casa')}</span>
         <span class="fila-texto"><span class="fila-titulo">${ui.esc(c.nombre)}</span><span class="fila-sub">${ui.esc(perfil.casas[c.id] === 'dueño' ? 'Dueño' : 'Familia')}</span></span>
         ${ui.icono('derecha', 'ic--20 fila-flecha')}</button>`).join('')}</div>
-      ${esAdmin ? btn('admin', 'Administración', 'suave', 'usuarios') : ''}
       ${btn('salir', 'Cerrar sesión', 'suave')}`);
   }
 
@@ -399,7 +406,7 @@
         inv.rol === 'dueño' ? 'Como dueño: vas a ver la cámara y podrás invitar a tu familia.' : 'Como familia: vas a ver la cámara y recibir sus avisos.')}
       ${error('errInv')}
       ${btn('unirme', 'Unirme a la casa', 'fuerte', 'check', ` data-codigo="${ui.esc(codigo)}"`)}
-      ${btn('rechazar-inv', 'Ahora no', 'suave')}`);
+      ${btn('rechazar-inv', 'Ahora no', 'suave')}`, 1);
   }
 
   async function canjear(codigo) {
@@ -440,7 +447,7 @@
       <section class="cuentas-codigo" aria-label="Código de invitación"><span>${ui.esc(inv.codigo)}</span></section>
       <p class="ayuda-lista">Sirve una sola vez. Quien la abra entra con su cuenta de Google o su correo y queda unido a la casa.</p>
       ${btn('compartir', 'Compartir por WhatsApp u otra app', 'fuerte', 'enviar', ` data-texto="${ui.esc(texto)}"`)}
-      ${btn('copiar', 'Copiar el enlace', 'suave', 'check', ` data-texto="${ui.esc(inv.enlace)}"`)}`);
+      ${btn('copiar', 'Copiar el enlace', 'suave', 'check', ` data-texto="${ui.esc(inv.enlace)}"`)}`, 1);
   }
 
   /* ---------- Face ID (WebAuthn: la llave queda en este teléfono) ---------- */
@@ -498,308 +505,6 @@
     ocultaDesde = 0;
   });
 
-  /* ---------- Panel de administración ---------- */
-
-  function estadoPago(c) {
-    const monto = c.plan && Number(c.plan.monto);
-    if (!monto) return { texto: 'Sin mensualidad', tono: '' };
-    const hoy = ahora();
-    if ((c.ultimoPeriodoPagado || '') >= periodo(hoy)) return { texto: 'Al día', tono: 'ok' };
-    const dia = Math.min(Math.max(Number(c.plan.dia) || 1, 1), 28);
-    const vence = new Date(hoy.getFullYear(), hoy.getMonth(), dia, 23, 59);
-    if (hoy <= vence) return { texto: `Vence el ${dia}`, tono: 'aviso' };
-    const dias = Math.floor((hoy - vence) / 864e5) + 1;
-    return { texto: `Atrasada ${dias} ${dias === 1 ? 'día' : 'días'}`, tono: 'peligro' };
-  }
-
-  async function cargarCasas() {
-    const snap = await db.collection('casas').get();
-    admin.casas = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '', 'es'));
-  }
-
-  async function abrirAdmin() {
-    admin.pila = [];
-    pantallaCargando('Abriendo la administración…');
-    try {
-      await cargarCasas();
-      pantallaAdmin();
-    } catch (e) {
-      mostrar(`${marca()}${ui.titular('No se pudo abrir', ui.esc(mensajeError(e)))}${btn('admin', 'Volver a probar', 'fuerte', 'reiniciar')}${btn('cerrar-admin', 'Salir', 'suave')}`);
-    }
-  }
-
-  function pantallaAdmin() {
-    admin.pila = ['inicio'];
-    const casas = admin.casas;
-    const estados = casas.map(estadoPago);
-    const atrasadas = estados.filter((e) => e.tono === 'peligro').length;
-    const porVencer = estados.filter((e) => e.tono === 'aviso').length;
-    const mensual = casas.reduce((s, c) => s + (Number(c.plan && c.plan.monto) || 0), 0);
-    const tieneCasa = Object.keys((perfil && perfil.casas) || {}).length > 0;
-    mostrar(`
-      ${tieneCasa ? volver('cerrar-admin', 'Mi casa') : ''}
-      ${ui.titular('Administración', `${casas.length} ${casas.length === 1 ? 'casa' : 'casas'} · ${lempiras(mensual)} al mes`)}
-      <section class="cuentas-resumen">
-        <div class="cuentas-dato"><span class="cuentas-dato-valor">${casas.length}</span><span class="cuentas-dato-rotulo">Casas</span></div>
-        <div class="cuentas-dato${porVencer ? ' cuentas-dato--aviso' : ''}"><span class="cuentas-dato-valor">${porVencer}</span><span class="cuentas-dato-rotulo">Por vencer</span></div>
-        <div class="cuentas-dato${atrasadas ? ' cuentas-dato--peligro' : ''}"><span class="cuentas-dato-valor">${atrasadas}</span><span class="cuentas-dato-rotulo">Atrasadas</span></div>
-      </section>
-      ${btn('nueva-casa', 'Nueva casa', 'fuerte', 'casa')}
-      <section class="grupo">
-        <h2 class="rotulo-seccion">Casas</h2>
-        ${casas.length ? `<div class="lista">${casas.map((c, i) => `<button type="button" class="fila" data-c="ver-casa" data-id="${ui.esc(c.id)}">
-          <span class="fila-icono">${ui.icono('casa')}</span>
-          <span class="fila-texto"><span class="fila-titulo">${ui.esc(c.nombre || c.id)}</span>
-            <span class="fila-sub">${ui.esc([c.cliente && c.cliente.nombre, Object.keys(c.miembros || {}).length + ' en la app'].filter(Boolean).join(' · '))}</span></span>
-          <span class="cuentas-pastilla cuentas-pastilla--${estados[i].tono || 'nada'}">${ui.esc(estados[i].texto)}</span>
-          ${ui.icono('derecha', 'ic--20 fila-flecha')}</button>`).join('')}</div>`
-        : '<p class="ayuda-lista">Todavía no hay casas. Crea la primera con «Nueva casa».</p>'}
-      </section>
-      ${btn('salir', 'Cerrar sesión', 'suave')}`);
-  }
-
-  async function abrirCasa(id) {
-    pantallaCargando('Abriendo la casa…');
-    try {
-      const ref = db.doc('casas/' + id);
-      const [casa, pagos, camaras, invs, mqtt] = await Promise.all([
-        ref.get(), ref.collection('pagos').orderBy('fecha', 'desc').limit(24).get(),
-        ref.collection('camaras').get(), db.collection('invitaciones').where('casa', '==', id).get(),
-        db.doc(`casas/${id}/privado/mqtt`).get(),
-      ]);
-      if (!casa.exists) { await abrirAdmin(); return; }
-      admin.casa = { id, ...casa.data(), mqtt: mqtt.exists ? mqtt.data() : null };
-      admin.pagos = pagos.docs.map((d) => ({ id: d.id, ...d.data() }));
-      admin.camaras = camaras.docs.map((d) => ({ id: d.id, ...d.data() }));
-      admin.invitaciones = invs.docs.map((d) => ({ id: d.id, ...d.data() }))
-        .filter((i) => !i.usada_por && i.vence && i.vence.toDate() > ahora());
-      pantallaCasa();
-    } catch (e) {
-      ui.nota(mensajeError(e), 'error');
-      await abrirAdmin();
-    }
-  }
-
-  function pantallaCasa() {
-    const c = admin.casa;
-    const est = estadoPago(c);
-    const miembros = Object.entries(c.miembros || {});
-    const info = c.miembrosInfo || {};
-    const cliente = c.cliente || {};
-    mostrar(`${volver('admin-inicio', 'Casas')}
-      ${ui.titular(c.nombre || c.id, ui.esc([cliente.nombre, cliente.telefono].filter(Boolean).join(' · ')) || 'Sin datos del cliente')}
-
-      <section class="grupo">
-        <h2 class="rotulo-seccion">Servicio</h2>
-        <div class="lista">
-          <div class="fila"><span class="fila-icono">${ui.icono('reloj')}</span>
-            <span class="fila-texto"><span class="fila-titulo">${c.plan && c.plan.monto ? lempiras(c.plan.monto) + ' al mes' : 'Sin mensualidad'}</span>
-            <span class="fila-sub">${c.plan && c.plan.monto ? 'Cobro el día ' + ui.esc(c.plan.dia || 1) : 'Edita la casa para ponerla'}${c.ultimoPeriodoPagado ? ' · pagado hasta ' + nombreMes(c.ultimoPeriodoPagado) : ''}</span></span>
-            <span class="cuentas-pastilla cuentas-pastilla--${est.tono || 'nada'}">${ui.esc(est.texto)}</span></div>
-          ${cliente.direccion ? `<div class="fila"><span class="fila-icono">${ui.icono('casa')}</span><span class="fila-texto"><span class="fila-titulo">Dirección</span><span class="fila-sub">${ui.esc(cliente.direccion)}</span></span></div>` : ''}
-          ${cliente.nota ? `<div class="fila"><span class="fila-icono">${ui.icono('info')}</span><span class="fila-texto"><span class="fila-titulo">Nota</span><span class="fila-sub">${ui.esc(cliente.nota)}</span></span></div>` : ''}
-          <div class="fila"><span class="fila-icono">${ui.icono('wifi')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Conexión (EMQX)</span><span class="fila-sub">${c.mqtt ? 'Código ' + ui.esc(c.mqtt.codigo) : 'Falta: sin esto la app no se conecta'}</span></span></div>
-        </div>
-        ${btn('nuevo-pago', 'Registrar pago', 'fuerte', 'check')}
-        ${btn('editar-casa', 'Editar la casa', 'suave', 'letra')}
-      </section>
-
-      <section class="grupo">
-        <h2 class="rotulo-seccion">Pagos</h2>
-        ${admin.pagos.length ? `<div class="lista">${admin.pagos.map((p) => `<div class="fila">
-          <span class="fila-icono">${ui.icono('check')}</span>
-          <span class="fila-texto"><span class="fila-titulo">${lempiras(p.monto)} · ${ui.esc(nombreMes(p.periodo || periodo(p.fecha.toDate())))}</span>
-          <span class="fila-sub">${fechaCorta(p.fecha)} · ${ui.esc(p.metodo || '')}${p.nota ? ' · ' + ui.esc(p.nota) : ''}</span></span>
-          <button type="button" class="cuentas-quitar" data-c="borrar-pago" data-id="${ui.esc(p.id)}" aria-label="Borrar este pago">${ui.icono('basura', 'ic--20')}</button></div>`).join('')}</div>`
-        : '<p class="ayuda-lista">Todavía no hay pagos registrados.</p>'}
-      </section>
-
-      <section class="grupo">
-        <h2 class="rotulo-seccion">Cámaras</h2>
-        ${admin.camaras.length ? `<div class="lista">${admin.camaras.map((k) => `<div class="fila">
-          <span class="fila-icono">${ui.icono('camara')}</span>
-          <span class="fila-texto"><span class="fila-titulo">${ui.esc(k.nombre || 'Cámara')}</span>
-          <span class="fila-sub">${ui.esc([k.modelo, k.ip, k.nota].filter(Boolean).join(' · ') || 'Sin detalles')}</span></span>
-          <button type="button" class="cuentas-quitar" data-c="borrar-camara" data-id="${ui.esc(k.id)}" aria-label="Quitar esta cámara">${ui.icono('basura', 'ic--20')}</button></div>`).join('')}</div>`
-        : '<p class="ayuda-lista">Todavía no hay cámaras anotadas.</p>'}
-        ${btn('nueva-camara', 'Agregar cámara', 'suave', 'camara')}
-      </section>
-
-      <section class="grupo">
-        <h2 class="rotulo-seccion">En la app</h2>
-        ${miembros.length ? `<div class="lista">${miembros.map(([uid, rol]) => `<div class="fila">
-          <span class="fila-icono">${ui.icono('usuarios')}</span>
-          <span class="fila-texto"><span class="fila-titulo">${ui.esc((info[uid] && (info[uid].nombre || info[uid].correo)) || 'Sin nombre')}</span>
-          <span class="fila-sub">${ui.esc([rol === 'dueño' ? 'Dueño' : 'Familia', info[uid] && info[uid].correo].filter(Boolean).join(' · '))}</span></span>
-          <button type="button" class="cuentas-quitar" data-c="quitar-miembro" data-id="${ui.esc(uid)}" aria-label="Quitar de la casa">${ui.icono('x', 'ic--20')}</button></div>`).join('')}</div>`
-        : '<p class="ayuda-lista">Nadie se ha unido todavía. Manda una invitación al dueño.</p>'}
-        ${admin.invitaciones.length ? `<p class="ayuda-lista">Invitaciones sin usar: ${admin.invitaciones.map((i) => `<strong>${ui.esc(i.id)}</strong> (${i.rol === 'dueño' ? 'dueño' : 'familia'}, vence ${fechaCorta(i.vence)})`).join(', ')}</p>` : ''}
-        ${btn('invitar-dueno', 'Invitar al dueño', 'fuerte', 'enviar')}
-        ${btn('invitar-familia', 'Invitar a la familia', 'suave', 'usuarios')}
-      </section>
-
-      ${btn('borrar-casa', 'Borrar esta casa', 'peligro', 'basura')}`);
-  }
-
-  function pantallaCasaForm(c) {
-    const nueva = !c;
-    c = c || { plan: { monto: '', dia: 1 }, cliente: {}, conAlarma: false };
-    const cl = c.cliente || {};
-    const m = c.mqtt || {};
-    mostrar(`${volver(nueva ? 'admin-inicio' : 'ver-casa-actual')}
-      ${ui.titular(nueva ? 'Nueva casa' : 'Editar la casa', nueva ? 'Los datos del cliente, la mensualidad y la conexión.' : ui.esc(c.nombre || ''))}
-      <form class="formulario" data-form="casa" novalidate>
-        ${campo('fNombre', 'Nombre de la casa', `maxlength="40" required value="${ui.esc(c.nombre || '')}" autofocus`, 'Como la vas a reconocer: «Casa López, Col. Kennedy».')}
-        ${campo('fCliente', 'Nombre del cliente', `maxlength="60" value="${ui.esc(cl.nombre || '')}"`)}
-        ${campo('fTelefono', 'Teléfono', `type="tel" inputmode="tel" maxlength="20" value="${ui.esc(cl.telefono || '')}"`)}
-        ${campo('fDireccion', 'Dirección', `maxlength="120" value="${ui.esc(cl.direccion || '')}"`)}
-        ${campo('fMonto', 'Mensualidad (lempiras)', `type="number" inputmode="decimal" min="0" step="any" value="${ui.esc((c.plan && c.plan.monto) || '')}"`)}
-        ${campo('fDia', 'Día de cobro (1 a 28)', `type="number" inputmode="numeric" min="1" max="28" value="${ui.esc((c.plan && c.plan.dia) || 1)}"`)}
-        ${campo('fCodigo', 'Código de conexión (usuario en EMQX)', `maxlength="40" autocapitalize="off" autocomplete="off" value="${ui.esc(m.codigo || '')}"`, 'El mismo que pusiste en EMQX y en la PC para esta casa.')}
-        ${campo('fClave', 'Contraseña de conexión (EMQX)', `type="password" maxlength="80" autocomplete="new-password" value="${ui.esc(m.clave || '')}"`)}
-        ${campo('fServidor', 'Servidor', `maxlength="120" autocapitalize="off" value="${ui.esc(m.servidor || 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt')}"`)}
-        ${campo('fNota', 'Nota', `maxlength="200" value="${ui.esc(cl.nota || '')}"`, 'Por ejemplo: cámara del muro de afuera.')}
-        <label class="fila cuentas-interruptor" for="fAlarma">
-          <span class="fila-texto"><span class="fila-titulo">Tiene la alarma BloK</span><span class="fila-sub">Si no, la app muestra solo la cámara</span></span>
-          <input type="checkbox" role="switch" class="interruptor" id="fAlarma"${c.conAlarma ? ' checked' : ''}>
-        </label>
-        ${error('errCasa')}
-        <div class="formulario-botones">${enviarBtn(nueva ? 'Crear la casa' : 'Guardar')}</div>
-      </form>`);
-  }
-
-  async function guardarCasa(form) {
-    const nombre = form.fNombre.value.trim();
-    if (!nombre) { ponerError('errCasa', 'Escribe el nombre de la casa.'); return; }
-    const dia = Math.min(Math.max(parseInt(form.fDia.value, 10) || 1, 1), 28);
-    const monto = Math.max(0, parseFloat(form.fMonto.value) || 0);
-    const datos = {
-      nombre,
-      cliente: { nombre: form.fCliente.value.trim(), telefono: form.fTelefono.value.trim(),
-                 direccion: form.fDireccion.value.trim(), nota: form.fNota.value.trim() },
-      plan: { monto, dia }, conAlarma: form.fAlarma.checked,
-    };
-    const mqtt = { codigo: form.fCodigo.value.trim(), clave: form.fClave.value, servidor: form.fServidor.value.trim() };
-    ocupado(form, true);
-    try {
-      const nueva = !admin.pila.includes('editar');
-      const ref = nueva ? db.collection('casas').doc() : db.doc('casas/' + admin.casa.id);
-      const lote = db.batch();
-      if (nueva) lote.set(ref, { ...datos, miembros: {}, miembrosInfo: {}, creada: firebase.firestore.FieldValue.serverTimestamp() });
-      else lote.update(ref, datos);
-      if (mqtt.codigo && mqtt.clave) lote.set(db.doc(`casas/${ref.id}/privado/mqtt`), mqtt);
-      await lote.commit();
-      ui.nota(nueva ? 'Casa creada.' : 'Cambios guardados.');
-      await abrirCasa(ref.id);
-    } catch (e) {
-      ponerError('errCasa', mensajeError(e));
-      ocupado(form, false);
-    }
-  }
-
-  function pantallaPagoForm() {
-    const c = admin.casa;
-    const hoy = ahora();
-    const sig = c.ultimoPeriodoPagado ? (() => { const [a, m] = c.ultimoPeriodoPagado.split('-').map(Number); return periodo(new Date(a, m, 1)); })() : periodo(hoy);
-    mostrar(`${volver('ver-casa-actual')}
-      ${ui.titular('Registrar pago', ui.esc(c.nombre || ''))}
-      <form class="formulario" data-form="pago" novalidate>
-        ${campo('pMonto', 'Monto (lempiras)', `type="number" inputmode="decimal" min="0" step="any" required value="${ui.esc((c.plan && c.plan.monto) || '')}" autofocus`)}
-        ${campo('pPeriodo', 'Mes que paga', `type="month" required value="${sig}"`)}
-        ${campo('pFecha', 'Fecha del pago', `type="date" required value="${hoy.toISOString().slice(0, 10)}"`)}
-        <div class="campo"><label for="pMetodo">Cómo pagó</label>
-          <select id="pMetodo" name="pMetodo">${METODOS.map((x) => `<option>${x}</option>`).join('')}</select></div>
-        ${campo('pNota', 'Nota', 'maxlength="120"', 'Por ejemplo: número de transferencia.')}
-        ${error('errPago')}
-        <div class="formulario-botones">${enviarBtn('Guardar pago', 'check')}</div>
-      </form>`);
-  }
-
-  async function guardarPago(form) {
-    const monto = parseFloat(form.pMonto.value);
-    const per = form.pPeriodo.value;
-    const fecha = form.pFecha.value ? new Date(form.pFecha.value + 'T12:00:00') : null;
-    if (!(monto > 0)) { ponerError('errPago', 'Escribe el monto.'); return; }
-    if (!/^\d{4}-\d{2}$/.test(per)) { ponerError('errPago', 'Elige el mes que paga.'); return; }
-    if (!fecha || isNaN(fecha)) { ponerError('errPago', 'Elige la fecha del pago.'); return; }
-    ocupado(form, true);
-    try {
-      const c = admin.casa;
-      const ref = db.doc('casas/' + c.id);
-      const lote = db.batch();
-      lote.set(ref.collection('pagos').doc(), { monto, periodo: per, fecha: firebase.firestore.Timestamp.fromDate(fecha),
-                                                metodo: form.pMetodo.value, nota: form.pNota.value.trim(),
-                                                registrado: firebase.firestore.FieldValue.serverTimestamp() });
-      if (!c.ultimoPeriodoPagado || per > c.ultimoPeriodoPagado) lote.update(ref, { ultimoPeriodoPagado: per });
-      await lote.commit();
-      ui.nota(`Pago de ${lempiras(monto)} guardado.`);
-      await abrirCasa(c.id);
-    } catch (e) {
-      ponerError('errPago', mensajeError(e));
-      ocupado(form, false);
-    }
-  }
-
-  function pantallaCamaraForm() {
-    mostrar(`${volver('ver-casa-actual')}
-      ${ui.titular('Agregar cámara', ui.esc(admin.casa.nombre || ''))}
-      <form class="formulario" data-form="camara" novalidate>
-        ${campo('kNombre', 'Nombre', 'maxlength="40" required autofocus', 'Por ejemplo: Muro de afuera.')}
-        ${campo('kModelo', 'Modelo', 'maxlength="40" value="Tapo C100"')}
-        ${campo('kIp', 'IP en la casa', 'maxlength="40" autocapitalize="off" inputmode="decimal"', 'La que le dio el mini router (por ejemplo 192.168.10.199).')}
-        ${campo('kNota', 'Nota', 'maxlength="120"')}
-        ${error('errCamara')}
-        <div class="formulario-botones">${enviarBtn('Agregar', 'check')}</div>
-      </form>`);
-  }
-
-  async function guardarCamara(form) {
-    const nombre = form.kNombre.value.trim();
-    if (!nombre) { ponerError('errCamara', 'Escribe un nombre.'); return; }
-    ocupado(form, true);
-    try {
-      await db.collection(`casas/${admin.casa.id}/camaras`).add({
-        nombre, modelo: form.kModelo.value.trim(), ip: form.kIp.value.trim(), nota: form.kNota.value.trim(),
-        creada: firebase.firestore.FieldValue.serverTimestamp(),
-      });
-      await abrirCasa(admin.casa.id);
-    } catch (e) {
-      ponerError('errCamara', mensajeError(e));
-      ocupado(form, false);
-    }
-  }
-
-  async function quitarMiembro(uid) {
-    const c = admin.casa;
-    const quien = (c.miembrosInfo && c.miembrosInfo[uid] && (c.miembrosInfo[uid].nombre || c.miembrosInfo[uid].correo)) || 'esta persona';
-    if (!confirm(`¿Quitar a ${quien} de ${c.nombre}? Ya no va a poder ver la cámara.`)) return;
-    const del = firebase.firestore.FieldValue.delete();
-    const lote = db.batch();
-    lote.update(db.doc('casas/' + c.id), { ['miembros.' + uid]: del, ['miembrosInfo.' + uid]: del });
-    lote.update(db.doc('usuarios/' + uid), { ['casas.' + c.id]: del });
-    await lote.commit();
-    await abrirCasa(c.id);
-  }
-
-  async function borrarCasa() {
-    const c = admin.casa;
-    const escrito = prompt(`Esto borra «${c.nombre}», sus cámaras, pagos y accesos. Para confirmar, escribe BORRAR`);
-    if ((escrito || '').trim().toUpperCase() !== 'BORRAR') return;
-    const ref = db.doc('casas/' + c.id);
-    const lote = db.batch();
-    admin.pagos.forEach((p) => lote.delete(ref.collection('pagos').doc(p.id)));
-    admin.camaras.forEach((k) => lote.delete(ref.collection('camaras').doc(k.id)));
-    admin.invitaciones.forEach((i) => lote.delete(db.doc('invitaciones/' + i.id)));
-    Object.keys(c.miembros || {}).forEach((uid) => lote.update(db.doc('usuarios/' + uid), { ['casas.' + c.id]: firebase.firestore.FieldValue.delete() }));
-    lote.delete(db.doc(`casas/${c.id}/privado/mqtt`));
-    lote.delete(ref);
-    await lote.commit();
-    ui.nota('Casa borrada.');
-    await abrirAdmin();
-  }
-
   /* ---------- Acciones de la capa ---------- */
 
   const acciones = {
@@ -831,31 +536,6 @@
       }
     },
     'rechazar-inv': async () => { sessionStorage.removeItem('blok:invitacion'); await continuar(); },
-    admin: () => abrirAdmin(),
-    'admin-inicio': () => abrirAdmin(),
-    'cerrar-admin': async () => { ocultar(); if (!casaActual) await continuar(); },
-    'nueva-casa': () => { admin.pila = ['inicio', 'nueva']; pantallaCasaForm(null); },
-    'ver-casa': (b) => abrirCasa(b.dataset.id),
-    'ver-casa-actual': () => abrirCasa(admin.casa.id),
-    'editar-casa': () => { admin.pila = ['inicio', 'casa', 'editar']; pantallaCasaForm(admin.casa); },
-    'nuevo-pago': () => pantallaPagoForm(),
-    'nueva-camara': () => pantallaCamaraForm(),
-    'borrar-pago': async (b) => {
-      if (!confirm('¿Borrar este pago?')) return;
-      await db.doc(`casas/${admin.casa.id}/pagos/${b.dataset.id}`).delete();
-      const quedan = admin.pagos.filter((p) => p.id !== b.dataset.id).map((p) => p.periodo).filter(Boolean).sort();
-      await db.doc('casas/' + admin.casa.id).update({ ultimoPeriodoPagado: quedan.length ? quedan[quedan.length - 1] : firebase.firestore.FieldValue.delete() });
-      await abrirCasa(admin.casa.id);
-    },
-    'borrar-camara': async (b) => {
-      if (!confirm('¿Quitar esta cámara de la lista?')) return;
-      await db.doc(`casas/${admin.casa.id}/camaras/${b.dataset.id}`).delete();
-      await abrirCasa(admin.casa.id);
-    },
-    'quitar-miembro': (b) => quitarMiembro(b.dataset.id).catch((e) => ui.nota(mensajeError(e), 'error')),
-    'borrar-casa': () => borrarCasa().catch((e) => ui.nota(mensajeError(e), 'error')),
-    'invitar-dueno': () => invitar('dueño'),
-    'invitar-familia': () => invitar('familia'),
     compartir: async (b) => {
       const texto = b.dataset.texto;
       if (navigator.share) {
@@ -873,10 +553,8 @@
 
   async function invitar(rol) {
     try {
-      const desdeAdmin = !!(admin.casa && !capa.hidden && admin.pila.length);
-      const casa = desdeAdmin ? admin.casa : casaActual;
-      const inv = await crearInvitacion(casa.id, casa.nombre, rol);
-      pantallaInvitacionCreada(inv, rol, casa.nombre, desdeAdmin ? 'ver-casa-actual' : 'cerrar-capa');
+      const inv = await crearInvitacion(casaActual.id, casaActual.nombre, rol);
+      pantallaInvitacionCreada(inv, rol, casaActual.nombre, 'cerrar-capa');
     } catch (e) {
       ui.nota(mensajeError(e), 'error');
     }
@@ -892,9 +570,6 @@
       sessionStorage.setItem('blok:invitacion', codigo);
       await pantallaInvitacion(codigo);
     },
-    casa: (f) => guardarCasa(f),
-    pago: (f) => guardarPago(f),
-    camara: (f) => guardarCamara(f),
   };
 
   /* ---------- Sesión ---------- */
@@ -902,7 +577,6 @@
   async function cerrarSesion() {
     desbloqueado = false;
     casaActual = null;
-    esAdmin = false;
     perfil = null;
     try { await auth.signOut(); } catch (e) { /* sin internet: igual se sale */ }
     cb.alSalir();
@@ -962,12 +636,11 @@
     iniciar,
     info: () => ({
       correo: usuario ? usuario.email || '' : '', nombre: usuario ? usuario.displayName || (perfil && perfil.nombre) || '' : '',
-      casa: casaActual, esAdmin, faceId: faceIdActivo(), faceIdPosible: faceIdPosible(),
+      casa: casaActual, faceId: faceIdActivo(), faceIdPosible: faceIdPosible(),
       variasCasas: Object.keys((perfil && perfil.casas) || {}).length > 1,
     }),
     activarFaceId,
     desactivarFaceId,
-    abrirAdmin,
     invitarFamilia: () => invitar('familia'),
     elegirCasa: () => { localStorage.removeItem('blok:casa:' + (usuario && usuario.uid)); pantallaElegirCasa(); },
     cerrarSesion,
