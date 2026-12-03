@@ -1412,14 +1412,17 @@
 
   function vistaZona() {
     const partes = [`<a class="volver" href="#dispositivo">${icono('derecha')}<span>Ajustes de la cámara</span></a>`];
-    partes.push(titular('Zona de vigilancia', 'Toca la foto para marcar las esquinas de la zona'));
+    const guardada = zonaActiva(cam.ajustes.zona);
+    partes.push(titular('Zona de vigilancia', guardada
+      ? 'Ahora vigila solo la zona guardada. Toca la foto para marcar otra.'
+      : 'Ahora vigila toda la imagen. Toca la foto para marcar las esquinas.'));
     if (prefs.modo !== 'real') {
       partes.push(vacio('camara', 'Conecta BloK', 'En Ajustes → Conexión escribe el código y la contraseña de BloK.'));
       return partes.join('');
     }
     if (!cam.zonaEdicion) {
-      const z = cam.ajustes.zona;
-      cam.zonaEdicion = { puntos: z && z.puntos ? z.puntos.map((p) => p.slice()) : [] };
+      // Se parte de la zona guardada solo si está activa: una apagada no se muestra (parecía que seguía puesta)
+      cam.zonaEdicion = { puntos: guardada ? cam.ajustes.zona.puntos.map((p) => p.slice()) : [] };
     }
     const pts = cam.zonaEdicion.puntos;
     // Coordenadas de 16:9 (la imagen de la cámara): así los puntos salen redondos y no estirados
@@ -1440,7 +1443,7 @@
         ${boton({ accion: 'zona-guardar', texto: 'Guardar zona', tipo: 'fuerte', ic: 'check', deshabilitado: pts.length < 3 || sinConexion })}
         ${boton({ accion: 'zona-deshacer', texto: 'Quitar el último punto', tipo: 'suave', ic: 'x', deshabilitado: !pts.length })}
         ${boton({ accion: 'instantanea', texto: cam.instantaneaPedida ? 'Pidiendo la foto…' : 'Actualizar la foto', tipo: 'suave', ic: 'imagen', deshabilitado: sinConexion || !!cam.instantaneaPedida })}
-        ${zonaActiva(cam.ajustes.zona) ? boton({ accion: 'zona-quitar', texto: 'Vigilar toda la imagen', tipo: 'suave', ic: 'camara', deshabilitado: sinConexion }) : ''}
+        ${guardada ? boton({ accion: 'zona-quitar', texto: 'Quitar la zona: vigilar toda la imagen', tipo: 'suave', ic: 'camara', deshabilitado: sinConexion }) : ''}
       </div>`);
     if (sinConexion) partes.push('<p class="pie">La PC de la cámara no está conectada: la zona se puede guardar cuando lo esté.</p>');
     return partes.join('');
@@ -1461,9 +1464,11 @@
     render();
   }
 
+  // activa = false: «Vigilar toda la imagen» borra la zona (antes guardaba las esquinas y, al volver, la zona se
+  // veía marcada otra vez aunque ya no se usaba: lo reportó el usuario, 2026-12-02)
   function guardarZona(activa) {
     const anterior = cam.ajustes.zona;
-    const puntos = activa ? cam.zonaEdicion.puntos.map((p) => p.slice()) : (anterior ? anterior.puntos : []);
+    const puntos = activa ? cam.zonaEdicion.puntos.map((p) => p.slice()) : [];
     cam.ajustes.zona = { activa, puntos };
     if (!publicarAjustesCamara()) {
       cam.ajustes.zona = anterior;
