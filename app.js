@@ -60,6 +60,8 @@
     basura: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
     imagen: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
+    zona: '<line x1="22" x2="2" y1="6" y2="6"/><line x1="22" x2="2" y1="18" y2="18"/><line x1="6" x2="6" y1="2" y2="22"/><line x1="18" x2="18" y1="2" y2="22"/>',
+    salir: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
   };
 
   function icono(nombre, clase) {
@@ -675,19 +677,30 @@
         </a>`;
   }
 
-  function vistaDispositivo() {
+  /* «Ajustes de la cámara»: un apartado propio dentro de Ajustes (antes era una pantalla aparte y había que entrar;
+     el usuario lo prefirió a la vista, 2026-12-03). #dispositivo (avisos, la pantalla Cámara, volver de la zona) lleva
+     a Ajustes y baja hasta aquí. */
+  const VISIONES = [
+    { valor: 'auto', texto: 'Automática', ayuda: 'Cambia sola cuando oscurece.' },
+    { valor: 'on', texto: 'Noche', ayuda: 'Siempre en blanco y negro con luz infrarroja, aunque sea de día.' },
+    { valor: 'off', texto: 'Color', ayuda: 'Siempre a color: de noche casi no se ve.' },
+  ];
+
+  function apartadoCamara() {
+    if (prefs.modo !== 'real') return '';
     const d = cam.dispositivo;
-    const partes = [`<a class="volver" href="#camara">${icono('derecha')}<span>Cámara</span></a>`];
-    partes.push(titular('Ajustes de la cámara', d ? esc(`${d.modelo || 'Cámara'} · ${textoConexionDisp(d.conexion)}`) : ''));
-    if (prefs.modo !== 'real') {
-      partes.push(vacio('camara', 'Conecta BloK', 'En Ajustes → Conexión escribe el código y la contraseña de BloK.'));
-      return partes.join('');
-    }
+    const partes = [`<section class="apartado" id="ajustesCamara">
+        <span class="apartado-icono">${icono('camara')}</span>
+        <div class="apartado-texto">
+          <h2 class="apartado-titulo">Ajustes de la cámara</h2>
+          <p class="apartado-sub">${d ? esc(`${d.modelo || 'Cámara'} · ${textoConexionDisp(d.conexion)}`) : 'Imagen, privacidad, WiFi y más'}</p>
+        </div>
+      </section>`];
     if (!camaraEnLinea()) {
-      partes.push(aviso('wifiOff', 'La PC de la cámara no está conectada', 'Estos ajustes se aplican desde la PC de tu casa: enciéndela y abre «Vigilar_Casa».'));
+      partes.push(aviso('wifiOff', 'La PC de la cámara no está conectada', 'Estos ajustes se aplican desde la PC de tu casa: cuando vuelva, se pueden cambiar.'));
     }
     if (!d) {
-      partes.push(vacio('camara', 'Esperando a la cámara', 'La PC todavía no ha mandado el estado de la cámara. Si no aparece, revisa en Menu.bat que la cámara tenga la contraseña de la cuenta Tapo.'));
+      partes.push('<p class="ayuda-lista">La PC todavía no ha mandado el estado de la cámara. Si no aparece, revisa en Menu.bat que la cámara tenga la contraseña de la cuenta Tapo.</p>');
       return partes.join('');
     }
     const conectada = d.conexion === 'conectada';
@@ -706,15 +719,6 @@
     const dis = ocupado ? ' disabled' : '';
     const pend = (clave) => (cam.dispPendiente && cam.dispPendiente.ajuste === clave ? 'Guardando…' : '');
     const vision = valorDisp('vision');
-    const opciones = [
-      { valor: 'auto', titulo: 'Automática', texto: 'Cambia sola cuando oscurece.' },
-      { valor: 'on', titulo: 'Siempre de noche', texto: 'Blanco y negro con luz infrarroja, aunque sea de día.' },
-      { valor: 'off', titulo: 'Apagada', texto: 'Siempre a color: de noche casi no se ve.' },
-    ].map((o) => `
-          <label class="fila" for="vision-${o.valor}">
-            <span class="fila-texto"><span class="fila-titulo">${o.titulo}</span><span class="fila-sub">${o.texto}</span></span>
-            <input type="radio" class="opcion" name="vision" id="vision-${o.valor}" value="${o.valor}"${vision === o.valor ? ' checked' : ''}${dis}>
-          </label>`).join('');
     const interruptor = (id, ic, titulo, sub, clave) => `<label class="fila" for="${id}">
             <span class="fila-icono">${icono(ic)}</span>
             <span class="fila-texto"><span class="fila-titulo">${titulo}</span><span class="fila-sub">${pend(clave) || sub}</span></span>
@@ -725,26 +729,21 @@
             <span class="fila-texto"><span class="fila-titulo">${titulo}</span><span class="fila-sub">${esc(valor)}</span></span>
           </div>`;
     const zonaOn = zonaActiva(cam.ajustes.zona);
+    const vis = VISIONES.find((o) => o.valor === vision);
     partes.push(`<section class="grupo">
-        <h2 class="rotulo-seccion">Qué vigila</h2>
+        <h2 class="rotulo-seccion">Imagen</h2>
         <div class="lista">
           <a class="fila" href="#zona">
-            <span class="fila-icono">${icono('movimiento')}</span>
-            <span class="fila-texto"><span class="fila-titulo">${zonaOn ? 'Solo una zona' : 'Toda la imagen'}</span><span class="fila-sub">${zonaOn
+            <span class="fila-icono">${icono('zona')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Qué vigila: ${zonaOn ? 'solo una zona' : 'toda la imagen'}</span><span class="fila-sub">${zonaOn
               ? 'Solo cuenta a quien pisa dentro de la zona marcada.'
               : 'Marca una zona para que ignore lo de afuera, como la calle o la acera.'}</span></span>
             ${icono('derecha', 'ic--20 fila-flecha')}
           </a>
-        </div>
-      </section>`);
-    partes.push(`<section class="grupo">
-        <h2 class="rotulo-seccion">Visión nocturna${pend('vision') ? ' · Guardando…' : ''}</h2>
-        <div class="lista" role="radiogroup" aria-label="Visión nocturna">${opciones}
-        </div>
-      </section>`);
-    partes.push(`<section class="grupo">
-        <h2 class="rotulo-seccion">Imagen y luz</h2>
-        <div class="lista">
+          <div class="fila fila--columna">
+            <span class="fila-texto"><span class="fila-titulo">Visión nocturna</span><span class="fila-sub">${pend('vision') || (vis ? vis.ayuda : 'Sin datos todavía')}</span></span>
+            ${segmentos('vision', VISIONES, vision, dis, 'Visión nocturna')}
+          </div>
           ${interruptor('swVoltear', 'imagen', 'Voltear la imagen', 'Si la cámara está colgada de cabeza.', 'voltear')}
           ${interruptor('swLed', 'power', 'Luz de la cámara', 'El foquito de estado: apágalo para que no se note.', 'led')}
         </div>
@@ -775,12 +774,12 @@
           ${dato('wifi', 'Señal WiFi', textoWifi(d.wifi))}
           ${dato('info', 'Firmware', `${d.firmware || '?'} · ${d.probado ? 'probado en BloK' : 'sin probar en BloK'}`)}
           ${dato('descargar', 'Actualizaciones automáticas', d.actualizar ? 'Encendidas: TP-Link puede cambiar la cámara sola' : 'Apagadas: BloK decide cuándo actualizar')}
-          ${dato('movimiento', 'Detección de personas', d.personas === false ? 'Apagada: BloK la usa para ahorrar recursos' : 'Activada (BloK la usa como filtro)')}
+          ${dato('persona', 'Detección de personas', d.personas === false ? 'Apagada: BloK la usa para ahorrar recursos' : 'Activada (BloK la usa como filtro)')}
           ${dato('imagen', 'Tarjeta microSD', textoSD(d.sd))}
         </div>
+        ${boton({ accion: 'reiniciar-camara', texto: cam.dispPendiente && cam.dispPendiente.ajuste === 'reiniciar' ? 'Reiniciando…' : 'Reiniciar la cámara', tipo: 'suave', ic: 'reiniciar', deshabilitado: ocupado })}
+        <p class="ayuda-lista">Estos ajustes los aplica la PC de tu casa directo en la cámara: no hace falta la app Tapo.</p>
       </section>`);
-    partes.push(`<div class="acciones">${boton({ accion: 'reiniciar-camara', texto: cam.dispPendiente && cam.dispPendiente.ajuste === 'reiniciar' ? 'Reiniciando…' : 'Reiniciar la cámara', tipo: 'suave', ic: 'reiniciar', deshabilitado: ocupado })}</div>`);
-    partes.push('<p class="pie">Estos ajustes los aplica la PC de tu casa directo en la cámara: no hace falta la app Tapo.</p>');
     return partes.join('');
   }
 
@@ -2065,7 +2064,6 @@
             <span class="fila-texto"><span class="fila-titulo">Avisos de la cámara</span><span class="fila-sub">${prefs.avisosCamara ? 'Te llegan aunque la app esté cerrada' : 'Para enterarte si ve a un desconocido'}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swAvisosCamara"${prefs.avisosCamara ? ' checked' : ''}${deshabilitado}>
           </label>
-          ${filaDispositivo()}
           ${sirenaCamara() !== null ? `<label class="fila" for="swSirenaCamara">
             <span class="fila-icono${sirenaSonando() ? ' fila-icono--peligro' : ''}">${icono('volumen')}</span>
             <span class="fila-texto"><span class="fila-titulo">Sirena de la cámara</span><span class="fila-sub">${textoSirena()}</span></span>
@@ -2093,11 +2091,13 @@
   }
 
   // Pocas opciones en una fila, como el selector de iOS: la elegida lleva una pastilla que se desliza hasta ella
-  function segmentos(nombre, valores, actual, deshabilitado, etiqueta) {
-    return `<div class="segmentos" role="radiogroup" aria-label="${etiqueta}">${valores.map((v) => `
-              <label class="segmento"><input type="radio" name="${nombre}" value="${v}"${v === actual ? ' checked' : ''}${deshabilitado}><span>${textoTiempo(v)}</span></label>`).join('')}
+  // opciones: [{valor, texto}]
+  function segmentos(nombre, opciones, actual, deshabilitado, etiqueta) {
+    return `<div class="segmentos" role="radiogroup" aria-label="${etiqueta}" style="--n: ${opciones.length}">${opciones.map((o) => `
+              <label class="segmento"><input type="radio" name="${nombre}" value="${o.valor}"${o.valor === actual ? ' checked' : ''}${deshabilitado}><span>${esc(o.texto)}</span></label>`).join('')}
             </div>`;
   }
+  const opcionesTiempo = (valores) => valores.map((v) => ({ valor: v, texto: textoTiempo(v) }));
 
   // Los tiempos de la sirena (pedido del usuario, 2026-12-03): cuánto espera a reconocer y cuánto dura la pausa
   function seccionTiempos(deshabilitado) {
@@ -2106,11 +2106,11 @@
         <div class="lista">
           <div class="fila fila--columna">
             <span class="fila-texto"><span class="fila-titulo">Para reconocerte</span><span class="fila-sub">Después del pitido, cuánto espera tu cara o tu Face ID antes de sonar.</span></span>
-            ${segmentos('gracia', GRACIAS, cam.ajustes.gracia_s, deshabilitado, 'Tiempo para reconocerte')}
+            ${segmentos('gracia', opcionesTiempo(GRACIAS), cam.ajustes.gracia_s, deshabilitado, 'Tiempo para reconocerte')}
           </div>
           <div class="fila fila--columna">
             <span class="fila-texto"><span class="fila-titulo">Pausa al reconocerte</span><span class="fila-sub">Después de reconocerte, no pita ni avisa hasta que pase este tiempo sin ver a nadie.</span></span>
-            ${segmentos('pausa', PAUSAS, cam.ajustes.pausa_s, deshabilitado, 'Pausa al reconocerte')}
+            ${segmentos('pausa', opcionesTiempo(PAUSAS), cam.ajustes.pausa_s, deshabilitado, 'Pausa al reconocerte')}
           </div>
         </div>
         <p class="ayuda-lista">Más tiempo es más cómodo para la familia; menos tiempo es más seguro.</p>
@@ -2245,10 +2245,10 @@
     const real = prefs.modo === 'real';
     // Con cuentas (cuentas.js): quién entró, Face ID para entrar e invitar a la familia (el panel del admin es aparte)
     const info = cuentas ? cuentas.info() : null;
-    const filaCuenta = (accion, ic, tituloFila, sub) => `<button type="button" class="fila" data-accion="${accion}">
-            <span class="fila-icono">${icono(ic)}</span>
+    const filaCuenta = (accion, ic, tituloFila, sub, peligro) => `<button type="button" class="fila${peligro ? ' fila--peligro' : ''}" data-accion="${accion}">
+            <span class="fila-icono${peligro ? ' fila-icono--peligro' : ''}">${icono(ic)}</span>
             <span class="fila-texto"><span class="fila-titulo">${tituloFila}</span>${sub ? `<span class="fila-sub">${sub}</span>` : ''}</span>
-            ${icono('derecha', 'ic--20 fila-flecha')}
+            ${peligro ? '' : icono('derecha', 'ic--20 fila-flecha')}
           </button>`;
     const seccionCuenta = info ? `
       <section class="grupo">
@@ -2265,7 +2265,7 @@
           </label>` : ''}
           ${info.casa && info.casa.rol === 'dueño' ? filaCuenta('cuenta-invitar', 'enviar', 'Invitar a mi familia', 'Para que vean la cámara y reciban los avisos') : ''}
           ${info.variasCasas ? filaCuenta('cuenta-casas', 'casa', 'Cambiar de casa', '') : ''}
-          ${filaCuenta('cuenta-salir', 'x', 'Cerrar sesión', '')}
+          ${filaCuenta('cuenta-salir', 'salir', 'Cerrar sesión', '', true)}
         </div>
       </section>` : '';
 
@@ -2290,6 +2290,8 @@
       </section>
 
       ${seccionCamara()}
+
+      ${apartadoCamara()}
 
       ${seccionEmergencias()}
 
@@ -2533,7 +2535,8 @@
 
     document.title = alertaActiva() ? '¡Desconocido! · BloK' : 'BloK';
     $('#insigniaInicio').hidden = !alertaActiva();
-    const pestana = HIJAS.includes(st.vista) ? 'inicio' : st.vista;
+    // La zona se marca desde Ajustes (apartado de la cámara): esa pestaña queda encendida
+    const pestana = st.vista === 'zona' ? 'ajustes' : HIJAS.includes(st.vista) ? 'inicio' : st.vista;
     document.querySelectorAll('.pestana').forEach((p) => {
       if (p.dataset.vista === pestana) p.setAttribute('aria-current', 'page');
       else p.removeAttribute('aria-current');
@@ -2548,7 +2551,6 @@
       st.vista === 'familia' ? vistaFamilia() :
       st.vista === 'escanear' ? vistaEscanear() :
       st.vista === 'perfil' ? vistaPerfil() :
-      st.vista === 'dispositivo' ? vistaDispositivo() :
       st.vista === 'zona' ? vistaZona() :
       vistaInicio();
     const c = $('#contenido');
@@ -2576,6 +2578,7 @@
     else pararCamara();
     if (st.vista === 'escanear') montarEscaner();
     else if (escaneando()) cancelarEscaneo(); // salió de la pantalla a medio escanear: no se guarda nada
+    if (st.irA) bajarA(); // si todavía no está (sin conexión), se intenta en el próximo dibujo
   }
 
   /*
@@ -2583,7 +2586,7 @@
     desde la derecha; volver, desde la izquierda. Las pestañas de abajo cambian al instante (como en iOS).
     Mismas curva y duración que el cajón de las hojas (--ease-drawer). Con «reducir movimiento», nada.
   */
-  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, dispositivo: 2, zona: 3 };
+  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, zona: 1 };
 
   function animarPaso(c, de, a) {
     if (menosMovimiento.matches || !c.animate) return;
@@ -2615,6 +2618,10 @@
 
   function vistaDelEnlace() {
     const v = location.hash.slice(1);
+    if (v === 'dispositivo') { // «Ajustes de la cámara»: ahora es un apartado de Ajustes (avisos y enlaces viejos)
+      st.irA = 'ajustesCamara';
+      return 'ajustes';
+    }
     if (v.startsWith('perfil=')) { // el perfil de alguien de la familia: #perfil=<id>
       st.perfilId = decodeURIComponent(v.slice(7));
       return 'perfil';
@@ -2631,10 +2638,20 @@
       cam.zonaEdicion = null;
       setTimeout(pedirFoto, 0);
     }
+    const ir = st.irA;
     cerrarHoja(true);
-    render();
-    if (cambio) window.scrollTo(0, 0);
+    render(); // si hay un apartado pedido (st.irA), render baja hasta él
+    if (!ir && cambio) window.scrollTo(0, 0);
   });
+
+  // Bajar hasta un apartado pedido por el enlace (st.irA); true si lo hizo
+  function bajarA() {
+    const el = st.irA && document.getElementById(st.irA);
+    if (!el) return false;
+    st.irA = null;
+    el.scrollIntoView({ block: 'start' });
+    return true;
+  }
 
   /* ---------- Toques, formularios e interruptores ---------- */
 
