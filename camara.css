@@ -50,6 +50,61 @@
   border-radius: var(--c-24);
 }
 
+/* Zona de vigilancia: la foto de la cámara y encima la zona que se va marcando con toques */
+.zona-lienzo {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--negro);
+  border-radius: var(--c-24);
+  cursor: crosshair;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.zona-lienzo img,
+.zona-lienzo svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.zona-lienzo img { object-fit: fill; }
+.zona-sin-foto {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+  color: var(--blanco);
+  opacity: 0.75;
+}
+.zona-area {
+  fill: var(--verde);
+  fill-opacity: 0.28;
+  stroke: var(--verde);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+}
+.zona-linea {
+  fill: none;
+  stroke: var(--verde);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+}
+.zona-punto {
+  fill: var(--blanco);
+  stroke: var(--verde);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+}
+.zona-punto--ultimo { fill: var(--verde); }
+
 /* Tarjeta de alerta a lo ancho (en la pantalla de la cámara) */
 .tarjeta--ancha { min-height: 0; }
 /* Solo cámara (sin alarma): la tarjeta de la cámara ocupa toda la fila de Inicio */

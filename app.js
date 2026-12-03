@@ -30,7 +30,7 @@
   const ESPERA_ALARMA_MS = 6000;    // si el servidor no sabe nada de la alarma
   const VISTAS = ['inicio', 'historial', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
-  const HIJAS = ['alarma', 'camara', 'alerta', 'familia', 'escanear', 'perfil', 'dispositivo'];
+  const HIJAS = ['alarma', 'camara', 'alerta', 'familia', 'escanear', 'perfil', 'dispositivo', 'zona'];
   const ESTADOS = ['desarmada', 'armando', 'vigilando', 'alarma'];
 
   const $ = (s) => document.querySelector(s);
@@ -128,7 +128,8 @@
       vapid: null,         // clave pública de los avisos push de la cámara
       clave: null,         // clave pública para cifrar el escaneo de caras
       avisos: null,        // {telefonos, ultimo, motivo}
-      ajustes: { avisar: 'siempre', familiares: false, sirena: true, saludo: true },
+      ajustes: { avisar: 'siempre', familiares: false, sirena: true, saludo: true, zona: null },
+      zonaEdicion: null,   // {puntos: [[x, y], ...]} mientras se marca la zona en la pantalla «Zona de vigilancia»
       perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
       dispositivo: null,   // estado y ajustes de la cámara que publica la PC (camara/dispositivo)
       dispPendiente: null, // {id, ajuste, valor}: un ajuste que la PC todavía no confirma
@@ -1330,6 +1331,19 @@
             <span class="fila-icono">${icono(ic)}</span>
             <span class="fila-texto"><span class="fila-titulo">${titulo}</span><span class="fila-sub">${esc(valor)}</span></span>
           </div>`;
+    const zonaOn = zonaActiva(cam.ajustes.zona);
+    partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">Qué vigila</h2>
+        <div class="lista">
+          <a class="fila" href="#zona">
+            <span class="fila-icono">${icono('movimiento')}</span>
+            <span class="fila-texto"><span class="fila-titulo">${zonaOn ? 'Solo una zona' : 'Toda la imagen'}</span><span class="fila-sub">${zonaOn
+              ? 'Solo cuenta a quien pisa dentro de la zona marcada.'
+              : 'Marca una zona para que ignore lo de afuera, como la calle o la acera.'}</span></span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </a>
+        </div>
+      </section>`);
     partes.push(`<section class="grupo">
         <h2 class="rotulo-seccion">Visión nocturna${pend('vision') ? ' · Guardando…' : ''}</h2>
         <div class="lista" role="radiogroup" aria-label="Visión nocturna">${opciones}
@@ -1375,6 +1389,90 @@
     partes.push(`<div class="acciones">${boton({ accion: 'reiniciar-camara', texto: cam.dispPendiente && cam.dispPendiente.ajuste === 'reiniciar' ? 'Reiniciando…' : 'Reiniciar la cámara', tipo: 'suave', ic: 'reiniciar', deshabilitado: ocupado })}</div>`);
     partes.push('<p class="pie">Estos ajustes los aplica la PC de tu casa directo en la cámara: no hace falta la app Tapo.</p>');
     return partes.join('');
+  }
+
+  /* ---------- Zona de vigilancia ----------
+     Se marcan las esquinas tocando una foto de la cámara. Va en camara/ajustes (zona: {activa, puntos [[x, y]] de 0
+     a 1}). La PC cuenta a una persona solo si sus pies (el centro de abajo de su recuadro) están dentro: fuera de la
+     zona no hay pitido, alarma, alerta ni saludo. Pensado para exteriores: la calle y la acera no cuentan. */
+
+  const MAX_PUNTOS_ZONA = 12;
+
+  function zonaValida(z) {
+    if (!z || typeof z !== 'object' || !Array.isArray(z.puntos)) return null;
+    const puntos = z.puntos.slice(0, MAX_PUNTOS_ZONA)
+      .filter((p) => Array.isArray(p) && p.length === 2 && p.every((n) => typeof n === 'number' && n >= 0 && n <= 1))
+      .map((p) => [p[0], p[1]]);
+    return { activa: !!z.activa && puntos.length >= 3, puntos };
+  }
+
+  function zonaActiva(z) {
+    return !!(z && z.activa && z.puntos && z.puntos.length >= 3);
+  }
+
+  function vistaZona() {
+    const partes = [`<a class="volver" href="#dispositivo">${icono('derecha')}<span>Ajustes de la cámara</span></a>`];
+    partes.push(titular('Zona de vigilancia', 'Toca la foto para marcar las esquinas de la zona'));
+    if (prefs.modo !== 'real') {
+      partes.push(vacio('camara', 'Conecta BloK', 'En Ajustes → Conexión escribe el código y la contraseña de BloK.'));
+      return partes.join('');
+    }
+    if (!cam.zonaEdicion) {
+      const z = cam.ajustes.zona;
+      cam.zonaEdicion = { puntos: z && z.puntos ? z.puntos.map((p) => p.slice()) : [] };
+    }
+    const pts = cam.zonaEdicion.puntos;
+    // Coordenadas de 16:9 (la imagen de la cámara): así los puntos salen redondos y no estirados
+    const xy = (p) => `${(p[0] * 1600).toFixed(1)},${(p[1] * 900).toFixed(1)}`;
+    const forma = pts.length >= 3 ? `<polygon class="zona-area" points="${pts.map(xy).join(' ')}"/>`
+      : pts.length === 2 ? `<polyline class="zona-linea" points="${pts.map(xy).join(' ')}"/>` : '';
+    const puntos = pts.map((p, k) => `<circle class="zona-punto${k === pts.length - 1 ? ' zona-punto--ultimo' : ''}" cx="${(p[0] * 1600).toFixed(1)}" cy="${(p[1] * 900).toFixed(1)}" r="18"/>`).join('');
+    partes.push(`<div class="zona-lienzo" id="zonaLienzo" role="application" aria-label="Foto de la cámara: toca para marcar las esquinas de la zona">
+        ${cam.instantaneaUrl ? `<img src="${cam.instantaneaUrl}" alt="" draggable="false">`
+          : `<p class="zona-sin-foto">${cam.instantaneaPedida ? 'Pidiendo la foto…' : 'Sin foto: toca «Actualizar la foto»'}</p>`}
+        <svg viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true">${forma}${puntos}</svg>
+      </div>`);
+    partes.push(`<p class="pie">${pts.length < 3
+      ? `Marca al menos 3 esquinas (llevas ${pts.length}). Rodea el patio, la entrada o lo que quieras vigilar.`
+      : `${pts.length} esquinas. BloK solo cuenta a quien tenga los pies dentro de la zona verde.`}</p>`);
+    const sinConexion = !camaraEnLinea();
+    partes.push(`<div class="acciones">
+        ${boton({ accion: 'zona-guardar', texto: 'Guardar zona', tipo: 'fuerte', ic: 'check', deshabilitado: pts.length < 3 || sinConexion })}
+        ${boton({ accion: 'zona-deshacer', texto: 'Quitar el último punto', tipo: 'suave', ic: 'x', deshabilitado: !pts.length })}
+        ${boton({ accion: 'instantanea', texto: cam.instantaneaPedida ? 'Pidiendo la foto…' : 'Actualizar la foto', tipo: 'suave', ic: 'imagen', deshabilitado: sinConexion || !!cam.instantaneaPedida })}
+        ${zonaActiva(cam.ajustes.zona) ? boton({ accion: 'zona-quitar', texto: 'Vigilar toda la imagen', tipo: 'suave', ic: 'camara', deshabilitado: sinConexion }) : ''}
+      </div>`);
+    if (sinConexion) partes.push('<p class="pie">La PC de la cámara no está conectada: la zona se puede guardar cuando lo esté.</p>');
+    return partes.join('');
+  }
+
+  // Un toque en la foto: una esquina más (en fracciones de la imagen, 0 a 1)
+  function tocarZona(e, lienzo) {
+    if (!cam.zonaEdicion) return;
+    const r = lienzo.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width;
+    const y = (e.clientY - r.top) / r.height;
+    if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
+    if (cam.zonaEdicion.puntos.length >= MAX_PUNTOS_ZONA) {
+      nota(`Máximo ${MAX_PUNTOS_ZONA} esquinas. Quita alguna para mover la zona.`, 'error');
+      return;
+    }
+    cam.zonaEdicion.puntos.push([Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]);
+    render();
+  }
+
+  function guardarZona(activa) {
+    const anterior = cam.ajustes.zona;
+    const puntos = activa ? cam.zonaEdicion.puntos.map((p) => p.slice()) : (anterior ? anterior.puntos : []);
+    cam.ajustes.zona = { activa, puntos };
+    if (!publicarAjustesCamara()) {
+      cam.ajustes.zona = anterior;
+      nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
+      return;
+    }
+    cam.zonaEdicion = null;
+    nota(activa ? 'Listo: la cámara vigila solo esa zona.' : 'Listo: la cámara vigila toda la imagen otra vez.');
+    location.hash = '#dispositivo';
   }
 
   /* ---------- Cambiar de red WiFi (como «Conexión de red → Cambiar Wi-Fi» de la app Tapo) ----------
@@ -1581,7 +1679,7 @@
       case 'dispositivo': recibirDispositivo(jsonDe(datos)); break;
       case 'ajustes': {
         const a = jsonDe(datos);
-        if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares, sirena: a.sirena !== false, saludo: a.saludo !== false };
+        if (a) cam.ajustes = { avisar: a.avisar === 'armada' ? 'armada' : 'siempre', familiares: !!a.familiares, sirena: a.sirena !== false, saludo: a.saludo !== false, zona: zonaValida(a.zona) };
         break;
       }
       case 'registro': recibirRegistro(jsonDe(datos)); return;
@@ -3194,6 +3292,7 @@
       st.vista === 'escanear' ? vistaEscanear() :
       st.vista === 'perfil' ? vistaPerfil() :
       st.vista === 'dispositivo' ? vistaDispositivo() :
+      st.vista === 'zona' ? vistaZona() :
       vistaInicio();
     const c = $('#contenido');
 
@@ -3227,7 +3326,7 @@
     desde la derecha; volver, desde la izquierda. Las pestañas de abajo cambian al instante (como en iOS).
     Mismas curva y duración que el cajón de las hojas (--ease-drawer). Con «reducir movimiento», nada.
   */
-  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, alarma: 1, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, dispositivo: 2 };
+  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, alarma: 1, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, dispositivo: 2, zona: 3 };
 
   function animarPaso(c, de, a) {
     if (menosMovimiento.matches || !c.animate) return;
@@ -3285,6 +3384,11 @@
     const nueva = vistaDelEnlace();
     const cambio = nueva !== st.vista;
     st.vista = nueva;
+    // Al entrar a «Zona de vigilancia»: se parte de la zona guardada y se pide una foto nueva para marcarla encima
+    if (cambio && nueva === 'zona') {
+      cam.zonaEdicion = null;
+      setTimeout(pedirFoto, 0);
+    }
     cerrarHoja(true);
     render();
     if (cambio) window.scrollTo(0, 0);
@@ -3293,6 +3397,11 @@
   /* ---------- Toques, formularios e interruptores ---------- */
 
   document.addEventListener('click', (e) => {
+    const lienzo = e.target.closest('#zonaLienzo');
+    if (lienzo) {
+      tocarZona(e, lienzo);
+      return;
+    }
     const el = e.target.closest('[data-cmd], [data-accion]');
     if (!el || el.disabled) return;
     if (prefs.modo === 'demo') sonido.asegurar(); // el navegador solo deja sonar después de un toque
@@ -3394,6 +3503,16 @@
       case 'wifi-buscar':
         cerrarHoja(true);
         enviarAjusteCamara('wifi_buscar', true);
+        break;
+      case 'zona-guardar':
+        if (cam.zonaEdicion && cam.zonaEdicion.puntos.length >= 3) guardarZona(true);
+        break;
+      case 'zona-quitar':
+        guardarZona(false);
+        break;
+      case 'zona-deshacer':
+        if (cam.zonaEdicion) cam.zonaEdicion.puntos.pop();
+        render();
         break;
       case 'wifi-elegir':
         hojaClaveWifi(el.dataset.ssid, el.dataset.segura === '1');
