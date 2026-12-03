@@ -65,6 +65,7 @@
   let perfil = null;     // usuarios/{uid}
   let esAdmin = false;
   let casaActual = null; // {id, nombre, rol, conAlarma}
+  let nombreNuevo = '';  // al crear una cuenta con correo: el nombre va en el perfil desde que se crea
   let desbloqueado = false;
   let ocultaDesde = 0;
   let capa = null;
@@ -241,11 +242,12 @@
       if (modo === 'crear') {
         const nombre = form.cNombre.value.trim();
         if (!nombre) { ponerError('errEntrar', 'Escribe tu nombre.'); ocupado(form, false); return; }
+        // El perfil (usuarios/{uid}) lo crea alEntrarUsuario apenas existe la cuenta, ya con este nombre. Escribirlo
+        // también aquí competía con esa creación y, si llegaba antes, las reglas lo rechazaban (un perfil nuevo
+        // nace vacío, sin casas): «No tienes permiso».
+        nombreNuevo = nombre;
         const r = await auth.createUserWithEmailAndPassword(correo, clave);
-        await r.user.updateProfile({ displayName: nombre });
-        // onAuthStateChanged pudo crear el perfil antes de tener el nombre: se completa aquí
-        await db.doc('usuarios/' + r.user.uid).set({ nombre, correo }, { merge: true });
-        if (perfil) perfil.nombre = nombre;
+        await r.user.updateProfile({ displayName: nombre }).catch(() => {});
       } else {
         await auth.signInWithEmailAndPassword(correo, clave);
       }
@@ -258,6 +260,7 @@
   /* ---------- Después de entrar ---------- */
 
   async function asegurarPerfil(u, nombre) {
+    nombre = nombre || nombreNuevo;
     const ref = db.doc('usuarios/' + u.uid);
     const snap = await ref.get();
     if (!snap.exists) {
