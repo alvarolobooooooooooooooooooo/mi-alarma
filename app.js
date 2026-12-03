@@ -2576,6 +2576,8 @@
     if (!conectadoAlServidor()) return ['punto--cargando', 'Conectando…'];
     if (sirenaSonando()) return ['punto--peligro', '¡Sirena!'];
     if (alertaActiva()) return ['punto--peligro', '¡Desconocido!'];
+    // La PC está en línea, pero la cámara puede no estar mandando video (sin corriente, sin WiFi): eso manda
+    if (cam.conexion === 'en_linea' && cam.estado && cam.estado.senal === false) return ['punto--aviso', 'Cámara sin señal'];
     if (cam.conexion === 'en_linea') return ['punto--ok', 'Cámara en línea'];
     return cam.conexion ? ['punto--aviso', 'Cámara apagada'] : ['punto--cargando', 'Buscando la cámara…'];
   }
