@@ -166,13 +166,10 @@
 
   /* ---------- Entrar (solo el administrador) ---------- */
 
-  // El logo grande de cuentas.js (anillos que salen del escudo, como el radar de la app)
+  // El logo animado de cuentas.js (un trazo verde recorre el borde del escudo)
   function pantallaCargando(texto) {
     mostrar(`<div class="cuentas-centro">
-        <div class="cuentas-logo cuentas-logo--latiendo" aria-hidden="true">
-          <span class="cuentas-logo-anillo"></span><span class="cuentas-logo-anillo"></span><span class="cuentas-logo-anillo"></span>
-          <span class="cuentas-logo-centro">${icono('escudo')}</span>
-        </div>
+        <div class="cuentas-escudo cuentas-escudo--cargando" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="cuentas-escudo-base" d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" pathLength="100"/><path class="cuentas-escudo-trazo" d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" pathLength="100"/><path class="cuentas-escudo-check" d="m9 12 2 2 4-4" pathLength="100"/></svg></div>
         <p class="cuentas-nombre-marca">BloK</p>
         <p class="cuentas-cargando" role="status">${esc(texto || 'Abriendo la administración…')}</p>
       </div>`, -1);

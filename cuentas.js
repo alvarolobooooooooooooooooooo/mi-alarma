@@ -206,23 +206,27 @@
 
   let modoCorreo = 'entrar';  // entrar · crear · olvide
 
-  // El logo grande: el escudo en su círculo, con anillos que salen como ondas (el radar de la app). latiendo: más
-  // rápido, para cargar; si no, calmo. comoBoton: tocarlo hace lo mismo que el botón principal (Face ID).
-  function logoGrande(latiendo, comoBoton) {
-    const centro = comoBoton
-      ? `<button type="button" class="cuentas-logo-centro" data-c="${comoBoton}" aria-label="Entrar con Face ID">${ui.icono('escudo')}</button>`
-      : `<span class="cuentas-logo-centro">${ui.icono('escudo')}</span>`;
-    // Al compás del logo de la precarga (que empezó al cargar la página): así el cambio no se nota
-    const fase = latiendo && document.timeline ? ` style="--fase: -${Math.round(document.timeline.currentTime % 2400)}ms"` : '';
-    return `<div class="cuentas-logo ${latiendo ? 'cuentas-logo--latiendo' : 'cuentas-logo--calmo'}"${fase}${comoBoton ? '' : ' aria-hidden="true"'}>
-      <span class="cuentas-logo-anillo"></span><span class="cuentas-logo-anillo"></span><span class="cuentas-logo-anillo"></span>
-      ${centro}
-    </div>`;
+  // El logo de BloK animado (propio, no el radar de la tarjeta de la cámara): el escudo en su recuadro oscuro, como
+  // el ícono de la app. estado: 'cargando' (un trazo verde recorre el borde del escudo, se estira y se encoge),
+  // 'quieto' (el escudo entero), 'verificando' (Face ID: vuelve a recorrer), 'listo' (se dibuja el ✓). comoBoton:
+  // tocarlo hace lo del botón principal (pedir Face ID).
+  const ESCUDO_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="cuentas-escudo-base" d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" pathLength="100"/><path class="cuentas-escudo-trazo" d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" pathLength="100"/><path class="cuentas-escudo-check" d="m9 12 2 2 4-4" pathLength="100"/></svg>';
+  function logoGrande(estado, comoBoton) {
+    // Al compás del logo de la precarga (index.html, que empezó al cargar la página): el cambio no se nota
+    const fase = estado === 'cargando' && document.timeline ? ` style="--fase: -${Math.round(document.timeline.currentTime % 1800)}ms"` : '';
+    return comoBoton
+      ? `<button type="button" class="cuentas-escudo cuentas-escudo--${estado}" data-c="${comoBoton}" aria-label="Entrar con Face ID"${fase}>${ESCUDO_SVG}</button>`
+      : `<div class="cuentas-escudo cuentas-escudo--${estado}" aria-hidden="true"${fase}>${ESCUDO_SVG}</div>`;
+  }
+
+  function estadoLogo(estado) {
+    const el = capa && capa.querySelector('.cuentas-escudo');
+    if (el) el.className = `cuentas-escudo cuentas-escudo--${estado}`;
   }
 
   function pantallaCargando(texto) {
     mostrar(`<div class="cuentas-centro">
-        ${logoGrande(true)}
+        ${logoGrande('cargando')}
         <p class="cuentas-nombre-marca">BloK</p>
         <p class="cuentas-cargando" role="status">${ui.esc(texto || 'Abriendo…')}</p>
       </div>`, -1);
@@ -513,7 +517,7 @@
     const nombre = ((usuario && usuario.displayName) || (perfil && perfil.nombre) || '').trim().split(/\s+/)[0];
     mostrar(`<div class="cuentas-centro cuentas-centro--bloqueo">
         <div class="cuentas-bloqueo-arriba">
-          ${logoGrande(false, 'desbloquear')}
+          ${logoGrande('quieto', 'desbloquear')}
           <h1 class="cuentas-bloqueo-titulo">${nombre ? `Hola, ${ui.esc(nombre)}` : 'BloK'}</h1>
           <p class="cuentas-bloqueo-sub">${casaActual ? `${ui.esc(casaActual.nombre)} · ` : ''}BloK está bloqueado. Usa Face ID para entrar.</p>
           ${aviso ? `<p class="cuentas-aviso">${ui.esc(aviso)}</p>` : ''}
@@ -532,10 +536,14 @@
     if (desbloqueando) return;
     desbloqueando = true;
     try {
+      estadoLogo('verificando');  // el trazo recorre el escudo mientras el teléfono verifica
       await desbloquear();
+      estadoLogo('listo');        // se dibuja el ✓ y después se entra
+      await new Promise((r) => setTimeout(r, menosMovimiento.matches ? 150 : 650));
       if (casaActual) ocultar();  // volvió a la app: la casa ya estaba abierta
       else await continuar();
     } catch (e) {
+      estadoLogo('quieto');
       // Pedido solo al abrir: si el teléfono no lo dejó o se canceló, queda la pantalla con el botón, sin regaño
       if (!solo) pantallaBloqueo(e && e.name === 'NotAllowedError' ? 'Face ID cancelado. Vuelve a probar o entra de otra forma.' : 'No se pudo usar Face ID en este teléfono.');
     } finally {
