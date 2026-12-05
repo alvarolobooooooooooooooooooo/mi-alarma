@@ -742,13 +742,13 @@
         return;
       }
       if (u.ajuste === 'probar_voz' || u.ajuste === 'probar_pitido') {
-        if (!u.ok) nota(`No se pudo probar ${u.ajuste === 'probar_voz' ? 'el sonido' : 'el pitido'}: ${u.error || 'error de la cámara'}.`, 'error');
+        if (!u.ok) nota(`No se pudo probar ${u.ajuste === 'probar_voz' ? 'la voz de la alarma' : 'el pitido y el saludo'}: ${u.error || 'error de la cámara'}.`, 'error');
         return;
       }
       if (!u.ok) nota(`No se pudo cambiar: ${u.error || 'error de la cámara'}.`, 'error');
       else if (u.ajuste === 'reiniciar') nota('Reiniciando la cámara: vuelve en un minuto.');
-      else if (u.ajuste === 'volumen') nota('Listo: toca «Probar el sonido» para oír cómo quedó.');
-      else if (u.ajuste === 'pitido') nota('Listo: toca «Probar el pitido» para oír cómo quedó.');
+      else if (u.ajuste === 'volumen') nota('Listo: toca «Probar la voz de la alarma» para oír cómo quedó.');
+      else if (u.ajuste === 'pitido') nota('Listo: toca «Probar el pitido y el saludo» para oír cómo quedó.');
       else nota('Listo, guardado en la cámara.');
     }
   }
@@ -783,7 +783,8 @@
   ];
   const volumenCercano = (v) => (typeof v === 'number'
     ? VOLUMENES.reduce((a, o) => (Math.abs(o.valor - v) < Math.abs(a.valor - v) ? o : a)).valor : undefined);
-  // Volumen del pitido de aviso: el de la alarma de la cámara, que la PC sube solo si suena la sirena de la cámara
+  // Volumen del pitido de aviso (el de la alarma de la cámara, que la PC sube solo si suena la sirena de la cámara) y
+  // del saludo «te he reconocido» (la PC lo manda más bajo; la bocina queda alta para la alarma)
   // (pedido del usuario, 2026-12-05: de madrugada el pitido en «Alto» asustaba a su abuela)
   const PITIDOS = [{ valor: 'low', texto: 'Bajo' }, { valor: 'normal', texto: 'Normal' }, { valor: 'high', texto: 'Alto' }];
 
@@ -850,28 +851,29 @@
           ${interruptor('swLed', 'power', 'Luz de la cámara', 'El foquito de estado: apágalo para que no se note.', 'led')}
         </div>
       </section>`);
-    // (una PC de antes no manda el volumen ni el pitido: sin esas filas)
+    // Dos volúmenes (pedido del usuario, 2026-12-05): el pitido y el saludo, bajos para no despertar a nadie de
+    // madrugada; la sirena y la voz de la alarma, fuertes. (Una PC de antes no los manda: sin esas filas.)
     const sonando = (ajuste) => cam.dispPendiente && cam.dispPendiente.ajuste === ajuste;
     const filasSonido = [];
-    if (typeof d.volumen === 'number') {
-      const vol = valorDisp('volumen');
-      filasSonido.push(`<div class="fila fila--columna">
-            <span class="fila-texto"><span class="fila-titulo">Volumen de la bocina</span><span class="fila-sub">${pend('volumen') || `${vol} %: la sirena, la voz de la alarma y el saludo.`}</span></span>
-            ${segmentos('volumen', VOLUMENES, volumenCercano(vol), dis, 'Volumen de la bocina')}
-          </div>
-          <button type="button" class="fila" data-accion="probar-voz"${dis}>
-            <span class="fila-icono">${icono('volumen')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Probar el sonido</span><span class="fila-sub">${sonando('probar_voz') ? 'Sonando en la cámara…' : 'La cámara dice una vez el aviso de la alarma, sin la sirena.'}</span></span>
-          </button>`);
-    }
     if (typeof d.pitido === 'string') {
       filasSonido.push(`<div class="fila fila--columna">
-            <span class="fila-texto"><span class="fila-titulo">Volumen del pitido</span><span class="fila-sub">${pend('pitido') || 'El pitido de «muéstrame la cara» al ver a alguien. La alarma no baja: sigue fuerte.'}</span></span>
-            ${segmentos('pitido', PITIDOS, valorDisp('pitido'), dis, 'Volumen del pitido')}
+            <span class="fila-texto"><span class="fila-titulo">Pitido y saludo</span><span class="fila-sub">${pend('pitido') || 'El pitido al ver a alguien y el «te he reconocido». No cambia la alarma.'}</span></span>
+            ${segmentos('pitido', PITIDOS, valorDisp('pitido'), dis, 'Volumen del pitido y el saludo')}
           </div>
           <button type="button" class="fila" data-accion="probar-pitido"${dis}>
             <span class="fila-icono">${icono('volumen')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Probar el pitido</span><span class="fila-sub">${sonando('probar_pitido') ? 'Pitando en la cámara…' : 'La cámara pita una vez, como cuando ve a alguien.'}</span></span>
+            <span class="fila-texto"><span class="fila-titulo">Probar el pitido y el saludo</span><span class="fila-sub">${sonando('probar_pitido') ? 'Sonando en la cámara…' : 'La cámara pita y dice «te he reconocido» una vez.'}</span></span>
+          </button>`);
+    }
+    if (typeof d.volumen === 'number') {
+      const vol = valorDisp('volumen');
+      filasSonido.push(`<div class="fila fila--columna">
+            <span class="fila-texto"><span class="fila-titulo">Alarma</span><span class="fila-sub">${pend('volumen') || `${vol} %: la sirena y la voz «estás siendo grabado».`}</span></span>
+            ${segmentos('volumen', VOLUMENES, volumenCercano(vol), dis, 'Volumen de la alarma')}
+          </div>
+          <button type="button" class="fila" data-accion="probar-voz"${dis}>
+            <span class="fila-icono">${icono('volumen')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Probar la voz de la alarma</span><span class="fila-sub">${sonando('probar_voz') ? 'Sonando en la cámara…' : 'La cámara la dice una vez, sin la sirena.'}</span></span>
           </button>`);
     }
     if (filasSonido.length) {
@@ -3046,7 +3048,7 @@
         pedirAjuste('probar_voz', true, idSesion(), 40000);
         break;
       case 'probar-pitido':
-        enviarAjusteCamara('probar_pitido', true);
+        pedirAjuste('probar_pitido', true, idSesion(), 40000); // el saludo, como la voz: más espera
         break;
       case 'zona-guardar': {
         const z = camVista().zonaEdicion;
