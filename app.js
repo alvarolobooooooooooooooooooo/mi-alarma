@@ -337,6 +337,8 @@
           guardarPrefs();
         }
         st.conexion = 'en_linea';
+        st.enLineaDesde = Date.now();
+        setTimeout(render, ESPERA_CAMARAS_MS + 100); // si una cámara no contestó, que ya cuente como sin señal
         render();
       });
 
@@ -2707,7 +2709,14 @@
 
   /* ---------- Dibujar ---------- */
 
-  // El estado que importa es el de la cámara
+  // Al conectar, el servidor manda lo guardado de cada cámara casi junto: unos segundos sin saber de una cámara es
+  // que todavía no llega (no que esté apagada), para que arriba no salga «1/2» un instante al abrir la app
+  const ESPERA_CAMARAS_MS = 5000;
+  // Vigila de verdad: su programa está en línea y la cámara manda video (sin corriente o sin WiFi, no)
+  const conSenal = (c) => c.conexion === 'en_linea' && !(c.estado && c.estado.senal === false);
+
+  // El estado que importa es el de las cámaras. Con varias, cuántas vigilan: «2/2» en verde, «1/2» en amarillo si
+  // falta alguna y en rojo si no hay ninguna (pedido del usuario, 2026-12-05). Con una, también rojo si no vigila.
   function chipDe() {
     if (prefs.modo !== 'real') return ['punto--apagado', 'Sin conectar'];
     if (st.conexion === 'sin_servidor') return ['punto--aviso', 'Sin internet'];
@@ -2715,10 +2724,18 @@
     if (!conectadoAlServidor()) return ['punto--cargando', 'Conectando…'];
     if (sirenaSonando()) return ['punto--peligro', '¡Sirena!'];
     if (alertaActiva()) return ['punto--peligro', '¡Desconocido!'];
-    // La PC está en línea, pero la cámara puede no estar mandando video (sin corriente, sin WiFi): eso manda
-    if (cam.conexion === 'en_linea' && cam.estado && cam.estado.senal === false) return ['punto--aviso', 'Cámara sin señal'];
-    if (cam.conexion === 'en_linea') return ['punto--ok', 'Cámara en línea'];
-    return cam.conexion ? ['punto--aviso', 'Cámara apagada'] : ['punto--cargando', 'Buscando la cámara…'];
+    const todas = camaras();
+    const sabidas = todas.filter((c) => c.conexion).length;
+    if (!sabidas || (sabidas < todas.length && Date.now() - (st.enLineaDesde || 0) < ESPERA_CAMARAS_MS)) {
+      return ['punto--cargando', todas.length > 1 ? 'Buscando las cámaras…' : 'Buscando la cámara…'];
+    }
+    const vigilan = todas.filter(conSenal).length;
+    if (todas.length > 1) {
+      const clase = vigilan === todas.length ? 'punto--ok' : vigilan ? 'punto--aviso' : 'punto--peligro';
+      return [clase, `${vigilan}/${todas.length} cámaras en línea`];
+    }
+    if (vigilan) return ['punto--ok', 'Cámara en línea'];
+    return ['punto--peligro', cam.conexion === 'en_linea' ? 'Cámara sin señal' : 'Cámara apagada'];
   }
 
   /*
