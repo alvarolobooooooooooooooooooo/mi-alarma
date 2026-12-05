@@ -1027,7 +1027,7 @@
           ${icono('derecha', 'ic--20 fila-flecha')}
         </button>`).join('');
     abrirHoja('Redes que ve la cámara', `<div class="formulario">
-      ${filas ? `<div class="lista">${filas}</div>` : '<p class="hoja-texto">La cámara no encontró redes. Acércala al router e inténtalo otra vez.</p>'}
+      ${filas ? `<div class="lista">${filas}</div>` : `<p class="hoja-texto">${/C310/i.test(d.modelo || '') ? 'Esta cámara (C310) no da la lista de redes mientras está conectada: con la que ya tiene, sigue funcionando.' : 'La cámara no encontró redes. Acércala al router e inténtalo otra vez.'}</p>`}
       <p class="hoja-texto">Solo aparecen redes de 2.4 GHz: la cámara no ve las de 5 GHz.</p>
       <div class="formulario-botones">
         <button type="button" class="boton boton--suave" data-accion="wifi-buscar">Buscar otra vez</button>
