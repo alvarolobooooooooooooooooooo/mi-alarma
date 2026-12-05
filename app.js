@@ -112,9 +112,11 @@
   // Con comodín: el servidor (EMQX gratuito) acepta como máximo 10 suscripciones por conexión y rechaza el resto
   // sin avisar. Con un tema por mensaje eran 17 y se perdían la foto de ahora, el escaneo y los contactos.
   // camara/+ cubre un solo nivel: no trae de vuelta los cuadros del escaneo (camara/registro/foto).
-  const TEMAS_CAMARA = ['camara/+', 'contactos'];
-  function camaraVacia() {
+  // camaras/+/+: las demás cámaras de la casa (paquete de 2 o más), cada una con lo suyo
+  const TEMAS_CAMARA = ['camara/+', 'contactos', 'camaras/+/+'];
+  function camaraVacia(id = 'tapo') {
     return {
+      id,                  // tapo (la 1 de la casa) · tapo2, tapo3… (las demás del paquete)
       conexion: null,      // 'en_linea' · 'desconectada' · null (todavía no se sabe)
       estado: null,        // {camara, senal, noche}
       alerta: null,        // {id, t, personas, estado: activa|vista|familia, nombres, via, aviso}
@@ -135,8 +137,8 @@
     };
   }
   // La sirena de la Tapo, si la PC la maneja: lista · aviso · alarma · familia · silenciada · apagada
-  const sirenaCamara = () => (cam.estado && typeof cam.estado.sirena === 'string' ? cam.estado.sirena : null);
-  const sirenaSonando = () => sirenaCamara() === 'alarma';
+  const sirenaCamara = (c = cam) => (c.estado && typeof c.estado.sirena === 'string' ? c.estado.sirena : null);
+  const sirenaSonando = () => camaras().some((c) => sirenaCamara(c) === 'alarma'); // en cualquier cámara
   // Segundos que la sirena espera una cara de la familia (los publica la PC; 5 desde 2026-12-01)
   const graciaSirena = () => (cam.estado && typeof cam.estado.gracia === 'number' ? Math.round(cam.estado.gracia) : cam.ajustes.gracia_s);
   // Los tiempos de la sirena que se eligen en Ajustes (la PC los usa al momento)
@@ -149,6 +151,48 @@
     return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min`;
   }
   let cam = camaraVacia();
+
+  /*
+    Paquete de 2 o más cámaras: la PC corre un programa por cámara. La 1 («tapo», en camara/…) trae además lo de la
+    casa: familia, avisos, escaneo y los ajustes de la sirena. Las demás llegan en camaras/<id>/… con lo suyo (estado,
+    alerta, foto, historial, ajustes de la cámara y su zona). «cam» es siempre la 1; las pantallas de una cámara
+    (Cámara, Alerta, Ajustes de la cámara, Zona) llaman «cam» a la que se está viendo (camVista).
+  */
+  let otras = {};          // {tapo2: {...}}: las demás cámaras, con los mismos campos que cam
+  let listaCamaras = [];   // [{id, nombre}] que publica la PC (camara/camaras); vacía: una sola cámara o PC de antes
+  let camId = 'tapo';      // la cámara que se está viendo
+  const casa = () => cam;  // la 1 (lo de la casa), también donde «cam» es la que se está viendo
+  const camDe = (id) => (!id || id === 'tapo' ? cam : otras[id] || null);
+  const camVista = () => camDe(camId) || cam;
+  // Las cámaras de la casa, en el orden de la PC
+  function camaras() {
+    return [cam, ...listaCamaras.filter((l) => l.id !== 'tapo' && otras[l.id]).map((l) => otras[l.id])];
+  }
+  const variasCamaras = () => camaras().length > 1;
+  function nombreCamara(c) {
+    const l = listaCamaras.find((x) => x.id === c.id);
+    return (l && l.nombre) || (c.id === 'tapo' ? 'Cámara 1' : `Cámara ${c.id.slice(4)}`);
+  }
+  // Donde publica y escucha cada cámara
+  const temaDe = (c) => base() + (c.id === 'tapo' ? 'camara/' : `camaras/${c.id}/`);
+  function recibirListaCamaras(l) {
+    listaCamaras = Array.isArray(l) ? l.filter((x) => x && /^tapo([2-9]|[1-9][0-9])?$/.test(x.id))
+      .map((x) => ({ id: x.id, nombre: String(x.nombre || '').slice(0, 30) })) : [];
+    listaCamaras.forEach((x) => { if (x.id !== 'tapo' && !otras[x.id]) otras[x.id] = camaraVacia(x.id); });
+    if (!listaCamaras.some((x) => x.id === camId)) camId = 'tapo';
+  }
+  function vaciarCamaras() {
+    cam = camaraVacia();
+    otras = {};
+    listaCamaras = [];
+    camId = 'tapo';
+  }
+  // Para elegir cuál cámara se ve (con una sola, nada)
+  function selectorCamara() {
+    if (!variasCamaras()) return '';
+    const actual = camVista().id;
+    return segmentos('camara', camaras().map((c) => ({ valor: c.id, texto: nombreCamara(c) })), actual, '', 'Cámara');
+  }
 
   /* ---------- Fechas y horas ---------- */
 
@@ -230,7 +274,7 @@
       return;
     }
 
-    if (!reanudar) cam = camaraVacia();
+    if (!reanudar) vaciarCamaras();
 
     if (!window.mqtt) {
       st.conexion = 'sin_servidor';
@@ -300,6 +344,10 @@
         if (gen !== generacion || c !== cliente || !tema.startsWith(b)) return;
         const corto = tema.slice(b.length);
         if (corto.startsWith('camara/')) recibirCamara(corto.slice(7), datos); // las fotos llegan en binario
+        else if (corto.startsWith('camaras/')) { // las demás cámaras: camaras/<id>/<tema>
+          const partes = corto.split('/');
+          if (partes.length === 3) recibirCamara(partes[2], datos, partes[1]);
+        }
         else if (corto === 'contactos') recibirContactos(datos.toString());
       });
 
@@ -427,14 +475,17 @@
     const hora = !ev.t ? 'Hora desconocida' : conDia ? cuando(ev.t) : fmtHora.format(ev.t * 1000);
     return `<div class="fila">
       <span class="fila-icono${info.tono ? ' fila-icono--' + info.tono : ''}">${icono(info.icono)}</span>
-      <span class="fila-texto"><span class="fila-titulo">${esc(info.titulo)}</span></span>
+      <span class="fila-texto"><span class="fila-titulo">${esc(info.titulo)}</span>${ev.camara ? `<span class="fila-sub">${esc(ev.camara)}</span>` : ''}</span>
       <span class="fila-valor fila-valor--suave">${hora}</span>
     </div>`;
   }
 
   // Lo que ha visto la cámara, de lo más nuevo a lo más viejo
+  // Con 2 o más cámaras, todas juntas y cada evento con el nombre de su cámara
   function todosLosEventos() {
-    return cam.historial.slice().sort((a, b) => (b.t || 0) - (a.t || 0));
+    const varias = variasCamaras();
+    return camaras().flatMap((c) => c.historial.map((ev) => (varias ? Object.assign({}, ev, { camara: nombreCamara(c) }) : ev)))
+      .sort((a, b) => (b.t || 0) - (a.t || 0));
   }
 
   function ultimos() {
@@ -467,16 +518,18 @@
 
   function vistaInicio() {
     const real = prefs.modo === 'real';
-    const urgente = alertaActiva() || sirenaSonando();
     const partes = [titular('Tu casa', eventosDeHoy())];
-    // Inicio: la tarjeta de la cámara (la grande con radar va en la pantalla Cámara)
-    partes.push(`<section class="mosaico menu">
-      <a class="tarjeta tarjeta--sola${urgente ? ' tarjeta--alerta' : camaraEnLinea() ? ' tarjeta--negra' : ''}" href="${alertaActiva() ? '#alerta' : '#camara'}">
-        <span class="tarjeta-icono">${icono(urgente ? 'escudoAlerta' : 'camara')}</span>
-        <span class="tarjeta-titulo">Cámara</span>
-        <span class="tarjeta-sub">${textoCamara()}</span>
-      </a>
-    </section>`);
+    // Inicio: una tarjeta por cámara (la grande con radar va en la pantalla Cámara)
+    const varias = variasCamaras();
+    const tarjeta = (c) => {
+      const urg = alertaDe(c) || sirenaCamara(c) === 'alarma';
+      return `<a class="tarjeta${varias ? '' : ' tarjeta--sola'}${urg ? ' tarjeta--alerta' : enLinea(c) ? ' tarjeta--negra' : ''}" href="${alertaDe(c) ? '#alerta' : '#camara'}" data-camara="${esc(c.id)}">
+        <span class="tarjeta-icono">${icono(urg ? 'escudoAlerta' : 'camara')}</span>
+        <span class="tarjeta-titulo">${varias ? esc(nombreCamara(c)) : 'Cámara'}</span>
+        <span class="tarjeta-sub">${textoCamara(c)}</span>
+      </a>`;
+    };
+    partes.push(`<section class="mosaico menu">${camaras().map(tarjeta).join('')}</section>`);
     partes.push(botonApagarSirena());
     if (alertaActiva()) partes.push(botonesEmergencia());
     if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
@@ -528,9 +581,10 @@
   const videoEnCasa = () => location.protocol === 'http:';
 
   function vistaCamara() {
-    const partes = [volverInicio(), titular('Cámara', textoCamara()),
-      `<div class="principal">${heroeCamara('#historial')}${botonApagarSirena()}</div>`];
-    if (videoEnCasa()) {
+    const cam = camVista();
+    const partes = [volverInicio(), titular(variasCamaras() ? nombreCamara(cam) : 'Cámara', textoCamara(cam)), selectorCamara(),
+      `<div class="principal">${heroeCamara('#historial', cam)}${botonApagarSirena()}</div>`];
+    if (videoEnCasa() && cam.id === 'tapo') { // el video en casa (MediaMTX) es solo de la 1
       partes.push(`<section class="camara">
         <video id="video" class="camara-video" controls muted playsinline autoplay></video>
         <p class="camara-estado" id="camaraEstado" role="status">Conectando…</p>
@@ -541,7 +595,7 @@
       partes.push(vacio('camara', 'Conecta BloK', 'En Ajustes → Conexión escribe el código y la contraseña de BloK. Son los mismos para toda tu familia.'));
       return partes.join('');
     }
-    if (!camaraEnLinea()) {
+    if (!enLinea(cam)) {
       partes.push(aviso('wifiOff', 'La cámara no está conectada',
         cam.conexion === 'desconectada'
           ? 'La PC que mira la cámara se apagó o perdió internet. Enciéndela y abre «Vigilar_Casa».'
@@ -549,7 +603,7 @@
     }
     // La PC no controla la cámara: la sirena no sonaría (las alertas al celular sí llegan)
     const tapo = cam.estado && typeof cam.estado.tapo === 'string' ? cam.estado.tapo : '';
-    if (camaraEnLinea() && tapo && tapo !== 'conectada' && cam.ajustes.sirena) {
+    if (enLinea(cam) && tapo && tapo !== 'conectada' && casa().ajustes.sirena) {
       partes.push(aviso('volumenX', 'La sirena no responde',
         `${esc(textoConexionDisp(tapo))}. Las alertas siguen llegando al celular. Más detalles en Ajustes de la cámara.`));
     }
@@ -566,7 +620,7 @@
         ${boton({ accion: 'guardar-foto-ahora', texto: 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' })}` : ''}
       ${boton({ accion: 'instantanea', tipo: 'suave', ic: 'imagen',
                 texto: cam.instantaneaPedida ? 'Pidiendo la foto…' : cam.instantaneaUrl ? 'Actualizar la foto' : 'Ver foto de ahora',
-                deshabilitado: !camaraEnLinea() || !!cam.instantaneaPedida })}
+                deshabilitado: !enLinea(cam) || !!cam.instantaneaPedida })}
     </section>`);
     const eventos = cam.historial.slice(0, 5);
     if (eventos.length) {
@@ -581,7 +635,7 @@
           <span class="fila-texto"><span class="fila-titulo">Familia</span><span class="fila-sub">${textoFamilia()}</span></span>
           ${icono('derecha', 'ic--20 fila-flecha')}
         </a>
-        ${filaDispositivo()}
+        ${filaDispositivo(cam)}
       </div></section>`);
     return partes.join('');
   }
@@ -625,6 +679,7 @@
 
   // El valor que se muestra: el pedido mientras la PC lo aplica (para que el interruptor no «rebote»), si no el real
   function valorDisp(clave) {
+    const cam = camVista();
     const p = cam.dispPendiente;
     if (p && p.ajuste === clave) return p.valor;
     return cam.dispositivo ? cam.dispositivo[clave] : undefined;
@@ -636,14 +691,15 @@
 
   // espera: cuánto se espera la respuesta. Cambiar de red tarda más: la cámara se desconecta y vuelve (~1-2 min).
   function pedirAjuste(ajuste, valor, id, espera) {
-    if (!cliente || !cliente.connected || !camaraEnLinea()) {
+    const cam = camVista();
+    if (!cliente || !cliente.connected || !enLinea(cam)) {
       nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
       render();
       return;
     }
     // Lo que se muestra mientras tanto (de un cambio de red, solo el nombre: la contraseña no se guarda)
     cam.dispPendiente = { id, ajuste, valor: ajuste === 'wifi_conectar' ? valor.ssid : valor };
-    cliente.publish(base() + 'camara/cmd', 'disp:' + JSON.stringify({ ajuste, valor, id }), { qos: 1 });
+    cliente.publish(temaDe(cam) + 'cmd', 'disp:' + JSON.stringify({ ajuste, valor, id }), { qos: 1 });
     setTimeout(() => {
       if (cam.dispPendiente && cam.dispPendiente.id === id) {
         cam.dispPendiente = null;
@@ -656,7 +712,8 @@
     render();
   }
 
-  function recibirDispositivo(d) {
+  function recibirDispositivo(d, c = casa()) {
+    const cam = c;
     cam.dispositivo = d && typeof d === 'object' ? d : null;
     const p = cam.dispPendiente;
     const u = cam.dispositivo && cam.dispositivo.ultimo;
@@ -671,7 +728,7 @@
       }
       cam.dispPendiente = null;
       if (u.ajuste === 'wifi_buscar') {
-        if (u.ok) hojaRedesWifi();
+        if (u.ok) { camId = cam.id; hojaRedesWifi(); }
         else nota(`No se pudo buscar redes: ${u.error || 'error de la cámara'}.`, 'error');
         return;
       }
@@ -687,15 +744,15 @@
     }
   }
 
-  function filaDispositivo() {
-    const d = cam.dispositivo;
+  function filaDispositivo(c = cam) {
+    const d = c.dispositivo;
     const mal = d && d.conexion && d.conexion !== 'conectada';
     const sub = !d ? 'Imagen, privacidad, WiFi y más'
       : mal ? textoConexionDisp(d.conexion)
       : d.privacidad ? 'Modo privacidad: no está vigilando'
       : `${d.modelo || 'Cámara'} · WiFi ${textoWifi(d.wifi).split(' ')[0].toLowerCase()}`;
     const alerta = mal || (d && (d.privacidad || d.probado === false));
-    return `<a class="fila" href="#dispositivo">
+    return `<a class="fila" href="#dispositivo" data-camara="${esc(c.id)}">
           <span class="fila-icono${alerta ? ' fila-icono--peligro' : ''}">${icono('camara')}</span>
           <span class="fila-texto"><span class="fila-titulo">Ajustes de la cámara</span><span class="fila-sub">${esc(sub)}</span></span>
           ${icono('derecha', 'ic--20 fila-flecha')}
@@ -713,15 +770,16 @@
 
   function apartadoCamara() {
     if (prefs.modo !== 'real') return '';
+    const cam = camVista();
     const d = cam.dispositivo;
     const partes = [`<section class="apartado" id="ajustesCamara">
         <span class="apartado-icono">${icono('camara')}</span>
         <div class="apartado-texto">
           <h2 class="apartado-titulo">Ajustes de la cámara</h2>
-          <p class="apartado-sub">${d ? esc(`${d.modelo || 'Cámara'} · ${textoConexionDisp(d.conexion)}`) : 'Imagen, privacidad, WiFi y más'}</p>
+          <p class="apartado-sub">${d ? esc(`${variasCamaras() ? nombreCamara(cam) + ' · ' : ''}${d.modelo || 'Cámara'} · ${textoConexionDisp(d.conexion)}`) : 'Imagen, privacidad, WiFi y más'}</p>
         </div>
-      </section>`];
-    if (!camaraEnLinea()) {
+      </section>`, selectorCamara()];
+    if (!enLinea(cam)) {
       partes.push(aviso('wifiOff', 'La PC de la cámara no está conectada', 'Estos ajustes se aplican desde la PC de tu casa: cuando vuelva, se pueden cambiar.'));
     }
     if (!d) {
@@ -740,7 +798,7 @@
       partes.push(aviso('info', 'Firmware sin probar',
         `La cámara tiene la versión ${esc(d.firmware || '?')}, que BloK todavía no ha probado: la sirena podría no funcionar. Avísale a quien te instaló BloK.`));
     }
-    const ocupado = !conectada || !camaraEnLinea() || !!cam.dispPendiente;
+    const ocupado = !conectada || !enLinea(cam) || !!cam.dispPendiente;
     const dis = ocupado ? ' disabled' : '';
     const pend = (clave) => (cam.dispPendiente && cam.dispPendiente.ajuste === clave ? 'Guardando…' : '');
     const vision = valorDisp('vision');
@@ -828,9 +886,10 @@
   }
 
   function vistaZona() {
+    const cam = camVista();
     const partes = [`<a class="volver" href="#dispositivo">${icono('derecha')}<span>Ajustes de la cámara</span></a>`];
     const guardada = zonaActiva(cam.ajustes.zona);
-    partes.push(titular('Zona de vigilancia', guardada
+    partes.push(titular(variasCamaras() ? `Zona de vigilancia · ${nombreCamara(cam)}` : 'Zona de vigilancia', guardada
       ? 'Ahora vigila solo la zona guardada. Toca la foto para marcar otra.'
       : 'Ahora vigila toda la imagen. Toca la foto para marcar las esquinas.'));
     if (prefs.modo !== 'real') {
@@ -855,7 +914,7 @@
     partes.push(`<p class="pie">${pts.length < 3
       ? `Marca al menos 3 esquinas (llevas ${pts.length}). Rodea el patio, la entrada o lo que quieras vigilar.`
       : `${pts.length} esquinas. BloK solo cuenta a quien tenga los pies dentro de la zona verde.`}</p>`);
-    const sinConexion = !camaraEnLinea();
+    const sinConexion = !enLinea(cam);
     partes.push(`<div class="acciones">
         ${boton({ accion: 'zona-guardar', texto: 'Guardar zona', tipo: 'fuerte', ic: 'check', deshabilitado: pts.length < 3 || sinConexion })}
         ${boton({ accion: 'zona-deshacer', texto: 'Quitar el último punto', tipo: 'suave', ic: 'x', deshabilitado: !pts.length })}
@@ -868,6 +927,7 @@
 
   // Un toque en la foto: una esquina más (en fracciones de la imagen, 0 a 1)
   function tocarZona(e, lienzo) {
+    const cam = camVista();
     if (!cam.zonaEdicion) return;
     const r = lienzo.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width;
@@ -884,10 +944,11 @@
   // activa = false: «Vigilar toda la imagen» borra la zona (antes guardaba las esquinas y, al volver, la zona se
   // veía marcada otra vez aunque ya no se usaba: lo reportó el usuario, 2026-12-02)
   function guardarZona(activa) {
+    const cam = camVista();
     const anterior = cam.ajustes.zona;
     const puntos = activa ? cam.zonaEdicion.puntos.map((p) => p.slice()) : [];
     cam.ajustes.zona = { activa, puntos };
-    if (!publicarAjustesCamara()) {
+    if (!publicarZona(cam)) {
       cam.ajustes.zona = anterior;
       nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
       return;
@@ -905,7 +966,7 @@
         red quedó. Si no vuelve, se fue a una red que esta PC no alcanza (otro router u otra casa). */
 
   function hojaRedesWifi() {
-    const d = cam.dispositivo || {};
+    const d = camVista().dispositivo || {};
     const redes = Array.isArray(d.redes) ? d.redes : [];
     const filas = redes.map((r) => `<button type="button" class="fila" data-accion="wifi-elegir" data-ssid="${esc(r.ssid)}" data-segura="${r.segura ? 1 : 0}">
           <span class="fila-icono">${icono('wifi')}</span>
@@ -922,7 +983,7 @@
   }
 
   function hojaClaveWifi(ssid, segura) {
-    const d = cam.dispositivo || {};
+    const d = camVista().dispositivo || {};
     const misma = ssid === d.red;
     abrirHoja(`Conectar a «${esc(ssid)}»`, `<form class="formulario" id="formWifi" data-ssid="${esc(ssid)}" data-segura="${segura ? 1 : 0}" novalidate>
       ${segura ? `<div class="campo">
@@ -943,7 +1004,10 @@
   }
 
   async function enviarWifi(ssid, clave) {
-    if (!cliente || !cliente.connected || !camaraEnLinea() || !cam.clave) {
+    // La contraseña va cifrada con la clave de la PC (camara/clave): la misma para todas las cámaras de la casa
+    const cam = camVista();
+    const clavePc = casa().clave;
+    if (!cliente || !cliente.connected || !enLinea(cam) || !clavePc) {
       nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
       return;
     }
@@ -952,7 +1016,7 @@
     if (clave) {
       try {
         const par = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
-        const pc = await crypto.subtle.importKey('raw', claveABytes(cam.clave), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+        const pc = await crypto.subtle.importKey('raw', claveABytes(clavePc), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
         const secreto = await crypto.subtle.deriveBits({ name: 'ECDH', public: pc }, par.privateKey, 256);
         const hkdf = await crypto.subtle.importKey('raw', secreto, 'HKDF', false, ['deriveKey']);
         const aes = await crypto.subtle.deriveKey(
@@ -994,9 +1058,12 @@
   /* ---------- Cámara de la casa: alertas, familia y teléfonos de emergencia ---------- */
 
   const conectadoAlServidor = () => prefs.modo === 'real' && !!(cliente && cliente.connected);
+  // La PC de la casa (la de la cámara 1, que atiende familia y avisos) · una cámara en particular
   const camaraEnLinea = () => conectadoAlServidor() && cam.conexion === 'en_linea';
-  // Una alerta pide atención si sigue activa y la PC avisó
-  const alertaActiva = () => !!(cam.alerta && cam.alerta.estado === 'activa' && cam.alerta.aviso);
+  const enLinea = (c) => conectadoAlServidor() && c.conexion === 'en_linea';
+  // Una alerta pide atención si sigue activa y la PC avisó (en esa cámara · en cualquiera)
+  const alertaDe = (c) => !!(c.alerta && c.alerta.estado === 'activa' && c.alerta.aviso);
+  const alertaActiva = () => camaras().some(alertaDe);
 
   function textoDe(datos) {
     return typeof datos === 'string' ? datos : new TextDecoder().decode(datos);
@@ -1021,18 +1088,19 @@
     return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
-  function textoCamara() {
+  function textoCamara(c = cam) {
     if (prefs.modo !== 'real') return 'Sin conectar';
     if (!conectadoAlServidor()) return 'Sin conexión';
-    if (cam.conexion !== 'en_linea') return cam.conexion ? 'Apagada' : 'Buscando…';
-    if (sirenaSonando()) return '¡Sirena sonando!';
-    if (alertaActiva()) return '¡Persona desconocida!';
-    if (cam.estado && cam.estado.senal === false) return 'Sin señal de la cámara';
-    if (sirenaCamara() === 'aviso') return 'Vio a alguien: esperando una cara de la familia';
-    if (sirenaCamara() === 'familia' || sirenaCamara() === 'silenciada') {
-      return cam.estado && cam.estado.reanuda ? 'En pausa: ya no hay nadie a la vista' : 'En pausa: familia a la vista';
+    if (c.conexion !== 'en_linea') return c.conexion ? 'Apagada' : 'Buscando…';
+    const s = sirenaCamara(c);
+    if (s === 'alarma') return '¡Sirena sonando!';
+    if (alertaDe(c)) return '¡Persona desconocida!';
+    if (c.estado && c.estado.senal === false) return 'Sin señal de la cámara';
+    if (s === 'aviso') return 'Vio a alguien: esperando una cara de la familia';
+    if (s === 'familia' || s === 'silenciada') {
+      return c.estado && c.estado.reanuda ? 'En pausa: ya no hay nadie a la vista' : 'En pausa: familia a la vista';
     }
-    return 'Vigilando' + (cam.estado && cam.estado.noche ? ' · de noche' : '');
+    return 'Vigilando' + (c.estado && c.estado.noche ? ' · de noche' : '');
   }
 
   function textoFamilia() {
@@ -1047,9 +1115,20 @@
     return n === 1 ? 'Persona desconocida' : `${n} personas desconocidas`;
   }
 
-  function recibirCamara(tema, datos) {
+  // id: la cámara (tapo = la 1, que trae también lo de la casa; tapo2… = las demás)
+  function recibirCamara(tema, datos, id = 'tapo') {
+    if (id === 'tapo' && tema === 'camaras') { // la lista de cámaras de la casa
+      recibirListaCamaras(jsonDe(datos));
+      render();
+      return;
+    }
+    if (id !== 'tapo') {
+      if (!/^tapo([2-9]|[1-9][0-9])$/.test(id)) return;
+      if (!otras[id]) otras[id] = camaraVacia(id); // llega antes que la lista: se guarda y aparece con ella
+    }
+    const cam = camDe(id);
     if (tema.startsWith('perfil-')) { // foto de alguien de la familia que otro teléfono compartió
-      recibirPerfil(tema.slice(7), datos);
+      if (id === 'tapo') recibirPerfil(tema.slice(7), datos);
       return;
     }
     const urgenteAntes = alertaActiva() || sirenaSonando();
@@ -1057,15 +1136,15 @@
     switch (tema) {
       case 'conexion': cam.conexion = textoDe(datos) || null; break;
       case 'estado': {
-        const antes = sirenaCamara();
+        const antes = sirenaCamara(cam);
         cam.estado = jsonDe(datos);
-        if (sirenaCamara() === 'aviso' && antes !== 'aviso') irAlAviso();
+        if (sirenaCamara(cam) === 'aviso' && antes !== 'aviso') irAlAviso(cam);
         break;
       }
       case 'alerta': {
         const a = jsonDe(datos);
         cam.alerta = a && typeof a.id === 'string' ? Object.assign({ nombres: [], personas: 1 }, a) : null;
-        if (cam.alerta) avisarCamara(cam.alerta);
+        if (cam.alerta) avisarCamara(cam.alerta, cam);
         break;
       }
       case 'foto':
@@ -1098,7 +1177,7 @@
       }
       case 'clave': cam.clave = textoDe(datos) || null; break;
       case 'avisos': cam.avisos = jsonDe(datos); resultadoPruebaAviso(); break;
-      case 'dispositivo': recibirDispositivo(jsonDe(datos)); break;
+      case 'dispositivo': recibirDispositivo(jsonDe(datos), cam); break;
       case 'ajustes': {
         const a = jsonDe(datos);
         if (a) cam.ajustes = { familiares: !!a.familiares, gracia_s: GRACIAS.includes(a.gracia_s) ? a.gracia_s : 10,
@@ -1114,12 +1193,15 @@
 
   // La cámara vio a alguien y espera una cara de la familia: con la app abierta, se va a esa pantalla, donde se
   // puede desactivar con Face ID antes de que suene (pedido del usuario)
-  function irAlAviso() {
-    const hasta = (cam.estado && cam.estado.hasta) || 0;
+  function irAlAviso(c = cam) {
+    const hasta = (c.estado && c.estado.hasta) || 0;
     if (!hasta || hasta * 1000 < Date.now()) return; // un aviso viejo que quedó guardado en el servidor
     if (document.visibilityState !== 'visible' || st.vista === 'escanear' || !$('#hoja').hidden) return;
     try { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); } catch (e) { /* sin vibración */ }
-    if (st.vista !== 'alerta') location.hash = '#alerta';
+    if (st.vista !== 'alerta') {
+      camId = c.id;
+      location.hash = '#alerta';
+    }
   }
 
   /*
@@ -1167,7 +1249,9 @@
         return;
       }
       // Con el nombre de quien usa este teléfono: queda en el historial quién la desactivó
-      cliente.publish(base() + 'camara/cmd', 'sirena:faceid:' + (prefs.quienSoy || ''), { qos: 1 });
+      // A la 1, que se lo pasa a las demás de la casa; si la 1 no está, a cada una
+      const destinos = enLinea(cam) ? [cam] : camaras().filter(enLinea);
+      (destinos.length ? destinos : [cam]).forEach((c) => cliente.publish(temaDe(c) + 'cmd', 'sirena:faceid:' + (prefs.quienSoy || ''), { qos: 1 }));
       try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* nada */ }
       nota('Listo: sirena y alertas desactivadas hasta que no quede nadie a la vista.');
     } catch (e) {
@@ -1207,22 +1291,23 @@
   }
 
   function botonFaceID() {
-    const s = sirenaCamara();
-    if (!camaraEnLinea() || !(s === 'aviso' || s === 'alarma' || alertaActiva())) return '';
+    const esperando = camaras().some((c) => enLinea(c) && ['aviso', 'alarma'].includes(sirenaCamara(c)));
+    if (!camaras().some(enLinea) || !(esperando || alertaActiva())) return '';
     return `<div class="acciones">${boton({ accion: 'faceid', texto: 'Soy yo: desactivar con Face ID', tipo: 'fuerte', ic: 'escanear' })}
       <p class="ayuda">Desactiva la sirena y las alertas hasta que no quede nadie a la vista.</p></div>`;
   }
 
   // Alerta nueva con la app abierta: vibra y la muestra (el aviso push lo manda la PC aparte)
-  function avisarCamara(a) {
+  function avisarCamara(a, c = cam) {
     if (a.estado !== 'activa' || !a.aviso || prefs.alertaAvisada === a.id) return;
     prefs.alertaAvisada = a.id;
     guardarPrefs();
     if (Date.now() / 1000 - a.t > 600) return; // una alerta vieja que quedó guardada en el servidor
     try { if (navigator.vibrate) navigator.vibrate([500, 200, 500, 200, 900]); } catch (e) { /* sin vibración */ }
     const ocupado = st.vista === 'escanear' || !$('#hoja').hidden;
+    if (st.vista !== 'alerta') camId = c.id;
     if (!ocupado && st.vista !== 'alerta') location.hash = '#alerta';
-    else if (st.vista !== 'alerta') nota('¡Persona desconocida en la cámara! Ve a Inicio → Cámara.', 'error');
+    else if (st.vista !== 'alerta') nota(`¡Persona desconocida en ${variasCamaras() ? '«' + nombreCamara(c) + '»' : 'la cámara'}! Ve a Inicio → Cámara.`, 'error');
   }
 
   function recibirContactos(texto) {
@@ -1261,8 +1346,9 @@
     Desconocido o sirena: la capa roja aparece con un fundido, latido rápido y golpe del centro (golpeAlarma) ·
     Apagada o sin señal: quieta. Al ser el mismo elemento entre un estado y otro, los colores se animan solos.
   */
-  function heroeCamara(enlace) {
-    const sir = sirenaCamara();
+  function heroeCamara(enlace, c = cam) {
+    const cam = c;
+    const sir = sirenaCamara(cam);
     let clase = '';
     let centro = 'camara';
     let titulo;
@@ -1280,12 +1366,12 @@
       centro = cam.conexion ? 'wifiOff' : 'camara';
       texto = cam.conexion ? 'La PC que mira la cámara no está conectada. Enciéndela y abre «Vigilar_Casa».'
         : 'Conectando con la PC de la casa…';
-    } else if (sirenaSonando()) {
+    } else if (sir === 'alarma') {
       clase = 'alarma';
       centro = 'volumen';
       titulo = '¡Sirena sonando!';
       texto = 'No reconoció a nadie de la familia.';
-    } else if (alertaActiva()) {
+    } else if (alertaDe(cam)) {
       clase = 'alarma';
       centro = 'escudoAlerta';
       titulo = tituloAlerta(cam.alerta);
@@ -1323,18 +1409,19 @@
     } else {
       clase = 'vigilando';
       titulo = 'Vigilando';
-      texto = sir && sir !== 'apagada' && cam.ajustes.sirena
+      texto = sir && sir !== 'apagada' && casa().ajustes.sirena
         ? `Si ve a alguien, pita y espera ${graciaSirena()} s a reconocer una cara de la familia.`
         : 'Te avisa si ve a alguien que no es de la familia.';
     }
     // Pastilla: de noche, que está en visión nocturna; si no, cuándo vio a alguien por última vez
-    const noche = !!(cam.estado && cam.estado.noche) && camaraEnLinea();
+    const noche = !!(cam.estado && cam.estado.noche) && enLinea(cam);
     const ultimoEv = cam.historial.find((ev) => ev.t);
-    const pastillaTexto = noche ? 'Visión nocturna' : ultimoEv ? `Último: ${cuando(ultimoEv.t)}` : (cam.estado && cam.estado.camara) || 'Cámara';
+    const pastillaTexto = noche ? 'Visión nocturna' : ultimoEv ? `Último: ${cuando(ultimoEv.t)}`
+      : variasCamaras() ? nombreCamara(cam) : (cam.estado && cam.estado.camara) || 'Cámara';
     const pastilla = `<span class="pastilla-vidrio">${icono(noche ? 'info' : ultimoEv ? 'reloj' : 'camara')}<span class="pastilla-texto">${esc(pastillaTexto)}</span></span>`;
-    const enLinea = camaraEnLinea();
+    const conectada = enLinea(cam);
     const acciones = clase === 'alarma' || clase === 'aviso' ? '' : `<div class="heroe-acciones">
-        <button type="button" class="accion" data-accion="ver-foto"${enLinea ? '' : ' disabled'}>
+        <button type="button" class="accion" data-accion="ver-foto" data-camara="${esc(cam.id)}"${conectada ? '' : ' disabled'}>
           <span class="accion-circulo">${icono('imagen')}</span><span>Foto de ahora</span></button>
         <a class="accion" href="#familia"><span class="accion-circulo">${icono('usuarios')}</span><span>Familia</span></a>
         <a class="accion" href="#historial"><span class="accion-circulo">${icono('historial')}</span><span>Historial</span></a>
@@ -1342,7 +1429,7 @@
     return `<section class="heroe heroe--camara${clase ? ' heroe--' + clase : ''}">
       <div class="heroe-arriba">
         ${pastilla}
-        <a class="circulo circulo--blanco" href="${alertaActiva() ? '#alerta' : enlace}" aria-label="${alertaActiva() ? 'Ver la alerta' : enlace === '#camara' ? 'Abrir la cámara' : 'Ver el historial'}">${icono('diagonal', 'ic--20')}</a>
+        <a class="circulo circulo--blanco" href="${alertaDe(cam) ? '#alerta' : enlace}" data-camara="${esc(cam.id)}" aria-label="${alertaDe(cam) ? 'Ver la alerta' : enlace === '#camara' ? 'Abrir la cámara' : 'Ver el historial'}">${icono('diagonal', 'ic--20')}</a>
       </div>
       <div class="radar" aria-hidden="true">
         <span class="radar-anillo"></span><span class="radar-anillo"></span><span class="radar-anillo"></span>
@@ -1388,8 +1475,9 @@
   }
 
   function pedirFoto() {
-    if (!camaraEnLinea() || cam.instantaneaPedida) return;
-    cliente.publish(base() + 'camara/cmd', 'instantanea', { qos: 1 });
+    const cam = camVista();
+    if (!enLinea(cam) || cam.instantaneaPedida) return;
+    cliente.publish(temaDe(cam) + 'cmd', 'instantanea', { qos: 1 });
     cam.instantaneaPedida = Date.now();
     setTimeout(() => {
       if (cam.instantaneaPedida && Date.now() - cam.instantaneaPedida >= 8000) {
@@ -1404,28 +1492,41 @@
   // Mientras suena la sirena de la Tapo: un botón rojo arriba de todo para callarla
   function botonApagarSirena() {
     if (!sirenaSonando()) return '';
-    return `<div class="acciones">${boton({ accion: 'apagar-sirena', texto: 'Apagar sirena', tipo: 'peligro', ic: 'volumenX', deshabilitado: !camaraEnLinea() })}
-      <p class="ayuda">La sirena de la cámara está sonando.</p></div>`;
+    const cuales = camaras().filter((c) => sirenaCamara(c) === 'alarma');
+    const texto = variasCamaras() ? `La sirena de «${esc(cuales.map(nombreCamara).join('» y «'))}» está sonando.` : 'La sirena de la cámara está sonando.';
+    return `<div class="acciones">${boton({ accion: 'apagar-sirena', texto: 'Apagar sirena', tipo: 'peligro', ic: 'volumenX', deshabilitado: !cuales.some(enLinea) })}
+      <p class="ayuda">${texto}</p></div>`;
+  }
+
+  // La cámara de la pantalla Alerta: la que se está viendo, si tiene algo urgente; si no, la urgente más nueva
+  function camAlerta() {
+    const urgente = (c) => alertaDe(c) || ['alarma', 'aviso'].includes(sirenaCamara(c));
+    const vista = camVista();
+    if (urgente(vista)) return vista;
+    const urgentes = camaras().filter(urgente).sort((a, b) => ((b.alerta && b.alerta.t) || 0) - ((a.alerta && a.alerta.t) || 0));
+    return urgentes[0] || vista;
   }
 
   function vistaAlerta() {
+    const cam = camAlerta();
     const a = cam.alerta;
+    const cual = variasCamaras() ? nombreCamara(cam) : '';
     const partes = [volverInicio(), botonApagarSirena()];
     // Reconoció a la familia o se desactivó con Face ID: en pausa hasta que no quede nadie a la vista. También si
     // queda guardada una alerta ya cerrada: antes, al reconocerte, la pantalla mostraba esa alerta vieja
-    if (!(a && a.estado === 'activa') && (sirenaCamara() === 'familia' || sirenaCamara() === 'silenciada')) {
+    if (!(a && a.estado === 'activa') && (sirenaCamara(cam) === 'familia' || sirenaCamara(cam) === 'silenciada')) {
       const quien = cam.estado && typeof cam.estado.quien === 'string' ? cam.estado.quien : '';
-      partes.push(titular(quien ? `Te reconoció: ${esc(quien)}` : 'En pausa', sirenaCamara() === 'familia'
-        ? `Las alertas vuelven tras ${textoTiempo(cam.ajustes.pausa_s)} sin nadie a la vista`
+      partes.push(titular(quien ? `Te reconoció: ${esc(quien)}` : 'En pausa', sirenaCamara(cam) === 'familia'
+        ? `Las alertas vuelven tras ${textoTiempo(casa().ajustes.pausa_s)} sin nadie a la vista`
         : 'Las alertas vuelven cuando no quede nadie a la vista'));
-      partes.push(`<div class="principal">${heroeCamara('#camara')}</div>`);
+      partes.push(`<div class="principal">${heroeCamara('#camara', cam)}</div>`);
       return partes.join('');
     }
     // Vio a alguien y espera una cara de la familia (todavía sin alerta): cuenta regresiva y Face ID
-    if (sirenaCamara() === 'aviso' && !alertaActiva()) {
+    if (sirenaCamara(cam) === 'aviso' && !alertaDe(cam)) {
       // El botón va arriba, antes del radar: hay pocos segundos y tiene que verse sin bajar
-      partes.push(titular('¿Eres tú?', 'La cámara vio a alguien'));
-      partes.push(`<div class="principal">${botonFaceID()}${heroeCamara('#camara')}</div>`);
+      partes.push(titular('¿Eres tú?', cual ? `«${esc(cual)}» vio a alguien` : 'La cámara vio a alguien'));
+      partes.push(`<div class="principal">${botonFaceID()}${heroeCamara('#camara', cam)}</div>`);
       partes.push(botonesEmergencia());
       return partes.join('');
     }
@@ -1448,7 +1549,7 @@
       vista: 'Alguien de la familia ya revisó esta alerta.',
       familia: `La cámara lo reconoció${a.via === 'ropa' ? ' por la ropa' : ''}: no hay peligro.`,
     };
-    partes.push(titular(tituloAlerta(a), cuando(a.t)));
+    partes.push(titular(tituloAlerta(a), (cual ? esc(cual) + ' · ' : '') + cuando(a.t)));
     partes.push(`<section class="alerta-cabeza alerta-cabeza--${esc(a.estado)}">
       <span class="alerta-icono">${icono(a.estado === 'familia' ? 'escudoCheck' : 'escudoAlerta', 'ic--20')}</span>
       <p class="alerta-texto">${textos[a.estado] || textos.activa}</p>
@@ -1461,7 +1562,7 @@
     if (a.estado !== 'familia') partes.push(botonesEmergencia());
     const mas = [];
     if (a.estado === 'activa') mas.push(boton({ accion: 'alerta-vista', texto: 'Ya lo revisé, todo bien', tipo: 'suave', ic: 'check' }));
-    mas.push(`<a class="enlace" href="#camara">Ver la cámara ${icono('derecha', 'ic--20')}</a>`);
+    mas.push(`<a class="enlace" href="#camara" data-camara="${esc(cam.id)}">Ver la cámara ${icono('derecha', 'ic--20')}</a>`);
     partes.push(`<section class="grupo">${mas.join('')}</section>`);
     return partes.join('');
   }
@@ -2101,6 +2202,14 @@
     return false;
   }
 
+  // La zona es de cada cámara: la de la 1 va en camara/ajustes (con lo de la casa), las demás en lo suyo
+  function publicarZona(c) {
+    if (c.id === 'tapo') return publicarAjustesCamara();
+    if (!cliente || !cliente.connected) return false;
+    cliente.publish(temaDe(c) + 'ajustes', JSON.stringify({ zona: c.ajustes.zona }), { qos: 1, retain: true });
+    return true;
+  }
+
   function seccionEmergencias() {
     const c = prefs.contactos;
     return `<section class="grupo">
@@ -2311,7 +2420,7 @@
 
   function vistaHistorial() {
     const h = todosLosEventos();
-    const cabeza = titular('Historial', 'Lo que ha visto tu cámara');
+    const cabeza = titular('Historial', variasCamaras() ? 'Lo que han visto tus cámaras' : 'Lo que ha visto tu cámara');
     if (!h.length) {
       return cabeza + vacio('historial', 'Todavía no hay eventos',
         'Cuando la cámara vea a alguien desconocido o llegue alguien de la familia, va a aparecer aquí.');
@@ -2331,7 +2440,7 @@
     return cabeza + grupos.map((g) => `<section class="grupo">
         <h2 class="rotulo-seccion">${esc(g.dia)}</h2>
         <div class="lista">${g.eventos.map((ev) => filaEvento(ev, false)).join('')}</div>
-      </section>`).join('') + '<p class="pie">La cámara guarda sus últimos 30 eventos.</p>';
+      </section>`).join('') + `<p class="pie">${variasCamaras() ? 'Cada cámara guarda sus últimos 30 eventos.' : 'La cámara guarda sus últimos 30 eventos.'}</p>`;
   }
 
   function vistaAjustes() {
@@ -2730,7 +2839,7 @@
     st.vista = nueva;
     // Al entrar a «Zona de vigilancia»: se parte de la zona guardada y se pide una foto nueva para marcarla encima
     if (cambio && nueva === 'zona') {
-      cam.zonaEdicion = null;
+      camVista().zonaEdicion = null;
       setTimeout(pedirFoto, 0);
     }
     const ir = st.irA;
@@ -2756,6 +2865,9 @@
       tocarZona(e, lienzo);
       return;
     }
+    // Lo que abre una cámara en particular (tarjeta de Inicio, «Ajustes de la cámara»…): esa queda como la vista
+    const deCamara = e.target.closest('[data-camara]');
+    if (deCamara && camDe(deCamara.dataset.camara)) camId = deCamara.dataset.camara;
     const el = e.target.closest('[data-accion]');
     if (!el || el.disabled) return;
 
@@ -2812,28 +2924,34 @@
         break;
       case 'apagar-sirena':
         if (cliente && cliente.connected) {
-          cliente.publish(base() + 'camara/cmd', 'sirena:apagar', { qos: 1 });
+          // A las que suenan (cada PC calla también a las demás de la casa)
+          const suenan = camaras().filter((c) => sirenaCamara(c) === 'alarma');
+          (suenan.length ? suenan : [cam]).forEach((c) => cliente.publish(temaDe(c) + 'cmd', 'sirena:apagar', { qos: 1 }));
           nota('Apagando la sirena…');
         } else {
           nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
         }
         break;
-      case 'alerta-vista':
-        if (cam.alerta && cliente && cliente.connected) {
-          cliente.publish(base() + 'camara/cmd', 'vista:' + cam.alerta.id, { qos: 1 });
+      case 'alerta-vista': {
+        const c = camAlerta();
+        if (c.alerta && cliente && cliente.connected) {
+          cliente.publish(temaDe(c) + 'cmd', 'vista:' + c.alerta.id, { qos: 1 });
           nota('Listo: la alerta queda como revisada para toda la familia.');
         } else {
           nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
         }
         break;
+      }
       case 'instantanea':
         pedirFoto();
         break;
-      case 'guardar-foto-alerta':
-        guardarFoto(cam.fotoBlob, nombreFoto('alerta', cam.alerta && cam.alerta.t));
+      case 'guardar-foto-alerta': {
+        const c = camAlerta();
+        guardarFoto(c.fotoBlob, nombreFoto('alerta', c.alerta && c.alerta.t));
         break;
+      }
       case 'guardar-foto-ahora':
-        guardarFoto(cam.instantaneaBlob, nombreFoto('camara'));
+        guardarFoto(camVista().instantaneaBlob, nombreFoto('camara'));
         break;
       case 'ver-foto': // desde la tarjeta de Inicio: abre la cámara y pide la foto
         if (location.hash !== '#camara') location.hash = '#camara';
@@ -2858,14 +2976,16 @@
         cerrarHoja(true);
         enviarAjusteCamara('wifi_buscar', true);
         break;
-      case 'zona-guardar':
-        if (cam.zonaEdicion && cam.zonaEdicion.puntos.length >= 3) guardarZona(true);
+      case 'zona-guardar': {
+        const z = camVista().zonaEdicion;
+        if (z && z.puntos.length >= 3) guardarZona(true);
         break;
+      }
       case 'zona-quitar':
         guardarZona(false);
         break;
       case 'zona-deshacer':
-        if (cam.zonaEdicion) cam.zonaEdicion.puntos.pop();
+        if (camVista().zonaEdicion) camVista().zonaEdicion.puntos.pop();
         render();
         break;
       case 'wifi-elegir':
@@ -3169,6 +3289,11 @@
   });
 
   document.addEventListener('change', async (e) => {
+    if (e.target.name === 'camara') { // el selector de cámara (paquete de 2 o más)
+      if (camDe(e.target.value)) camId = e.target.value;
+      render();
+      return;
+    }
     if (e.target.id === 'swFaceIdCuenta' && cuentas) {
       if (e.target.checked) {
         try {
@@ -3312,7 +3437,7 @@
         desconectar();
         Object.assign(prefs, { modo: 'demo', codigo: '', clave: '' });
         guardarPrefs();
-        cam = camaraVacia();
+        vaciarCamaras();
         conectar();
         render();
       },
