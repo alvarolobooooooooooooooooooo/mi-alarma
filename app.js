@@ -642,7 +642,8 @@
 
   /* ---------- Ajustes de la cámara (sin la app Tapo) ----------
      La PC de la casa los aplica directo en la cámara (sirena.py) y publica su estado retenido en camara/dispositivo:
-     {conexion, modelo, firmware, probado, privacidad, vision, voltear, led, personas, wifi, sd, actualizar, ultimo}.
+     {conexion, modelo, firmware, probado, privacidad, vision, voltear, led, personas, wifi, sd, actualizar, volumen,
+     ultimo}.
      Cada cambio va como 'disp:{"ajuste", "valor", "id"}' a camara/cmd; la PC contesta con ultimo = {id, ok, error}. */
 
   const TEXTO_CONEXION_DISP = {
@@ -738,8 +739,13 @@
         else nota(`Listo: la cámara está en «${u.red}».`);
         return;
       }
+      if (u.ajuste === 'probar_voz') {
+        if (!u.ok) nota(`No se pudo probar el sonido: ${u.error || 'error de la cámara'}.`, 'error');
+        return;
+      }
       if (!u.ok) nota(`No se pudo cambiar: ${u.error || 'error de la cámara'}.`, 'error');
       else if (u.ajuste === 'reiniciar') nota('Reiniciando la cámara: vuelve en un minuto.');
+      else if (u.ajuste === 'volumen') nota('Listo: toca «Probar el sonido» para oír cómo quedó.');
       else nota('Listo, guardado en la cámara.');
     }
   }
@@ -767,6 +773,13 @@
     { valor: 'on', texto: 'Noche', ayuda: 'Siempre en blanco y negro con luz infrarroja, aunque sea de día.' },
     { valor: 'off', texto: 'Color', ayuda: 'Siempre a color: de noche casi no se ve.' },
   ];
+  // Volumen de la bocina de la cámara, 0-100 (pedido del usuario, 2026-12-05: la voz de la alarma se oía bajita). Si la
+  // cámara tiene otro valor (puesto en la app Tapo), se marca el más cercano
+  const VOLUMENES = [
+    { valor: 25, texto: 'Bajo' }, { valor: 50, texto: 'Medio' }, { valor: 75, texto: 'Alto' }, { valor: 100, texto: 'Máximo' },
+  ];
+  const volumenCercano = (v) => (typeof v === 'number'
+    ? VOLUMENES.reduce((a, o) => (Math.abs(o.valor - v) < Math.abs(a.valor - v) ? o : a)).valor : undefined);
 
   function apartadoCamara() {
     if (prefs.modo !== 'real') return '';
@@ -831,6 +844,23 @@
           ${interruptor('swLed', 'power', 'Luz de la cámara', 'El foquito de estado: apágalo para que no se note.', 'led')}
         </div>
       </section>`);
+    if (typeof d.volumen === 'number') { // (una PC de antes no lo manda: sin la sección)
+      const vol = valorDisp('volumen');
+      const probando = cam.dispPendiente && cam.dispPendiente.ajuste === 'probar_voz';
+      partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">Sonido</h2>
+        <div class="lista">
+          <div class="fila fila--columna">
+            <span class="fila-texto"><span class="fila-titulo">Volumen de la bocina</span><span class="fila-sub">${pend('volumen') || `${vol} %: la sirena, la voz de la alarma y el saludo.`}</span></span>
+            ${segmentos('volumen', VOLUMENES, volumenCercano(vol), dis, 'Volumen de la bocina')}
+          </div>
+          <button type="button" class="fila" data-accion="probar-voz"${dis}>
+            <span class="fila-icono">${icono('volumen')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Probar el sonido</span><span class="fila-sub">${probando ? 'Sonando en la cámara…' : 'La cámara dice una vez el aviso de la alarma, sin la sirena.'}</span></span>
+          </button>
+        </div>
+      </section>`);
+    }
     partes.push(`<section class="grupo">
         <h2 class="rotulo-seccion">Privacidad</h2>
         <div class="lista">
@@ -2976,6 +3006,9 @@
         cerrarHoja(true);
         enviarAjusteCamara('wifi_buscar', true);
         break;
+      case 'probar-voz': // la voz dura ~8 s y la cámara tarda en abrir la bocina: se espera más que otros ajustes
+        pedirAjuste('probar_voz', true, idSesion(), 40000);
+        break;
       case 'zona-guardar': {
         const z = camVista().zonaEdicion;
         if (z && z.puntos.length >= 3) guardarZona(true);
@@ -3350,6 +3383,10 @@
     }
     if (e.target.name === 'vision') {
       enviarAjusteCamara('vision', e.target.value);
+      return;
+    }
+    if (e.target.name === 'volumen') {
+      enviarAjusteCamara('volumen', Number(e.target.value));
       return;
     }
 
