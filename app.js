@@ -139,6 +139,9 @@
   // La sirena de la Tapo, si la PC la maneja: lista · aviso · alarma · familia · silenciada · apagada
   const sirenaCamara = (c = cam) => (c.estado && typeof c.estado.sirena === 'string' ? c.estado.sirena : null);
   const sirenaSonando = () => camaras().some((c) => sirenaCamara(c) === 'alarma'); // en cualquier cámara
+  // Los ajustes de la sirena son de la casa: se muestran si CUALQUIER cámara la maneja. Antes se miraba solo la 1, y
+  // con la C100 (cámara 1) sin señal desaparecieron los tiempos y los interruptores (lo vio el usuario, 2026-12-06)
+  const haySirena = () => camaras().some((c) => sirenaCamara(c) !== null);
   // Segundos que la sirena espera una cara de la familia (los publica la PC; 5 desde 2026-12-01)
   const graciaSirena = () => (cam.estado && typeof cam.estado.gracia === 'number' ? Math.round(cam.estado.gracia) : cam.ajustes.gracia_s);
   // Los tiempos de la sirena que se eligen en Ajustes (la PC los usa al momento)
@@ -2484,7 +2487,7 @@
             <span class="fila-texto"><span class="fila-titulo">Avisos de la cámara</span><span class="fila-sub">${prefs.avisosCamara ? 'Te llegan aunque la app esté cerrada' : 'Para enterarte si ve a un desconocido'}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swAvisosCamara"${prefs.avisosCamara ? ' checked' : ''}${deshabilitado}>
           </label>
-          ${sirenaCamara() !== null ? `<label class="fila" for="swSirenaCamara">
+          ${haySirena() ? `<label class="fila" for="swSirenaCamara">
             <span class="fila-icono${sirenaSonando() ? ' fila-icono--peligro' : ''}">${icono('volumen')}</span>
             <span class="fila-texto"><span class="fila-titulo">Sirena de la cámara</span><span class="fila-sub">${textoSirena()}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swSirenaCamara"${cam.ajustes.sirena ? ' checked' : ''}${deshabilitado}>
@@ -2508,7 +2511,7 @@
         </div>
         ${prefs.avisosCamara ? boton({ accion: 'aviso-prueba-camara', texto: pruebaAviso ? 'Mandando el aviso de prueba…' : 'Mandarme un aviso de prueba', tipo: 'suave', ic: 'campana', deshabilitado: !camaraEnLinea() || !!pruebaAviso }) : ''}
         <p class="ayuda-lista">${ayuda}</p>
-      </section>${sirenaCamara() !== null ? seccionTiempos(deshabilitado) : ''}`;
+      </section>${haySirena() ? seccionTiempos(deshabilitado) : ''}`;
   }
 
   // Pocas opciones en una fila, como el selector de iOS: la elegida lleva una pastilla que se desliza hasta ella
