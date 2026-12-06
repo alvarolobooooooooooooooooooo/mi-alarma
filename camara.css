@@ -346,6 +346,33 @@ a.fila { color: inherit; text-decoration: none; }
   gap: var(--e-3);
 }
 
+/* Muestras de una cara con la cámara de seguridad: su imagen (16:9) y dónde vio la cara */
+.muestras-marco {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--c-32);
+  background: var(--negro);
+  display: grid;
+  place-items: center;
+}
+.muestras-imagen { width: 100%; height: 100%; object-fit: cover; }
+.muestras-espera { color: rgba(255, 255, 255, .7); font-size: var(--t-14, 14px); }
+.muestras-cara {
+  position: absolute;
+  border: 3px solid rgba(255, 255, 255, .85);
+  border-radius: 12px;
+  transition: border-color 250ms var(--ease-out);
+}
+.muestras-cara--bien { border-color: var(--verde); }
+.muestras-foto {
+  display: block;
+  width: min(60%, 220px);
+  margin: 0 auto;
+  border-radius: var(--c-32);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .progreso-barra, .escaner-ovalo, .fila-boton { transition: none; }
+  .progreso-barra, .escaner-ovalo, .fila-boton, .muestras-cara { transition: none; }
 }

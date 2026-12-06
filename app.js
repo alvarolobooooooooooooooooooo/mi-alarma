@@ -20,7 +20,7 @@
   const CLAVE_PREFS = 'mi-alarma:prefs';
   const VISTAS = ['inicio', 'historial', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
-  const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'perfil', 'dispositivo', 'zona'];
+  const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'muestras', 'perfil', 'dispositivo', 'zona'];
 
   const $ = (s) => document.querySelector(s);
   // Cuentas (cuentas.js): solo en Firebase Hosting; en GitHub Pages la app sigue con código y contraseña a mano
@@ -1836,12 +1836,12 @@
         <div class="explica">
           <span class="explica-icono">${icono('info', 'ic--20')}</span>
           <div class="explica-cuerpo">
-            <p class="explica-titulo">¿Para qué escanear otra vez?</p>
-            <p class="explica-texto">Cada escaneo <strong>suma</strong> muestras nuevas a las que ya tiene; no borra nada. Conviene si la cámara a veces no lo reconoce, si cambió su aspecto (lentes, barba, corte de pelo, gorra) o para que lo reconozca desde otros ángulos y con otra luz.</p>
+            <p class="explica-titulo">Mejor con la cámara</p>
+            <p class="explica-texto">Las muestras tomadas con <strong>la misma cámara</strong> se parecen a lo que ella ve todos los días (su lente, su luz, su distancia): así lo reconoce mejor y no lo confunde con otra persona. Cada vez <strong>suma</strong> muestras; no borra nada. Hazlo también de noche, para que lo reconozca con la luz infrarroja.</p>
           </div>
         </div>
-        <button type="button" class="boton boton--suave" data-accion="escanear-otra-vez" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('escanear', 'ic--20')}<span>Escanear otra vez</span></button>
-        ${noche ? '' : '<p class="ayuda-lista">Para la noche: regístralo con la Tapo a oscuras desde la PC (Menu.bat → Registrar una cara → Tapo → Añadir). Con el celular no se puede, porque de noche la cámara ve con infrarrojo.</p>'}
+        <button type="button" class="boton boton--fuerte" data-accion="muestras-camara" data-id="${esc(p.id)}" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('camara', 'ic--20')}<span>Tomar muestras con la cámara</span></button>
+        <button type="button" class="boton boton--suave" data-accion="escanear-otra-vez" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('escanear', 'ic--20')}<span>Escanear con el celular</span></button>
       </section>`;
   }
 
@@ -2029,6 +2029,7 @@
   }
 
   function recibirRegistro(r) {
+    if (r && r.fuente === 'camara') { recibirMuestras(r); return; }
     if (!r || r.sesion !== escaner.sesion || !escaneando()) return;
     clearTimeout(escaner.timer);
     escaner.n = r.n || 0;
@@ -2080,6 +2081,164 @@
     }
     if (escaneando()) escaner.estado = 'cancelado';
     cerrarCamaraCelular();
+  }
+
+  /* ---------- Muestras de una cara con la cámara de seguridad ----------
+     Pedido del usuario (2026-12-06): las del celular se parecen poco a lo que ve la cámara y la confundía con otras
+     personas. La PC de la casa toma las muestras del video de la cámara elegida (camara.CapturaCamara), manda el
+     avance por «registro» (como el escaneo) y al final la cara que tomó: se guarda solo si aquí se confirma. */
+  const muestrasCam = { sesion: '', camId: 'tapo', id: '', nombre: '', estado: '', codigo: '', n: 0, total: 30,
+    cara: null, foto: '', error: '', timer: null, fotos: null };
+  const TEXTOS_MUESTRAS = {
+    empezo: 'Párate frente a la cámara, a 1 o 2 metros, y mírala.',
+    sin_cara: 'La cámara no ve una cara: párate de frente, a 1 o 2 metros, con la cara despejada.',
+    varias: 'Hay más de una persona cerca de la cámara: que solo esté quien se registra.',
+    lejos: 'Acércate más a la cámara: a 1 o 2 metros.',
+    gira: 'Bien. Mueve la cabeza despacio: a un lado, al otro, arriba y abajo.',
+    muestra: 'Bien. Mueve la cabeza despacio: a un lado, al otro, arriba y abajo.',
+    otra_persona: 'Esa cara no se parece a las anteriores: que solo se registre una persona.',
+  };
+  const tomandoMuestras = () => ['esperando_pc', 'capturando', 'revisar', 'guardando'].includes(muestrasCam.estado);
+
+  function elegirCamaraMuestras(id, nombre) {
+    if (!variasCamaras()) { empezarMuestras(id, nombre, 'tapo'); return; }
+    abrirHoja('¿Con qué cámara?', `<div class="formulario">
+      <p class="hoja-texto">Elige la que ve a ${esc(nombre)} de frente y de cerca, por donde entra a la casa.</p>
+      <div class="lista">${camaras().map((c) => `<button type="button" class="fila" data-accion="muestras-elegir" data-camara="${esc(c.id)}" data-id="${esc(id)}" data-nombre="${esc(nombre)}"${enLinea(c) ? '' : ' disabled'}>
+          <span class="fila-icono">${icono('camara')}</span>
+          <span class="fila-texto"><span class="fila-titulo">${esc(nombreCamara(c))}</span><span class="fila-sub">${enLinea(c) ? 'En línea' : 'Sin conexión'}</span></span>
+          ${icono('derecha', 'ic--20 fila-flecha')}
+        </button>`).join('')}</div>
+    </div>`);
+  }
+
+  function ordenMuestras(accion) {
+    const c = camDe(muestrasCam.camId) || cam;
+    cliente.publish(temaDe(c) + 'cmd', 'caras:' + JSON.stringify({ accion, sesion: muestrasCam.sesion, id: muestrasCam.id, nombre: muestrasCam.nombre }), { qos: 1 });
+  }
+
+  function empezarMuestras(id, nombre, camId) {
+    const c = camDe(camId);
+    if (!cliente || !cliente.connected || !c || !enLinea(c)) {
+      nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
+      return;
+    }
+    cerrarHoja(true);
+    Object.assign(muestrasCam, { sesion: idSesion(), camId, id, nombre, estado: 'esperando_pc', codigo: 'empezo', n: 0,
+      total: 30, cara: null, foto: '', error: '' });
+    ordenMuestras('empezar');
+    esperarMuestras(15000, 'La cámara no respondió. Revisa que la PC esté vigilando e inténtalo otra vez.');
+    // La foto de la cámara, a cada rato, para que la persona vea cómo se está viendo
+    clearInterval(muestrasCam.fotos);
+    muestrasCam.fotos = setInterval(() => {
+      const cc = camDe(muestrasCam.camId);
+      if (!['esperando_pc', 'capturando'].includes(muestrasCam.estado)) { clearInterval(muestrasCam.fotos); return; }
+      if (cc && !cc.instantaneaPedida && cliente && cliente.connected) {
+        cliente.publish(temaDe(cc) + 'cmd', 'instantanea', { qos: 1 });
+        cc.instantaneaPedida = Date.now();
+        setTimeout(() => { if (cc.instantaneaPedida && Date.now() - cc.instantaneaPedida >= 5000) cc.instantaneaPedida = 0; }, 5000);
+      }
+    }, 1200);
+    if (location.hash !== '#muestras') location.hash = '#muestras';
+    else render();
+  }
+
+  function esperarMuestras(ms, error) {
+    clearTimeout(muestrasCam.timer);
+    muestrasCam.timer = setTimeout(() => {
+      if (!tomandoMuestras()) return;
+      muestrasCam.estado = 'error';
+      muestrasCam.error = error;
+      clearInterval(muestrasCam.fotos);
+      render();
+    }, ms);
+  }
+
+  function recibirMuestras(r) {
+    if (!r || r.sesion !== muestrasCam.sesion || !tomandoMuestras()) return;
+    clearTimeout(muestrasCam.timer);
+    muestrasCam.n = r.n || 0;
+    muestrasCam.total = r.total || muestrasCam.total;
+    if (r.estado === 'capturando') {
+      muestrasCam.estado = 'capturando';
+      muestrasCam.codigo = r.codigo || muestrasCam.codigo;
+      muestrasCam.cara = Array.isArray(r.cara) && r.cara.length === 4 ? r.cara.map(Number) : null;
+      if (r.codigo === 'muestra') { try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) { /* nada */ } }
+      esperarMuestras(20000, 'Se perdió la conexión con la cámara mientras tomaba las muestras.');
+    } else if (r.estado === 'revisar') {
+      muestrasCam.estado = 'revisar';
+      muestrasCam.foto = typeof r.foto === 'string' && /^[A-Za-z0-9+/=]+$/.test(r.foto) ? r.foto : '';
+      clearInterval(muestrasCam.fotos);
+    } else if (r.estado === 'listo') {
+      muestrasCam.estado = 'listo';
+      try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* sin vibración */ }
+    } else if (r.estado === 'cancelado' || r.estado === 'error') {
+      muestrasCam.estado = 'cancelado';
+      muestrasCam.error = r.codigo === 'tiempo' ? 'En 2 minutos no se juntaron suficientes muestras. Acércate más a la cámara, de frente, y que no haya nadie más cerca.'
+        : r.codigo === 'sin_respuesta' ? 'No se confirmó a tiempo: no se guardó nada.'
+        : r.codigo === 'persona' ? 'La PC no encontró a esa persona en la familia.'
+        : 'No se guardó nada.';
+      clearInterval(muestrasCam.fotos);
+    }
+    render();
+  }
+
+  function cancelarMuestras() {
+    if (tomandoMuestras() && cliente && cliente.connected) ordenMuestras('cancelar');
+    if (tomandoMuestras()) { muestrasCam.estado = 'cancelado'; muestrasCam.error = 'No se guardó nada.'; }
+    clearTimeout(muestrasCam.timer);
+    clearInterval(muestrasCam.fotos);
+  }
+
+  function vistaMuestras() {
+    const m = muestrasCam;
+    const c = camDe(m.camId) || cam;
+    const partes = [`<a class="volver" href="${m.id ? `#perfil=${encodeURIComponent(m.id)}` : '#familia'}">${icono('derecha')}<span>${m.id ? esc(m.nombre) : 'Familia'}</span></a>`];
+    if (m.estado === 'listo') {
+      partes.push(titular('Listo', `${m.n} muestras de la cámara para ${esc(m.nombre)}`));
+      partes.push(vacio('escudoCheck', 'Ahora lo reconoce mejor',
+        'Las muestras son de la misma cámara que vigila. Hazlo también de noche, cuando esté oscuro, para que lo reconozca con la luz infrarroja.'));
+      partes.push(`<div class="acciones"><a class="enlace" href="#perfil=${encodeURIComponent(m.id)}">Volver a su perfil ${icono('derecha', 'ic--20')}</a></div>`);
+      return partes.join('');
+    }
+    if (m.estado === 'revisar' || m.estado === 'guardando') {
+      partes.push(titular(`¿Es ${m.nombre}?`, `La cámara juntó ${m.n} muestras de esta cara`)); // (titular escapa el título)
+      partes.push(`<section class="escaner">
+        ${m.foto ? `<img class="muestras-foto" src="data:image/jpeg;base64,${m.foto}" alt="La cara que tomó la cámara">` : ''}
+        <p class="hoja-texto">Guárdalas solo si es ${esc(m.nombre)}: desde ahora la cámara la va a tratar como de la familia.</p>
+        <div class="escaner-botones">
+          ${boton({ accion: 'muestras-guardar', texto: m.estado === 'guardando' ? 'Guardando…' : `Sí, es ${esc(m.nombre)}: guardar`, tipo: 'fuerte', ic: 'check', deshabilitado: m.estado === 'guardando' })}
+          <button type="button" class="enlace" data-accion="muestras-descartar">No es: descartar</button>
+        </div>
+      </section>`);
+      return partes.join('');
+    }
+    if (!tomandoMuestras()) {
+      partes.push(titular('Muestras con la cámara', ''));
+      partes.push(vacio('camara', 'No se tomaron las muestras', esc(m.error || 'No se guardó nada.')));
+      if (m.id) {
+        partes.push(`<div class="acciones"><button type="button" class="boton boton--fuerte" data-accion="muestras-camara" data-id="${esc(m.id)}" data-nombre="${esc(m.nombre)}"><span>Intentar otra vez</span><span class="boton-circulo">${icono('camara', 'ic--20')}</span></button></div>`);
+      }
+      return partes.join('');
+    }
+    const texto = m.estado === 'esperando_pc' ? 'Conectando con la cámara…' : TEXTOS_MUESTRAS[m.codigo] || TEXTOS_MUESTRAS.empezo;
+    const caja = m.cara ? `<span class="muestras-cara${m.codigo === 'muestra' || m.codigo === 'gira' ? ' muestras-cara--bien' : ''}" style="left:${(m.cara[0] * 100).toFixed(1)}%;top:${(m.cara[1] * 100).toFixed(1)}%;width:${(m.cara[2] * 100).toFixed(1)}%;height:${(m.cara[3] * 100).toFixed(1)}%" aria-hidden="true"></span>` : '';
+    partes.push(titular(`Muestras de ${m.nombre}`, `${variasCamaras() ? `Con «${esc(nombreCamara(c))}». ` : ''}A 1 o 2 metros, de frente, solo esa persona cerca`));
+    partes.push(`<section class="escaner">
+      <p class="escaner-texto" role="status">${esc(texto)}<span class="escaner-cuenta">${m.n} de ${m.total}</span></p>
+      <div class="progreso" role="progressbar" aria-label="Muestras de la cara" aria-valuemin="0" aria-valuemax="${m.total}" aria-valuenow="${m.n}">
+        <span class="progreso-barra" style="width: ${Math.round((100 * m.n) / m.total)}%"></span>
+      </div>
+      <div class="muestras-marco">
+        ${c.instantaneaUrl ? `<img class="muestras-imagen" src="${c.instantaneaUrl}" alt="Lo que ve la cámara ahora">` : '<span class="muestras-espera">Pidiendo la imagen de la cámara…</span>'}
+        ${caja}
+      </div>
+      <p class="ayuda-lista">La imagen llega con un poco de atraso: muévete despacio. La alarma queda en pausa mientras tanto.</p>
+      <div class="escaner-botones">
+        <button type="button" class="enlace" data-accion="muestras-cancelar">Cancelar</button>
+      </div>
+    </section>`);
+    return partes.join('');
   }
 
   function vistaEscanear() {
@@ -2822,6 +2981,7 @@
       st.vista === 'alerta' ? vistaAlerta() :
       st.vista === 'familia' ? vistaFamilia() :
       st.vista === 'escanear' ? vistaEscanear() :
+      st.vista === 'muestras' ? vistaMuestras() :
       st.vista === 'perfil' ? vistaPerfil() :
       st.vista === 'zona' ? vistaZona() :
       vistaInicio();
@@ -2904,6 +3064,7 @@
   window.addEventListener('hashchange', () => {
     const nueva = vistaDelEnlace();
     const cambio = nueva !== st.vista;
+    if (cambio && st.vista === 'muestras' && tomandoMuestras()) cancelarMuestras(); // se fue a mitad: no se guarda
     st.vista = nueva;
     // Al entrar a «Zona de vigilancia»: se parte de la zona guardada y se pide una foto nueva para marcarla encima
     if (cambio && nueva === 'zona') {
@@ -3033,6 +3194,29 @@
       }
       case 'escanear-otra-vez':
         empezarEscaneo(el.dataset.nombre, false);
+        break;
+      case 'muestras-camara':
+        elegirCamaraMuestras(el.dataset.id, el.dataset.nombre);
+        break;
+      case 'muestras-elegir':
+        empezarMuestras(el.dataset.id, el.dataset.nombre, el.dataset.camara);
+        break;
+      case 'muestras-cancelar':
+        cancelarMuestras();
+        render();
+        break;
+      case 'muestras-guardar':
+        if (muestrasCam.estado === 'revisar') {
+          muestrasCam.estado = 'guardando';
+          ordenMuestras('guardar');
+          esperarMuestras(15000, 'La cámara no confirmó que guardó las muestras. Revisa el perfil en un momento.');
+          render();
+        }
+        break;
+      case 'muestras-descartar':
+        cancelarMuestras();
+        nota('Descartadas: no se guardó nada.');
+        location.hash = muestrasCam.id ? `#perfil=${encodeURIComponent(muestrasCam.id)}` : '#familia';
         break;
       case 'borrar-familiar':
         hojaBorrarFamiliar(el.dataset.id, el.dataset.nombre);
