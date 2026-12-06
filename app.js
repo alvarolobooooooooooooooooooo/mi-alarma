@@ -1273,6 +1273,27 @@
     guardarla); después solo pide la cara. Si se verifica, la PC lo trata como si hubiera reconocido a alguien de la
     familia: sirena y alertas en pausa hasta que no quede nadie a la vista.
   */
+  // iOS a veces rechaza al instante el primer pedido de Face ID (al abrir BloK desde un aviso o al volver a la app), sin
+  // mostrarlo: salía «Face ID cancelado» en el primer intento (lo vio el usuario, 2026-12-06). Si falló así de rápido,
+  // se pide otra vez en el mismo toque; si la persona canceló (tardó más), no se insiste.
+  const RECHAZO_RAPIDO_MS = 1500;
+  async function pedirFaceID(opciones, crear) {
+    const t = performance.now();
+    try {
+      return crear ? await navigator.credentials.create(opciones) : await navigator.credentials.get(opciones);
+    } catch (e) {
+      if (e && e.name === 'NotAllowedError' && performance.now() - t < RECHAZO_RAPIDO_MS) {
+        try {
+          return crear ? await navigator.credentials.create(opciones) : await navigator.credentials.get(opciones);
+        } catch (e2) {
+          if (e2 && e2.name === 'NotAllowedError') e2.rapido = performance.now() - t < 2 * RECHAZO_RAPIDO_MS;
+          throw e2;
+        }
+      }
+      throw e;
+    }
+  }
+
   async function desactivarConFaceID() {
     if (!window.PublicKeyCredential || !navigator.credentials || !window.isSecureContext) {
       nota('Este navegador no permite Face ID. Abre BloK desde el ícono de la pantalla de inicio.', 'error');
@@ -1282,7 +1303,7 @@
       const reto = crypto.getRandomValues(new Uint8Array(32));
       let verificado;
       if (!prefs.faceId) {
-        const cred = await navigator.credentials.create({ publicKey: {
+        const cred = await pedirFaceID({ publicKey: {
           challenge: reto,
           rp: { name: 'BloK' },
           user: { id: crypto.getRandomValues(new Uint8Array(16)), name: `BloK · ${prefs.nombre || 'Casa'}`, displayName: `BloK · ${prefs.nombre || 'Casa'}` },
@@ -1290,17 +1311,17 @@
           authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
           attestation: 'none',
           timeout: 60000,
-        } });
+        } }, true);
         prefs.faceId = bytesAClave(new Uint8Array(cred.rawId));
         guardarPrefs();
         verificado = true; // crear la llave ya pidió Face ID (userVerification: required)
       } else {
-        const a = await navigator.credentials.get({ publicKey: {
+        const a = await pedirFaceID({ publicKey: {
           challenge: reto,
           allowCredentials: [{ type: 'public-key', id: claveABytes(prefs.faceId), transports: ['internal'] }],
           userVerification: 'required',
           timeout: 60000,
-        } });
+        } }, false);
         verificado = (new Uint8Array(a.response.authenticatorData)[32] & 0x04) !== 0; // bit UV: verificó a la persona
       }
       if (!verificado) {
@@ -1323,7 +1344,7 @@
     } catch (e) {
       console.warn('Face ID:', e && e.name, e && e.message); // para revisar en Safari si alguna vez falla
       nota(e && e.name === 'NotAllowedError'
-        ? 'Face ID cancelado: la sirena sigue activa.'
+        ? (e.rapido ? 'El iPhone no abrió Face ID: toca el botón otra vez.' : 'Face ID cancelado: la sirena sigue activa.')
         : 'No se pudo usar Face ID en este teléfono.', 'error');
     }
   }
