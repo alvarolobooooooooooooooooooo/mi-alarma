@@ -1840,7 +1840,7 @@
             <p class="explica-texto">Las muestras tomadas con <strong>la misma cámara</strong> se parecen a lo que ella ve todos los días (su lente, su luz, su distancia): así lo reconoce mejor y no lo confunde con otra persona. Cada vez <strong>suma</strong> muestras; no borra nada. Hazlo también de noche, para que lo reconozca con la luz infrarroja.</p>
           </div>
         </div>
-        <button type="button" class="boton boton--fuerte" data-accion="muestras-camara" data-id="${esc(p.id)}" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('camara', 'ic--20')}<span>Tomar muestras con la cámara</span></button>
+        <button type="button" class="boton boton--fuerte boton--centrado" data-accion="muestras-camara" data-id="${esc(p.id)}" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('camara', 'ic--20')}<span>Tomar muestras con la cámara</span></button>
         <button type="button" class="boton boton--suave" data-accion="escanear-otra-vez" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('escanear', 'ic--20')}<span>Escanear con el celular</span></button>
       </section>`;
   }

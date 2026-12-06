@@ -558,6 +558,8 @@ h1, h2, h3 { text-wrap: balance; }
   padding: 0 var(--e-2) 0 var(--e-6);
 }
 .boton--fuerte { background: var(--primario); color: var(--sobre-primario); }
+/* Principal con ícono y texto juntos al centro (sin el círculo de la derecha), p. ej. «Tomar muestras con la cámara» */
+.boton--fuerte.boton--centrado { justify-content: center; padding: 0 var(--e-6); }
 .boton--peligro { background: var(--rojo); color: var(--blanco); }
 
 .boton-circulo {
