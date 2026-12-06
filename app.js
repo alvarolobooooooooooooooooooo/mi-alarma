@@ -489,8 +489,11 @@
   // Con 2 o más cámaras, todas juntas y cada evento con el nombre de su cámara
   function todosLosEventos() {
     const varias = variasCamaras();
-    return camaras().flatMap((c) => c.historial.map((ev) => (varias ? Object.assign({}, ev, { camara: nombreCamara(c) }) : ev)))
+    const todos = camaras().flatMap((c) => c.historial.map((ev) => (varias ? Object.assign({}, ev, { camara: nombreCamara(c) }) : ev)))
       .sort((a, b) => (b.t || 0) - (a.t || 0));
+    // El Face ID se manda a cada cámara con video: el mismo, una sola vez (mismo nombre, con menos de 30 s)
+    return todos.filter((ev, i) => ev.e !== 'faceid' || !todos.slice(0, i).some((o) => o.e === 'faceid'
+      && o.nombre === ev.nombre && Math.abs((o.t || 0) - (ev.t || 0)) < 30));
   }
 
   function ultimos() {
@@ -1309,8 +1312,11 @@
         return;
       }
       // Con el nombre de quien usa este teléfono: queda en el historial quién la desactivó
-      // A la 1, que se lo pasa a las demás de la casa; si la 1 no está, a cada una
-      const destinos = enLinea(cam) ? [cam] : camaras().filter(enLinea);
+      // A cada cámara con video (cada PC pausa la suya y avisa a las demás). Antes iba solo a la 1, y con la C100
+      // (cámara 1) sin señal su programa, atorado buscándola, no lo atendía: la C310 nunca se enteraba y «la
+      // desactivación con Face ID no sirve» (lo vio el usuario, 2026-12-06)
+      const conVideo = camaras().filter((c) => enLinea(c) && !(c.estado && c.estado.senal === false));
+      const destinos = conVideo.length ? conVideo : camaras().filter(enLinea);
       (destinos.length ? destinos : [cam]).forEach((c) => cliente.publish(temaDe(c) + 'cmd', 'sirena:faceid:' + (prefs.quienSoy || ''), { qos: 1 }));
       try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* nada */ }
       nota('Listo: sirena y alertas desactivadas hasta que no quede nadie a la vista.');
@@ -1564,12 +1570,21 @@
     const vista = camVista();
     if (urgente(vista)) return vista;
     const urgentes = camaras().filter(urgente).sort((a, b) => ((b.alerta && b.alerta.t) || 0) - ((a.alerta && a.alerta.t) || 0));
-    return urgentes[0] || vista;
+    if (urgentes[0]) return urgentes[0];
+    // Abierta desde el aviso de una cámara (#alerta=<id>): esa
+    const delAviso = st.alertaCam && camDe(st.alertaCam);
+    if (delAviso) return delAviso;
+    // Sin nada urgente: la de la alerta más reciente. Antes, la que se estaba viendo: la C100 (cámara 1, sin señal)
+    // con una alerta de hace días, «ya revisada», en vez de la de la C310 de ese momento (2026-12-06)
+    const recientes = camaras().filter((c) => c.alerta).sort((a, b) => (b.alerta.t || 0) - (a.alerta.t || 0));
+    return recientes[0] || vista;
   }
 
   function vistaAlerta() {
     const cam = camAlerta();
-    const a = cam.alerta;
+    // Una alerta ya cerrada de hace más de 6 horas no es «la alerta de ahora»: está en el historial
+    const a = cam.alerta && (cam.alerta.estado === 'activa' || !cam.alerta.t || Date.now() / 1000 - cam.alerta.t < 6 * 3600)
+      ? cam.alerta : null;
     const cual = variasCamaras() ? nombreCamara(cam) : '';
     const partes = [volverInicio(), botonApagarSirena()];
     // Reconoció a la familia o se desactivó con Face ID: en pausa hasta que no quede nadie a la vista. También si
@@ -3068,6 +3083,12 @@
       st.irA = 'ajustesCamara';
       return 'ajustes';
     }
+    if (v === 'alerta' || v.startsWith('alerta=')) { // #alerta=<cámara>: el aviso al celular de esa cámara
+      const id = decodeURIComponent(v.slice(7));
+      st.alertaCam = /^tapo([2-9]|[1-9][0-9])?$/.test(id) ? id : null;
+      if (st.alertaCam && camDe(st.alertaCam)) camId = st.alertaCam;
+      return 'alerta';
+    }
     if (v.startsWith('perfil=')) { // el perfil de alguien de la familia: #perfil=<id>
       st.perfilId = decodeURIComponent(v.slice(7));
       return 'perfil';
@@ -3769,7 +3790,9 @@
     // Tocar un aviso de la cámara con la app ya abierta: el service worker pide ir a la alerta
     navigator.serviceWorker.addEventListener('message', (e) => {
       const ir = e.data && e.data.ir;
-      if (typeof ir === 'string' && (VISTAS.includes(ir) || HIJAS.includes(ir))) location.hash = '#' + ir;
+      if (typeof ir === 'string' && (VISTAS.includes(ir) || HIJAS.includes(ir) || /^alerta=tapo([2-9]|[1-9][0-9])?$/.test(ir))) {
+        if (location.hash === '#' + ir) { vistaDelEnlace(); render(); } else location.hash = '#' + ir; // #alerta=<cámara>
+      }
     });
     if (navigator.serviceWorker.startMessages) navigator.serviceWorker.startMessages();
   }
