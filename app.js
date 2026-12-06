@@ -1800,7 +1800,7 @@
             ${icono('x', 'ic--20 fila-flecha')}
           </button>` : ''}
         </div>
-        <p class="ayuda-lista">${local || compartida ? '' : 'Todavía no tiene foto: tómale una o elígela de la galería. '}Cuando lo escaneas con este celular, la foto sale sola del escaneo.</p>
+        <p class="ayuda-lista">${local || compartida ? '' : 'Todavía no tiene foto: tómale una o elígela de la galería. '}Cuando le tomas muestras con la cámara, la foto sale sola de ahí.</p>
       </section>`,
       `<div class="acciones">
         <button type="button" class="boton boton--suave boton--borrar" data-accion="borrar-familiar" data-id="${esc(p.id)}" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('basura', 'ic--20')}<span>Borrar de la familia</span></button>
@@ -1816,8 +1816,8 @@
     const dia = (p.color || 0) + (p.otras || 0);
     const noche = p.nocturna || 0;
     const textoDia = dia >= 30 ? `${dia} muestras · lo reconoce bien con luz`
-      : dia >= 10 ? `${dia} muestras · pocas: un escaneo más ayuda`
-      : `${dia} ${dia === 1 ? 'muestra' : 'muestras'} · muy pocas: escanéalo otra vez`;
+      : dia >= 10 ? `${dia} muestras · pocas: tómale más con la cámara`
+      : `${dia} ${dia === 1 ? 'muestra' : 'muestras'} · muy pocas: tómale muestras con la cámara`;
     const textoNoche = noche
       ? `${noche} ${noche === 1 ? 'muestra' : 'muestras'} · lo puede reconocer a oscuras`
       : 'Ninguna: a oscuras la cámara ve en blanco y negro y no lo va a reconocer';
@@ -1837,11 +1837,11 @@
           <span class="explica-icono">${icono('info', 'ic--20')}</span>
           <div class="explica-cuerpo">
             <p class="explica-titulo">Mejor con la cámara</p>
-            <p class="explica-texto">Las muestras tomadas con <strong>la misma cámara</strong> se parecen a lo que ella ve todos los días (su lente, su luz, su distancia): así lo reconoce mejor y no lo confunde con otra persona. Cada vez <strong>suma</strong> muestras; no borra nada. Hazlo también de noche, para que lo reconozca con la luz infrarroja.</p>
+            <p class="explica-texto">Las muestras tomadas con <strong>la misma cámara</strong> se parecen a lo que ella ve todos los días (su lente, su luz, su distancia): así lo reconoce mejor y no lo confunde con otra persona. Hazlo también de noche, para que lo reconozca con la luz infrarroja: se suman a las de día.${p.camara !== undefined && (p.color || 0) + (p.nocturna || 0) + (p.otras || 0) > p.camara ? ' <strong>Las que tiene del celular se borran</strong> al guardar las de la cámara: confundían a la familia.' : ''}</p>
           </div>
         </div>
         <button type="button" class="boton boton--fuerte boton--centrado" data-accion="muestras-camara" data-id="${esc(p.id)}" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('camara', 'ic--20')}<span>Tomar muestras con la cámara</span></button>
-        <button type="button" class="boton boton--suave" data-accion="escanear-otra-vez" data-nombre="${esc(p.nombre)}"${deshabilitado}>${icono('escanear', 'ic--20')}<span>Escanear con el celular</span></button>
+
       </section>`;
   }
 
@@ -1860,20 +1860,20 @@
       return partes.join('');
     }
     if (!camaraEnLinea()) {
-      partes.push(aviso('wifiOff', 'La PC de la cámara no está conectada', 'Para escanear o borrar a alguien, la PC de la casa tiene que estar encendida y vigilando.'));
+      partes.push(aviso('wifiOff', 'La PC de la cámara no está conectada', 'Para agregar o borrar a alguien, la PC de la casa tiene que estar encendida y vigilando.'));
     }
     const f = cam.familia;
     if (f && f.length) {
       partes.push(`<section class="grupo">
         <div class="lista lista--familia">${f.map(filaFamiliar).join('')}</div>
-        <p class="ayuda-lista">Si la cámara no reconoce a alguien, escanéalo otra vez: con lentes, con gorra o con otra luz. De noche la cámara ve en blanco y negro y reconoce peor.</p>
+        <p class="ayuda-lista">Si la cámara no reconoce a alguien, tómale más muestras con la cámara: con lentes, con gorra, de día y de noche. De noche la cámara ve en blanco y negro y reconoce peor.</p>
       </section>`);
     } else if (f) {
       partes.push(vacio('usuarios', 'Todavía no hay nadie',
-        'Escanea la cara de cada persona de la casa con este celular. Así la cámara sabe quién es de la familia y solo avisa por desconocidos.'));
+        'Agrega a cada persona de la casa: la cámara de seguridad toma las muestras de su cara. Así sabe quién es de la familia y solo avisa por desconocidos.'));
     }
-    partes.push(`<div class="acciones">${boton({ accion: 'agregar-familiar', texto: 'Escanear a un familiar', tipo: 'fuerte', ic: 'escanear', deshabilitado: !camaraEnLinea() })}</div>`);
-    partes.push('<p class="pie">Las fotos del escaneo viajan cifradas hasta la PC de tu casa y no se guardan: solo quedan los rasgos de la cara.</p>');
+    partes.push(`<div class="acciones">${boton({ accion: 'agregar-familiar', texto: 'Agregar a un familiar', tipo: 'fuerte', ic: 'camara', deshabilitado: !camaraEnLinea() })}</div>`);
+    partes.push('<p class="pie">Las muestras las toma la PC de tu casa con la cámara: no se guardan fotos, solo los rasgos de la cara.</p>');
     return partes.join('');
   }
 
@@ -2104,7 +2104,7 @@
     if (!variasCamaras()) { empezarMuestras(id, nombre, 'tapo'); return; }
     abrirHoja('¿Con qué cámara?', `<div class="formulario">
       <p class="hoja-texto">Elige la que ve a ${esc(nombre)} de frente y de cerca, por donde entra a la casa.</p>
-      <div class="lista">${camaras().map((c) => `<button type="button" class="fila" data-accion="muestras-elegir" data-camara="${esc(c.id)}" data-id="${esc(id)}" data-nombre="${esc(nombre)}"${enLinea(c) ? '' : ' disabled'}>
+      <div class="lista">${camaras().map((c) => `<button type="button" class="fila" data-accion="muestras-elegir" data-camara="${esc(c.id)}" data-id="${esc(id || '')}" data-nombre="${esc(nombre)}"${enLinea(c) ? '' : ' disabled'}>
           <span class="fila-icono">${icono('camara')}</span>
           <span class="fila-texto"><span class="fila-titulo">${esc(nombreCamara(c))}</span><span class="fila-sub">${enLinea(c) ? 'En línea' : 'Sin conexión'}</span></span>
           ${icono('derecha', 'ic--20 fila-flecha')}
@@ -2114,7 +2114,7 @@
 
   function ordenMuestras(accion) {
     const c = camDe(muestrasCam.camId) || cam;
-    cliente.publish(temaDe(c) + 'cmd', 'caras:' + JSON.stringify({ accion, sesion: muestrasCam.sesion, id: muestrasCam.id, nombre: muestrasCam.nombre }), { qos: 1 });
+    cliente.publish(temaDe(c) + 'cmd', 'caras:' + JSON.stringify({ accion, sesion: muestrasCam.sesion, id: muestrasCam.id, nombre: muestrasCam.nombre, nuevo: !muestrasCam.id }), { qos: 1 });
   }
 
   function empezarMuestras(id, nombre, camId) {
@@ -2124,7 +2124,7 @@
       return;
     }
     cerrarHoja(true);
-    Object.assign(muestrasCam, { sesion: idSesion(), camId, id, nombre, estado: 'esperando_pc', codigo: 'empezo', n: 0,
+    Object.assign(muestrasCam, { sesion: idSesion(), camId, id: id || '', nombre, estado: 'esperando_pc', codigo: 'empezo', n: 0,
       total: 30, cara: null, foto: '', error: '' });
     ordenMuestras('empezar');
     esperarMuestras(15000, 'La cámara no respondió. Revisa que la PC esté vigilando e inténtalo otra vez.');
@@ -2171,12 +2171,19 @@
       clearInterval(muestrasCam.fotos);
     } else if (r.estado === 'listo') {
       muestrasCam.estado = 'listo';
+      if (r.id) muestrasCam.id = String(r.id);
+      // Su foto de perfil: la cara que tomó la cámara (si no tenía una en este teléfono)
+      if (muestrasCam.id && muestrasCam.foto && !fotosLocales[muestrasCam.id]) {
+        fotosLocales[muestrasCam.id] = 'data:image/jpeg;base64,' + muestrasCam.foto;
+        guardarFotos();
+      }
       try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* sin vibración */ }
     } else if (r.estado === 'cancelado' || r.estado === 'error') {
       muestrasCam.estado = 'cancelado';
       muestrasCam.error = r.codigo === 'tiempo' ? 'En 2 minutos no se juntaron suficientes muestras. Acércate más a la cámara, de frente, y que no haya nadie más cerca.'
         : r.codigo === 'sin_respuesta' ? 'No se confirmó a tiempo: no se guardó nada.'
         : r.codigo === 'persona' ? 'La PC no encontró a esa persona en la familia.'
+        : r.codigo === 'nombre' ? 'Ese nombre no sirve: escribe un nombre con letras.'
         : 'No se guardó nada.';
       clearInterval(muestrasCam.fotos);
     }
@@ -2559,8 +2566,8 @@
   }
 
   function hojaFamiliar() {
-    abrirHoja('Escanear a un familiar', `<form class="formulario" id="formFamiliar" novalidate>
-      <p class="hoja-texto">Con la cámara de este celular. Tarda menos de un minuto: la persona mira al celular y gira la cabeza despacio.</p>
+    abrirHoja('Agregar a un familiar', `<form class="formulario" id="formFamiliar" novalidate>
+      <p class="hoja-texto">Con la cámara de seguridad. Tarda como un minuto: la persona se para frente a la cámara, a 1 o 2 metros, y mueve la cabeza despacio.</p>
       <div class="campo">
         <label for="inFamiliar">Nombre</label>
         <input id="inFamiliar" name="nombre" maxlength="30" autocomplete="off" autocapitalize="words" aria-describedby="ayFamiliar errFamiliar">
@@ -2568,14 +2575,14 @@
         <p class="campo-error" id="errFamiliar" hidden></p>
       </div>
       <div class="formulario-botones">
-        <button type="submit" class="boton boton--fuerte"><span>Empezar a escanear</span><span class="boton-circulo">${icono('escanear', 'ic--20')}</span></button>
+        <button type="submit" class="boton boton--fuerte"><span>Seguir</span><span class="boton-circulo">${icono('camara', 'ic--20')}</span></button>
       </div>
     </form>`);
   }
 
   function hojaBorrarFamiliar(id, nombre) {
     abrirHoja(`¿Borrar a ${esc(nombre)}?`, `<div class="formulario">
-      <p class="hoja-texto">La cámara ya no lo va a reconocer y va a avisar si lo ve, como con cualquier desconocido. Se puede volver a escanear cuando quieras.</p>
+      <p class="hoja-texto">La cámara ya no lo va a reconocer y va a avisar si lo ve, como con cualquier desconocido. Se puede volver a agregar cuando quieras.</p>
       <div class="formulario-botones">
         <button type="button" class="boton boton--peligro" data-accion="confirmar-borrar" data-id="${esc(id)}" data-nombre="${esc(nombre)}"><span>Borrar a ${esc(nombre)}</span><span class="boton-circulo">${icono('basura', 'ic--20')}</span></button>
         <button type="button" class="boton boton--suave" data-accion="cerrar-hoja">No, dejarlo</button>
@@ -3186,12 +3193,10 @@
         if (location.hash !== '#camara') location.hash = '#camara';
         pedirFoto();
         break;
-      case 'agregar-familiar': {
-        const motivo = porQueNoSePuedeEscanear();
-        if (motivo) nota(motivo, 'error');
+      case 'agregar-familiar':
+        if (!camaraEnLinea()) nota('Para agregar a alguien, la PC de la casa tiene que estar encendida y vigilando.', 'error');
         else hojaFamiliar();
         break;
-      }
       case 'escanear-otra-vez':
         empezarEscaneo(el.dataset.nombre, false);
         break;
@@ -3542,7 +3547,7 @@
       }
       const ya = (cam.familia || []).find((p) => p.nombre.toLowerCase() === nombre.toLowerCase());
       cerrarHoja(true);
-      empezarEscaneo(ya ? ya.nombre : nombre, false); // si ya existe, se le añaden muestras
+      elegirCamaraMuestras(ya ? ya.id : '', ya ? ya.nombre : nombre); // si ya existe, se le añaden muestras
     }
   });
 
