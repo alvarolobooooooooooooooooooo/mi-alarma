@@ -1154,7 +1154,11 @@
     if (c.estado && c.estado.senal === false) return 'Sin señal de la cámara';
     if (s === 'aviso') return 'Vio a alguien: esperando una cara de la familia';
     if (s === 'familia' || s === 'silenciada') {
-      return c.estado && c.estado.reanuda ? 'En pausa: ya no hay nadie a la vista' : 'En pausa: familia a la vista';
+      // A quién reconoció (pedido del usuario, 2026-12-06: la cámara confundió a alguien con un familiar y en la app solo
+      // se veía la pausa, sin saber con quién): «En pausa: Ana a la vista»
+      const quien = c.estado && typeof c.estado.quien === 'string' ? c.estado.quien.trim().slice(0, 40) : '';
+      return c.estado && c.estado.reanuda ? 'En pausa: ya no hay nadie a la vista'
+        : `En pausa: ${quien ? esc(quien) : 'familia'} a la vista`;
     }
     return 'Vigilando' + (c.estado && c.estado.noche ? ' · de noche' : '');
   }
