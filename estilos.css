@@ -228,18 +228,21 @@ h1, h2, h3 { text-wrap: balance; }
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 
-/* El logo: el escudo verde en su redondo oscuro, como el ícono de la app, en los dos temas (con --primario se volvía
-   blanco en el tema oscuro). En el oscuro, un filo apenas visible para que el redondo no se pierda en el fondo. */
+/* El logo: igual que el ícono de la app en la pantalla de inicio del celular (pedido del usuario, 2026-12-08): cuadro
+   redondeado oscuro, escudo relleno en verde y el ✓ calado del color del cuadro. Oscuro en los dos temas (con
+   --primario se volvía blanco en el tema oscuro); en el oscuro, un filo apenas visible para que no se pierda. */
 .marca {
   width: 48px;
   height: 48px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: 11px;
   background: var(--heroe);
   color: var(--verde);
 }
+.marca .ic { width: 28px; height: 28px; }
+.marca-check { stroke: var(--heroe); stroke-width: 2.4; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .marca { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
 }
@@ -1427,10 +1430,10 @@ button.fila, label.fila { cursor: pointer; }
    Para personas de la tercera edad (pedido del usuario, 2026-12-08): letra grande, botones grandes, una idea por
    pantalla. El botón de arriba a la derecha reemplaza al indicador de cámaras (el estado ya está en Inicio). */
 .chip--ayuda { text-decoration: none; color: inherit; }
-.chip--ayuda .chip-cuerpo { padding-left: var(--e-2); font-size: var(--t-16); }
+.chip--ayuda .chip-cuerpo { padding-left: var(--e-2); }
 .chip-ayuda {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   flex: none;
   display: grid;
   place-items: center;
@@ -1438,18 +1441,16 @@ button.fila, label.fila { cursor: pointer; }
   background: var(--verde);
   color: var(--negro);
 }
-.chip-ayuda .ic { width: 16px; height: 18px; }
+.chip-ayuda .ic { width: 14px; height: 16px; }
 
-/* La lista de temas: filas más altas, con letra y círculos más grandes que en Ajustes */
-.guia-temas .ayuda-fila { min-height: 80px; gap: var(--e-4); }
-.guia-temas .fila-icono { width: 52px; height: 52px; background: var(--verde-suave); color: var(--verde-texto); }
-.guia-temas .fila-icono .ic { width: 24px; height: 24px; }
-.guia-temas .fila-titulo { font-size: var(--t-20); }
-.guia-temas .fila-sub { font-size: var(--t-16); color: var(--tinta-2); }
+/* La lista de temas: las filas de siempre (mismo tamaño que el resto de la app; «Letra más grande» agranda todo por
+   igual, pedido del usuario 2026-12-08), con el círculo en verde */
+.guia-temas .fila-icono { background: var(--verde-suave); color: var(--verde-texto); }
 a.ayuda-fila:active { background: var(--superficie-2); }
 @media (hover: hover) and (pointer: fine) { a.ayuda-fila:hover { background: var(--superficie-2); } }
 
-/* Un paso: el tema, el dibujo en el recuadro de la marca, los puntos del avance y el texto grande */
+/* Un paso: el tema, el dibujo en el recuadro de la marca, los puntos del avance y el texto. Con los tamaños de las
+   pantallas centradas de la app (.vacio: título 20, texto 16): la ayuda no va más grande que lo demás */
 .ayuda-paso {
   display: flex;
   flex-direction: column;
@@ -1458,17 +1459,13 @@ a.ayuda-fila:active { background: var(--superficie-2); }
   padding-top: var(--e-2);
   text-align: center;
 }
-.ayuda-tema {
-  font-size: var(--t-20);
-  font-weight: 500;
-  color: var(--tinta-2);
-}
+.ayuda-tema { font-size: var(--t-20); font-weight: 600; }
 .ayuda-dibujo {
-  width: 148px;
-  height: 148px;
+  width: 120px;
+  height: 120px;
   display: grid;
   place-items: center;
-  border-radius: 40px;
+  border-radius: 32px;
   background: var(--heroe);
   color: var(--verde);
   box-shadow: var(--sombra-alta);
@@ -1478,8 +1475,8 @@ a.ayuda-fila:active { background: var(--superficie-2); }
   :root:not([data-theme="light"]) .ayuda-dibujo { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), var(--sombra-alta); }
 }
 .ayuda-dibujo svg {
-  width: 84px;
-  height: 84px;
+  width: 68px;
+  height: 68px;
   overflow: visible;
   filter: drop-shadow(0 0 10px rgba(46, 217, 1, .35));
 }
@@ -1487,34 +1484,34 @@ a.ayuda-fila:active { background: var(--superficie-2); }
 
 .ayuda-progreso { display: flex; gap: var(--e-2); }
 .ayuda-punto {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: var(--pildora);
   background: color-mix(in srgb, var(--tinta-3) 45%, transparent);  /* los que faltan: que se vean sobre el fondo */
   transition: width 300ms var(--ease-out), background-color 300ms var(--ease-out);
 }
 .ayuda-punto--hecho { background: var(--verde); }
-.ayuda-punto--actual { width: 32px; background: var(--verde); }
+.ayuda-punto--actual { width: 24px; background: var(--verde); }
 
 .ayuda-texto {
-  max-width: 30ch;
-  font-size: var(--t-24);
-  font-weight: 500;
-  line-height: 1.4;
+  max-width: 32ch;
   text-wrap: pretty;
 }
-.ayuda-texto strong { font-weight: 700; }
-.ayuda-cuenta { font-size: var(--t-16); color: var(--tinta-2); }
+.ayuda-texto strong { font-weight: 600; }
+.ayuda-cuenta { font-size: var(--t-14); color: var(--tinta-3); }
 
 .ayuda-botones { display: flex; flex-direction: column; gap: var(--e-3); }
-.ayuda-botones .boton { min-height: 60px; font-size: var(--t-20); }
 .ayuda-pasos { display: flex; gap: var(--e-3); }
 .ayuda-pasos > * { flex: 2; }
 .ayuda-pasos > .ayuda-atras { flex: 1; padding: 0 var(--e-4); }
 .ayuda-atras .ic { transform: rotate(180deg); }
 .ayuda-leyendo { background: var(--verde); border-color: var(--verde); color: var(--negro); }
-.ayuda-botones .enlace { font-size: var(--t-16); }
 /* En los pasos no va la barra de abajo: una idea por pantalla y «Siguiente» siempre a la vista, también con la letra
    más grande (con la barra quedaba tapado). Se sale con «‹ Ayuda» */
 html.modo-guia .pestanas { display: none; }
-html.modo-guia .contenido { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--e-6)); }
+html.modo-guia .contenido {
+  /* toda la pantalla debajo de la barra de arriba: el paso al centro y los botones abajo, a la mano del pulgar */
+  min-height: calc(100dvh - 72px - env(safe-area-inset-top, 0px));
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--e-6));
+}
+html.modo-guia .ayuda-paso { margin-block: auto; }
