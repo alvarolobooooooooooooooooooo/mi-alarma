@@ -1807,7 +1807,13 @@
      hablando, 2026-12-08): se apaga en cuanto se suelta, al salir de la pantalla o de BloK, y si el iPhone mostró su
      permiso (ese cuadro se queda con el «soltar» y la app creía que seguía apretado) no se habla hasta apretar de nuevo. */
   const HABLAR_MAX_MS = 60000;
-  const PERMISO_MS = 900;          // abrir el micrófono tardó más: el iPhone mostró su permiso y el dedo ya no está
+  // Abrir el micrófono tardó más: el iPhone mostró su permiso y el dedo ya no está. Con 900 ms, en el iPhone con el
+  // sonido de la cámara puesto («Escuchar») abrirlo puede tardar más sin preguntar nada, y se cortaba (2026-12-08)
+  const PERMISO_MS = 1500;
+  // En el iPhone el audio a veces queda «interrumpido» al abrir el micrófono: se ve «Hablando» pero no sale nada y a la
+  // PC solo le llegaba el «fin» (el usuario, 2026-12-08: «la cámara no reproduce lo que graba mi micrófono»). Si en
+  // este tiempo no salió voz, se rehace el audio una vez; si tampoco, se dice
+  const SIN_VOZ_MS = 1200;
   const microfonos = new Set();    // todo micrófono abierto, para apagarlo pase lo que pase
 
   function soltarMicrofonos() {
@@ -1845,17 +1851,10 @@
         render();
         return;
       }
-      await h.ctx.audioWorklet.addModule('hablar-worklet.js');
-      if (vivo.habla !== h || h.suelto) { cerrarHabla(h); return; }
-      const fuente = h.ctx.createMediaStreamSource(h.mic);
-      h.nodo = new AudioWorkletNode(h.ctx, 'blok-hablar');
-      h.nodo.port.onmessage = (e) => mandarVoz(h, e.data);
-      const mudo = h.ctx.createGain(); // conectado a la salida para que el navegador lo procese, sin oírse uno mismo
-      mudo.gain.value = 0;
-      fuente.connect(h.nodo).connect(mudo).connect(h.ctx.destination);
-      if (h.ctx.state === 'suspended') await h.ctx.resume();
+      if (!(await montarAudio(h))) { cerrarHabla(h); return; }
       vivo.hablaEstado = 'hablando';
       h.limite = setTimeout(() => { if (vivo.habla === h) terminarHablar(); }, HABLAR_MAX_MS);
+      h.vigia = setTimeout(() => revisarVoz(h), SIN_VOZ_MS);
       render();
     } catch (e) {
       cerrarHabla(h); // pase lo que pase, el micrófono no queda abierto
@@ -1868,6 +1867,42 @@
     }
   }
 
+  // El micrófono → el procesador de audio (hablar-worklet.js) → mandarVoz. Con el audio del celular andando
+  async function montarAudio(h) {
+    await h.ctx.audioWorklet.addModule('hablar-worklet.js');
+    if (vivo.habla !== h || h.suelto) return false;
+    const fuente = h.ctx.createMediaStreamSource(h.mic);
+    h.nodo = new AudioWorkletNode(h.ctx, 'blok-hablar');
+    h.nodo.port.onmessage = (e) => mandarVoz(h, e.data);
+    const mudo = h.ctx.createGain(); // conectado a la salida para que el navegador lo procese, sin oírse uno mismo
+    mudo.gain.value = 0;
+    fuente.connect(h.nodo).connect(mudo).connect(h.ctx.destination);
+    // «suspended», o «interrupted» en el iPhone (al abrir el micrófono): se le pide seguir
+    if (h.ctx.state !== 'running') { try { await h.ctx.resume(); } catch (e) { /* revisarVoz lo rehace */ } }
+    return true;
+  }
+
+  // Apretando y sin voz: el audio se rehace con uno nuevo, abierto ya con el micrófono andando (así sí anda en el
+  // iPhone); si tampoco sale nada, se suelta y se avisa
+  async function revisarVoz(h) {
+    if (vivo.habla !== h || h.cerrado || h.trozos) return;
+    if (h.rehecho) {
+      terminarHablar();
+      nota('El micrófono del celular no está mandando sonido. Cierra BloK por completo y ábrela otra vez.', 'error');
+      render();
+      return;
+    }
+    h.rehecho = true;
+    if (h.nodo) { try { h.nodo.port.onmessage = null; h.nodo.disconnect(); } catch (e) { /* nada */ } }
+    h.nodo = null;
+    if (h.ctx) h.ctx.close().catch(() => {});
+    try {
+      h.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (!(await montarAudio(h))) return;
+    } catch (e) { /* revisarVoz avisa */ }
+    h.vigia = setTimeout(() => revisarVoz(h), SIN_VOZ_MS);
+  }
+
   function mandarVoz(h, d) {
     const c = camDe(h.cam);
     if (h.cerrado || !c || !cliente || !cliente.connected || !d) return;
@@ -1876,11 +1911,21 @@
       let bin = '';
       for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
       cliente.publish(temaDe(c) + 'cmd', 'hablar:' + JSON.stringify({ sesion: h.sesion, a: btoa(bin) }), { qos: 0 });
+      h.trozos = (h.trozos || 0) + 1;
     }
     if (d.fin) {
-      cliente.publish(temaDe(c) + 'cmd', 'hablar:' + JSON.stringify({ sesion: h.sesion, fin: true }), { qos: 1 });
+      mandarFin(h);
       cerrarHabla(h);
     }
+  }
+
+  // El «fin» lleva cuánto se mandó y cómo estaba el audio del celular: la PC lo anota (si no se oye, se sabe por qué)
+  function mandarFin(h) {
+    const c = camDe(h.cam);
+    if (h.finMandado || !c || !cliente || !cliente.connected) return;
+    h.finMandado = true;
+    cliente.publish(temaDe(c) + 'cmd', 'hablar:' + JSON.stringify({ sesion: h.sesion, fin: true, n: h.trozos || 0,
+      audio: h.ctx ? h.ctx.state : '', rehecho: !!h.rehecho }), { qos: 1 });
   }
 
   // Soltó el botón: lo que quedaba en el micrófono se manda y la PC termina de tocarlo
@@ -1891,18 +1936,21 @@
     vivo.hablaEstado = '';
     h.suelto = true;
     clearTimeout(h.limite);
+    clearTimeout(h.vigia);
     // El micrófono se apaga YA: lo dicho hasta aquí ya está en el worklet, que manda lo último con «fin»
     if (h.mic) h.mic.getTracks().forEach((t) => t.stop());
     if (h.nodo) {
       h.nodo.port.postMessage('fin'); // contesta con el último pedazo y fin (mandarVoz)
-      setTimeout(() => cerrarHabla(h), 1000);
+      setTimeout(() => { mandarFin(h); cerrarHabla(h); }, 1000); // con el audio trabado no contesta: el fin igual
     } else {
+      mandarFin(h);
       cerrarHabla(h);
     }
   }
 
   function cerrarHabla(h) {
     if (h.mic) { h.mic.getTracks().forEach((t) => t.stop()); microfonos.delete(h.mic); }
+    clearTimeout(h.vigia);
     if (h.cerrado) return;
     h.cerrado = true;
     if (h.nodo) { try { h.nodo.port.onmessage = null; h.nodo.disconnect(); } catch (e) { /* nada */ } }
@@ -4201,6 +4249,10 @@
   const altoMaximo = new Map(); // ancho de la pantalla → alto más grande visto sin teclado
   let ultimaCura = 0;
   let curasSeguidas = 0;
+  // Curas por cada vuelta a BloK. Antes eran 3 en total y solo se recargaban al verse la pantalla entera: cambiando
+  // rápido de app se gastaban en la animación del cambio y la barra se quedaba a media pantalla (el usuario,
+  // 2026-12-08: «estoy cansado…»). Ahora cada vuelta trae las suyas
+  const CURAS_POR_VUELTA = 4;
   let desfaseAbajo = 0;
 
   function escribiendo() {
@@ -4236,6 +4288,7 @@
   }
 
   function ajustarPantalla() {
+    if (document.hidden) return; // mientras está en otra app, las medidas no sirven (y gastaban las curas)
     const vv = window.visualViewport;
     const raiz = document.documentElement;
     const tecleando = escribiendo();
@@ -4247,7 +4300,7 @@
       altoMaximo.set(ancho, maximo);
       if (window.innerHeight >= maximo - 4) {
         curasSeguidas = 0;
-      } else if (curasSeguidas < 3 && Date.now() - ultimaCura > 500) {
+      } else if (curasSeguidas < CURAS_POR_VUELTA && Date.now() - ultimaCura > 500) {
         curasSeguidas++;
         ultimaCura = Date.now();
         curarPantalla();
@@ -4273,11 +4326,15 @@
     raiz.toggleAttribute('data-teclado', teclado > 0);
   }
 
-  // Al volver a la app el iPhone tarda un poco en acomodarse: se mide varias veces
+  // Al volver a la app el iPhone tarda un poco en acomodarse (más si se cambió rápido): se mide varias veces
   let reajustes = [];
   function reajustarPronto() {
     reajustes.forEach(clearTimeout);
-    reajustes = [0, 150, 400, 1000].map((ms) => setTimeout(ajustarPantalla, ms));
+    reajustes = [0, 150, 400, 1000, 2000, 3500].map((ms) => setTimeout(ajustarPantalla, ms));
+  }
+  function volvioABlok() {
+    curasSeguidas = 0;
+    reajustarPronto();
   }
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', ajustarPantalla);
@@ -4285,12 +4342,12 @@
   }
   window.addEventListener('resize', reajustarPronto);
   window.addEventListener('orientationchange', reajustarPronto);
-  window.addEventListener('pageshow', reajustarPronto);
-  window.addEventListener('focus', reajustarPronto);
+  window.addEventListener('pageshow', volvioABlok);
+  window.addEventListener('focus', volvioABlok);
   document.addEventListener('focusout', reajustarPronto);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      reajustarPronto();
+      volvioABlok();
       if (st.vista === 'envivo') setTimeout(() => iniciarVigilancia(true), 300); // de vuelta en BloK: se vuelven a abrir
     }
     // Fuera de BloK el video en vivo no se ve (y el iPhone lo congela): se cierra del todo, para volver a tocar «Ver
