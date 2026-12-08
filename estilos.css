@@ -223,6 +223,8 @@ h1, h2, h3 { text-wrap: balance; }
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 
+/* El logo: el escudo verde en su redondo oscuro, como el ícono de la app, en los dos temas (con --primario se volvía
+   blanco en el tema oscuro). En el oscuro, un filo apenas visible para que el redondo no se pierda en el fondo. */
 .marca {
   width: 48px;
   height: 48px;
@@ -230,9 +232,13 @@ h1, h2, h3 { text-wrap: balance; }
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--primario);
+  background: var(--heroe);
   color: var(--verde);
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .marca { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
+}
+:root[data-theme="dark"] .marca { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
 
 /* La píldora se ve de 40, la caja que recibe el dedo mide 44 */
 .chip {

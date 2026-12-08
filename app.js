@@ -65,6 +65,8 @@
     zona: '<line x1="22" x2="2" y1="6" y2="6"/><line x1="22" x2="2" y1="18" y2="18"/><line x1="6" x2="6" y1="2" y2="22"/><line x1="18" x2="18" y1="2" y2="22"/>',
     grabar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>',
     detener: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
+    play: '<path d="M7 5.2a1.5 1.5 0 0 1 2.26-1.3l10.5 6.3a2 2 0 0 1 0 3.43L9.26 19.9A1.5 1.5 0 0 1 7 18.6z" fill="currentColor" stroke="none"/>',
+    videoApagado: '<path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.06A.5.5 0 0 1 22 7.87v8.2"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/>',
     salir: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
   };
 
@@ -550,6 +552,8 @@
     partes.push(botonApagarSirena());
     if (alertaActiva()) partes.push(botonesEmergencia());
     if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
+    partes.push(seccionVivoInicio());
+    partes.push(seccionGrabaciones());
     partes.push(tarjetaAvisos());
     partes.push(ultimos());
     return partes.join('');
@@ -1846,7 +1850,9 @@
     if (!vivo.stream || vivo.estado !== 'en_vivo' || vivo.rec) return;
     if (!window.MediaRecorder) { nota('Este celular no puede grabar el video.', 'error'); return; }
     const tipo = TIPOS_GRABACION.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-    const opciones = { videoBitsPerSecond: 800000 };
+    // La cámara manda ~0.25 Mbps (su video ligero): grabarlo a más solo hace el archivo más pesado, no más nítido.
+    // 0.5 Mbps: 5 minutos ≈ 19 MB en el celular (con 0.8 eran ~30 MB).
+    const opciones = { videoBitsPerSecond: 500000 };
     if (tipo) opciones.mimeType = tipo;
     let rec;
     const fuente = fuenteGrabacion();
@@ -1936,16 +1942,23 @@
       ${foto}
     </section>`;
     }
+    return `<section class="grupo">
+      <h2 class="rotulo-seccion">En vivo</h2>
+      ${reproductorVivo(c, '')}
+    </section>`;
+  }
+
+  // El video en vivo con sus controles: el mismo en la pantalla de la cámara y en Inicio (ahí con el nombre de la
+  // cámara en «En vivo · Sala», porque hay varias)
+  function reproductorVivo(c, nombre) {
     const enVivo = vivo.estado === 'en_vivo';
     const grabando = !!vivo.rec;
     const hablando = !!vivo.hablaEstado;
     const micApagado = vivo.sonido && c.dispositivo && c.dispositivo.microfono === false;
-    return `<section class="grupo">
-      <h2 class="rotulo-seccion">En vivo</h2>
-      <div class="vivo">
+    return `<div class="vivo">
         <video id="vivoVideo" class="vivo-video" playsinline autoplay muted></video>
-        <div class="vivo-capa"${enVivo ? ' hidden' : ''}>${escudoCargando()}<p class="vivo-capa-texto" role="status">Conectando con la cámara…</p></div>
-        <span class="vivo-insignia"${enVivo ? '' : ' hidden'}><span class="vivo-punto"></span>En vivo</span>
+        <div class="vivo-capa"${enVivo ? ' hidden' : ''}>${escudoCargando()}<p class="vivo-capa-texto" role="status">Conectando con ${nombre ? esc(nombre) : 'la cámara'}…</p></div>
+        <span class="vivo-insignia"${enVivo ? '' : ' hidden'}><span class="vivo-punto"></span>En vivo${nombre ? `<span class="vivo-insignia-nombre">· ${esc(nombre)}</span>` : ''}</span>
         <span class="vivo-rec"${grabando ? '' : ' hidden'}><span class="vivo-punto"></span><span id="vivoReloj">${mmss(Date.now() - vivo.recDesde)}</span></span>
         <span class="vivo-habla"${hablando ? '' : ' hidden'}>${icono('microfono', 'ic--16')}${vivo.hablaEstado === 'abriendo' ? 'Abriendo el micrófono…' : 'Hablando por la cámara'}</span>
         <button type="button" class="vivo-completa" data-accion="vivo-completa" aria-label="Ver en pantalla completa"${enVivo ? '' : ' hidden'}>${icono('maximizar', 'ic--20')}</button>
@@ -1962,7 +1975,36 @@
       </div>
       <p class="vivo-nota">${micApagado
         ? 'No se oye nada: el micrófono de la cámara está apagado. Actívalo en Ajustes de la cámara → Micrófono.'
-        : 'Lo que grabes se guarda solo en este celular.'}</p>
+        : 'Lo que grabes se guarda solo en este celular.'}</p>`;
+  }
+
+  /* Inicio: el video de cada cámara a un toque (pedido del usuario, 2026-12-07). Nada se carga al entrar: cada cámara es
+     un recuadro oscuro con ▶ y su nombre; al tocarlo se pide ESE video y se ve ahí mismo con sus controles. Una a la vez
+     (tocar otra cierra la anterior): cuida el internet de la casa y los datos del celular. Lo que se abre aquí sigue
+     abierto si se entra a la pantalla de esa cámara, y al revés. */
+  function seccionVivoInicio() {
+    const lista = camaras();
+    if (prefs.modo !== 'real' || !lista.length || !window.RTCPeerConnection) return '';
+    const varias = lista.length > 1;
+    const activa = lista.find((c) => vivo.cam === c.id && (vivo.estado === 'conectando' || vivo.estado === 'en_vivo'));
+    const conMensaje = !activa && lista.find((c) => vivo.cam === c.id && vivo.mensaje);
+    const recuadro = (c) => {
+      const nombre = varias ? nombreCamara(c) : 'Cámara';
+      const puede = enLinea(c) && conSenal(c); // sin señal de la cámara, el video tampoco llegaría
+      const tono = !conectadoAlServidor() || !c.conexion ? '' : conSenal(c) ? ' vivo-mini--en-linea' : ' vivo-mini--fuera';
+      return `<button type="button" class="vivo-mini${tono}" data-accion="vivo-ver" data-camara="${esc(c.id)}"${puede ? '' : ' disabled'}
+          aria-label="${puede ? `Ver ${esc(nombre)} en vivo` : `${esc(nombre)}: ${esc(textoCamara(c))}`}">
+        <span class="vivo-mini-play">${icono(puede ? 'play' : 'videoApagado')}</span>
+        <span class="vivo-mini-pie"><span class="vivo-mini-punto"></span><span class="vivo-mini-nombre">${esc(nombre)}</span></span>
+        <span class="vivo-mini-estado">${puede ? (activa ? 'Ver en vivo' : '') : esc(textoCamara(c))}</span>
+      </button>`;
+    };
+    const resto = lista.filter((c) => c !== activa);
+    return `<section class="grupo">
+      <h2 class="rotulo-seccion">En vivo</h2>
+      ${activa ? reproductorVivo(activa, varias ? nombreCamara(activa) : '') : ''}
+      ${conMensaje ? `<p class="vivo-nota${vivo.estado === 'error' ? ' vivo-nota--error' : ''}" role="status">${varias ? esc(nombreCamara(conMensaje)) + ': ' : ''}${esc(vivo.mensaje)}</p>` : ''}
+      ${resto.length ? `<div class="vivos${resto.length === 1 && !varias ? ' vivos--una' : ''}${activa ? ' vivos--bajo' : ''}">${resto.map(recuadro).join('')}</div>` : ''}
     </section>`;
   }
 
@@ -3441,8 +3483,8 @@
         animarPaso(c, anterior, st.vista);
       }
     }
-    // El video en vivo, solo en la pantalla de su cámara: al salir (o elegir otra) se cierra
-    if (st.vista === 'camara' && vivo.pc && vivo.cam === camVista().id) montarVivo();
+    // El video en vivo, en Inicio o en la pantalla de su cámara: al ir a otra parte (o elegir otra cámara) se cierra
+    if (vivo.pc && (st.vista === 'inicio' || (st.vista === 'camara' && vivo.cam === camVista().id))) montarVivo();
     else if (vivo.pc) pararVivo();
     if (st.vista === 'escanear') montarEscaner();
     else if (escaneando()) cancelarEscaneo(); // salió de la pantalla a medio escanear: no se guarda nada

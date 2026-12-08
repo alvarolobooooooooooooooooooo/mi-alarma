@@ -387,6 +387,7 @@ a.fila { color: inherit; text-decoration: none; }
   backdrop-filter: blur(8px);
 }
 .vivo-insignia { left: 12px; text-transform: uppercase; }
+.vivo-insignia-nombre { text-transform: none; font-weight: 500; }
 /* «Foto de ahora»: dice que es una foto y de qué hora (no el video en vivo) */
 .foto-marco { position: relative; }
 .vivo-insignia--foto .ic { width: 16px; height: 16px; }
@@ -402,6 +403,65 @@ a.fila { color: inherit; text-decoration: none; }
   0%, 100% { opacity: 1; }
   50% { opacity: .3; }
 }
+/* Inicio: un recuadro por cámara para ver su video (nada se carga hasta tocarlo). Oscuro como el video, con ▶ al
+   centro y abajo el nombre con su punto: verde en línea, rojo sin señal (como las tarjetas de arriba). Mientras una se
+   ve, las demás quedan como filas delgadas debajo («▶ Patio · Ver en vivo»). */
+.vivos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e-3); }
+.vivos--una,
+.vivos--bajo { grid-template-columns: minmax(0, 1fr); }
+.vivo-mini {
+  position: relative;
+  min-width: 0;
+  aspect-ratio: 16 / 9;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--c-24);
+  background: radial-gradient(120% 100% at 50% 35%, #232323 0%, #0A0A0A 72%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07), var(--sombra);
+  color: #FFFFFF;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 160ms var(--ease-out);
+}
+.vivo-mini:active:not(:disabled) { transform: scale(.97); }
+.vivo-mini:disabled { cursor: default; }
+.vivo-mini-play {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--blanco);
+  color: var(--negro);
+  box-shadow: 0 0 0 6px rgba(255, 255, 255, .08);
+}
+.vivo-mini-play .ic { width: 20px; height: 20px; margin-left: 2px; }
+.vivo-mini:disabled .vivo-mini-play { top: 34%; width: 36px; height: 36px; background: rgba(255, 255, 255, .1); color: rgba(255, 255, 255, .6); box-shadow: none; }
+.vivo-mini:disabled .vivo-mini-play .ic { width: 18px; height: 18px; margin-left: 0; }
+.vivo-mini-pie { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--t-14); font-weight: 600; }
+.vivo-mini-nombre { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vivo-mini-punto { flex: none; width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .45); }
+.vivo-mini--en-linea .vivo-mini-punto { background: var(--verde); box-shadow: 0 0 6px rgba(46, 217, 1, .7); }
+.vivo-mini--fuera .vivo-mini-punto { background: var(--rojo-brillo); }
+.vivo-mini-estado { font-size: 12px; color: rgba(255, 255, 255, .7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vivo-mini-estado:empty { display: none; }
+/* Con otra cámara en vivo arriba: fila delgada */
+.vivos--bajo .vivo-mini { aspect-ratio: auto; min-height: 64px; flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--e-3); border-radius: var(--c-16); }
+.vivos--bajo .vivo-mini-play { position: static; transform: none; flex: none; width: 40px; height: 40px; box-shadow: none; }
+.vivos--bajo .vivo-mini-pie { flex: 1; font-size: var(--t-16); }
+.vivos--bajo .vivo-mini-estado { font-size: var(--t-14); }
+
 /* Los controles del video, con su nombre (como «Foto de ahora · Familia · Historial»): Hablar, Escuchar, Grabar,
    Cerrar. Con solo íconos no se sabía si la bocina era para hablar o para escuchar (el usuario, 2026-12-07) */
 .vivo-acciones { display: flex; justify-content: space-between; gap: var(--e-1); }
