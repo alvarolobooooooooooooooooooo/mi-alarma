@@ -135,8 +135,9 @@
       vapid: null,         // clave pública de los avisos push de la cámara
       clave: null,         // clave pública para cifrar el escaneo de caras
       avisos: null,        // {telefonos, ultimo, motivo}
-      // gracia_s: tiempo para reconocer a la familia tras el pitido · pausa_s: pausa tras reconocerla (Ajustes)
-      ajustes: { familiares: false, sirena: true, saludo: true, gracia_s: 10, pausa_s: 30, zona: null },
+      // gracia_s: tiempo para reconocer a la familia tras el pitido · pausa_s: pausa tras reconocerla · sirena_s: cuánto
+      // suena la sirena si nadie la apaga, 0 = sin límite (Ajustes)
+      ajustes: { familiares: false, sirena: true, saludo: true, gracia_s: 10, pausa_s: 30, sirena_s: 120, zona: null },
       zonaEdicion: null,   // {puntos: [[x, y], ...]} mientras se marca la zona en la pantalla «Zona de vigilancia»
       perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
       dispositivo: null,   // estado y ajustes de la cámara que publica la PC (camara/dispositivo)
@@ -154,7 +155,11 @@
   // Los tiempos de la sirena que se eligen en Ajustes (la PC los usa al momento)
   const GRACIAS = [10, 20, 30, 45];
   const PAUSAS = [30, 60, 180, 300];
+  // Cuánto suena la sirena si nadie la apaga (pedido del usuario, 2026-12-08). 0: sin límite, hasta que reconozca una
+  // cara de la familia o la apaguen desde BloK
+  const DURACIONES = [120, 300, 900, 0];
   const textoTiempo = (s) => (s < 60 ? `${s} s` : s === 60 ? '1 min' : `${s / 60} min`);
+  const textoDuracion = (s) => (s ? textoTiempo(s) : 'Sin límite');
   // Lo que falta para una hora (epoch), para leerlo de un vistazo: «45 s» o «4:05 min»
   function faltan(hasta) {
     const s = Math.max(0, Math.ceil(hasta - Date.now() / 1000));
@@ -1257,7 +1262,8 @@
       case 'ajustes': {
         const a = jsonDe(datos);
         if (a) cam.ajustes = { familiares: !!a.familiares, gracia_s: GRACIAS.includes(a.gracia_s) ? a.gracia_s : 10,
-                               pausa_s: PAUSAS.includes(a.pausa_s) ? a.pausa_s : 30, sirena: a.sirena !== false, saludo: a.saludo !== false, zona: zonaValida(a.zona) };
+                               pausa_s: PAUSAS.includes(a.pausa_s) ? a.pausa_s : 30, sirena_s: DURACIONES.includes(a.sirena_s) ? a.sirena_s : 120,
+                               sirena: a.sirena !== false, saludo: a.saludo !== false, zona: zonaValida(a.zona) };
         break;
       }
       case 'registro': recibirRegistro(jsonDe(datos)); return;
@@ -3176,11 +3182,15 @@
             ${segmentos('gracia', opcionesTiempo(GRACIAS), cam.ajustes.gracia_s, deshabilitado, 'Tiempo para reconocerte')}
           </div>
           <div class="fila fila--columna">
+            <span class="fila-texto"><span class="fila-titulo">Cuánto suena la sirena</span><span class="fila-sub">Si nadie la apaga. Con «Sin límite», suena hasta que reconozca tu cara o toques «Apagar sirena».</span></span>
+            ${segmentos('duracion', DURACIONES.map((v) => ({ valor: v, texto: textoDuracion(v) })), cam.ajustes.sirena_s, deshabilitado, 'Cuánto suena la sirena')}
+          </div>
+          <div class="fila fila--columna">
             <span class="fila-texto"><span class="fila-titulo">Pausa al reconocerte</span><span class="fila-sub">Después de reconocerte, no pita ni avisa hasta que pase este tiempo sin ver a nadie.</span></span>
             ${segmentos('pausa', opcionesTiempo(PAUSAS), cam.ajustes.pausa_s, deshabilitado, 'Pausa al reconocerte')}
           </div>
         </div>
-        <p class="ayuda-lista">Más tiempo es más cómodo para la familia; menos tiempo es más seguro.</p>
+        <p class="ayuda-lista">Para reconocerte y pausa: más tiempo es más cómodo para la familia; menos tiempo es más seguro.</p>
       </section>`;
   }
 
@@ -3257,7 +3267,9 @@
       { ic: 'volumen', texto: 'Si la sirena suena y no hay peligro, <strong>abre BloK</strong>.' },
       { ic: 'volumenX', texto: () => `En <strong>Inicio</strong> aparece un botón rojo: <strong>«Apagar sirena»</strong>. Tócalo${variasCamaras() ? ' y se callan <strong>todas las cámaras</strong>' : ''}.` },
       { ic: 'escanear', texto: 'También se calla sola si la cámara <strong>reconoce tu cara</strong>.' },
-      { ic: 'reloj', texto: 'Si nadie la apaga, se calla sola a los <strong>2 minutos</strong>.' },
+      { ic: 'reloj', texto: () => (casa().ajustes.sirena_s
+        ? `Si nadie la apaga, se calla sola a los <strong>${casa().ajustes.sirena_s / 60} minutos</strong>. Puedes cambiarlo en <strong>Ajustes</strong>.`
+        : 'Si nadie la apaga, <strong>sigue sonando</strong>. Puedes cambiarlo en <strong>Ajustes</strong>.') },
     ] },
     { id: 'vivo', ic: 'camara', titulo: 'Ver tus cámaras', sub: 'Lo que pasa en tu casa, ahora mismo', pasos: [
       { ic: 'camara', texto: () => `En <strong>Inicio</strong>, toca el botón negro <strong>${variasCamaras() ? '«Ver las cámaras en vivo»' : '«Ver en vivo»'}</strong>.` },
@@ -4500,6 +4512,16 @@
     }
     if (e.target.name === 'pitido') {
       enviarAjusteCamara('pitido', e.target.value);
+      return;
+    }
+
+    if (e.target.name === 'duracion') {
+      const s = Number(e.target.value);
+      cam.ajustes.sirena_s = s;
+      if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
+      else nota(s ? `Listo: si nadie la apaga, la sirena se calla sola a los ${textoTiempo(s)}.`
+        : 'Listo: la sirena suena hasta que reconozca tu cara o toques «Apagar sirena».');
+      render();
       return;
     }
 
