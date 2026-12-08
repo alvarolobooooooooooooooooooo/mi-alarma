@@ -49,6 +49,8 @@
   --rojo-brillo: #F2645B;
   --rojo-suave: #F8DAD8;
   --rojo-texto: #A31A13;
+  --verde-suave: #DDF3D4;   /* como --rojo-suave y --rojo-texto: la tarjeta de la cámara en línea en Inicio */
+  --verde-texto: #1D6B08;
   --aviso: #D99A00;
   --aviso-suave: #FFF1CC;
   --aviso-texto: #7A5200;
@@ -114,6 +116,8 @@
     --heroe-brillo: #3A3A3A;
     --rojo-suave: #3B1513;
     --rojo-texto: #FF9C95;
+    --verde-suave: #173A10;
+    --verde-texto: #8EE070;
     --aviso-suave: #2E2408;
     --aviso-texto: #F2C46B;
     --interruptor-apagado: #5A5A5A;
@@ -141,6 +145,8 @@
   --heroe-brillo: #3A3A3A;
   --rojo-suave: #3B1513;
   --rojo-texto: #FF9C95;
+  --verde-suave: #173A10;
+  --verde-texto: #8EE070;
   --aviso-suave: #2E2408;
   --aviso-texto: #F2C46B;
   --interruptor-apagado: #5A5A5A;
@@ -1337,11 +1343,13 @@ button.fila, label.fila { cursor: pointer; }
 .tarjeta--negra .tarjeta-sub { color: var(--sobre-heroe-2); }
 
 /* Inicio: la cámara en línea, con un verde sutil; la que no, con un rojo sutil (pedido del usuario, 2026-12-07) */
+/* La verde, igual que la roja (al usuario le gustó la roja, no la negra con brillo) */
 .tarjeta--en-linea {
-  background: radial-gradient(130% 110% at 0% 0%, rgba(46, 217, 1, .17), rgba(46, 217, 1, 0) 62%), var(--heroe);
-  box-shadow: var(--sombra), inset 0 0 0 1px rgba(46, 217, 1, .32);
+  background: linear-gradient(rgba(46, 217, 1, .07), rgba(46, 217, 1, .07)), var(--superficie);
+  box-shadow: var(--sombra), inset 0 0 0 1px rgba(46, 217, 1, .38);
 }
-.tarjeta--en-linea .tarjeta-icono { background: rgba(46, 217, 1, .16); color: var(--verde); }
+.tarjeta--en-linea .tarjeta-icono { background: var(--verde-suave); color: var(--verde-texto); }
+.tarjeta--en-linea .tarjeta-sub { color: var(--verde-texto); }
 .tarjeta--fuera {
   background: linear-gradient(rgba(217, 42, 33, .07), rgba(217, 42, 33, .07)), var(--superficie);
   box-shadow: var(--sombra), inset 0 0 0 1px rgba(217, 42, 33, .30);

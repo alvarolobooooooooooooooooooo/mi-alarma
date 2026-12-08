@@ -536,7 +536,7 @@
     const tarjeta = (c) => {
       const urg = alertaDe(c) || sirenaCamara(c) === 'alarma';
       const sabe = conectadoAlServidor() && !!c.conexion;
-      const tono = urg ? ' tarjeta--alerta' : !sabe ? '' : conSenal(c) ? ' tarjeta--negra tarjeta--en-linea' : ' tarjeta--fuera';
+      const tono = urg ? ' tarjeta--alerta' : !sabe ? '' : conSenal(c) ? ' tarjeta--en-linea' : ' tarjeta--fuera';
       return `<a class="tarjeta${varias ? '' : ' tarjeta--sola'}${tono}" href="${alertaDe(c) ? '#alerta' : '#camara'}" data-camara="${esc(c.id)}">
         <span class="tarjeta-icono">${icono(urg ? 'escudoAlerta' : 'camara')}</span>
         <span class="tarjeta-titulo">${varias ? esc(nombreCamara(c)) : 'Cámara'}</span>
