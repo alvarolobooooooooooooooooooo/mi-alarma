@@ -20,7 +20,7 @@
   const CLAVE_PREFS = 'mi-alarma:prefs';
   const VISTAS = ['inicio', 'historial', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
-  const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'muestras', 'perfil', 'dispositivo', 'zona', 'envivo'];
+  const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'muestras', 'perfil', 'dispositivo', 'zona', 'envivo', 'ayuda', 'ayudaTema'];
 
   const $ = (s) => document.querySelector(s);
   // Cuentas (cuentas.js): solo en Firebase Hosting; en GitHub Pages la app sigue con código y contraseña a mano
@@ -68,6 +68,7 @@
     play: '<path d="M7 5.2a1.5 1.5 0 0 1 2.26-1.3l10.5 6.3a2 2 0 0 1 0 3.43L9.26 19.9A1.5 1.5 0 0 1 7 18.6z" fill="currentColor" stroke="none"/>',
     videoApagado: '<path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.06A.5.5 0 0 1 22 7.87v8.2"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/>',
     salir: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
+    ayuda: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
   };
 
   function icono(nombre, clase) {
@@ -478,6 +479,9 @@
       case 'sirena_ok': return { titulo: 'La sirena volvió a funcionar', icono: 'volumen', tono: 'ok' };
       case 'firmware': return { titulo: `Firmware ${ev.version || ''} sin probar en BloK`, icono: 'info', tono: 'peligro' };
       case 'manipulada': return { titulo: 'Taparon o movieron la cámara', icono: 'escudoAlerta', tono: 'peligro' };
+      // Pitó por el sensor de la cámara y la IA no vio a nadie (pedido del usuario, 2026-12-08: oyó el pitido y
+      // BloK decía «Vigilando» sin explicar por qué)
+      case 'descartado': return { titulo: 'Pitó, pero no era una persona', sub: 'BloK revisó y no vio a nadie: no sonó la sirena', icono: 'volumen', tono: '' };
       default: return { titulo: ev.e, icono: 'camara', tono: '' };
     }
   }
@@ -485,9 +489,10 @@
   function filaEvento(ev, conDia) {
     const info = infoEventoCamara(ev);
     const hora = !ev.t ? 'Hora desconocida' : conDia ? cuando(ev.t) : fmtHora.format(ev.t * 1000);
+    const sub = [ev.camara, info.sub].filter(Boolean).join(' · ');
     return `<div class="fila">
       <span class="fila-icono${info.tono ? ' fila-icono--' + info.tono : ''}">${icono(info.icono)}</span>
-      <span class="fila-texto"><span class="fila-titulo">${esc(info.titulo)}</span>${ev.camara ? `<span class="fila-sub">${esc(ev.camara)}</span>` : ''}</span>
+      <span class="fila-texto"><span class="fila-titulo">${esc(info.titulo)}</span>${sub ? `<span class="fila-sub">${esc(sub)}</span>` : ''}</span>
       <span class="fila-valor fila-valor--suave">${hora}</span>
     </div>`;
   }
@@ -3224,6 +3229,181 @@
     </div>`);
   }
 
+  /* ---------- Ayuda: «¿Qué puede hacer BloK?» ----------
+     Pedido del usuario (2026-12-08): un botón de ayuda arriba a la derecha, con una página interactiva y muy fácil de
+     usar para personas de la tercera edad. Cada tema va paso a paso: una idea por pantalla, letra grande, un dibujo
+     que se traza en el recuadro de la marca, «Escuchar» (lo lee en voz alta) y, al final, «Probar» lleva al lugar de
+     la app donde se hace. Los textos con función usan lo de esta casa (el tiempo elegido, cuántas cámaras). */
+  const AYUDA = [
+    { id: 'vigila', ic: 'escudoCheck', titulo: 'Cuida tu casa', sub: 'Lo que BloK hace solo, todo el día', pasos: [
+      { ic: 'camara', texto: 'BloK mira tu casa con la cámara <strong>de día y de noche</strong>, sin parar.' },
+      { ic: 'escudoCheck', texto: 'Si todo está bien, en <strong>Inicio</strong> tu cámara dice <strong>«Vigilando»</strong>.' },
+      { ic: 'check', texto: 'No tienes que hacer nada: <strong>BloK trabaja solo</strong>.' },
+    ], probar: { texto: 'Ver Inicio', href: '#inicio', ic: 'casa' } },
+    { id: 'llega', ic: 'persona', titulo: 'Si llega alguien', sub: 'El pitido, la sirena y el aviso', pasos: [
+      { ic: 'volumen', texto: 'Cuando la cámara ve a una persona, se oye <strong>un pitido corto</strong>.' },
+      { ic: 'escanear', texto: 'Si eres tú o alguien de tu familia, <strong>mira a la cámara</strong>. BloK te reconoce y no pasa nada más.' },
+      { ic: 'campana', texto: () => `Si en <strong>${graciaSirena()} segundos</strong> no reconoce a nadie, suena la <strong>sirena</strong> y te llega un <strong>aviso al celular</strong>.` },
+      { ic: 'historial', texto: 'A veces pita por una sombra o un reflejo. Si BloK revisa y no era una persona, <strong>no suena la sirena</strong> y lo anota en el <strong>Historial</strong>.' },
+    ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
+    { id: 'sirena', ic: 'volumenX', titulo: 'Apagar la sirena', sub: 'Si suena y no hay peligro', pasos: [
+      { ic: 'volumen', texto: 'Si la sirena suena y no hay peligro, <strong>abre BloK</strong>.' },
+      { ic: 'volumenX', texto: 'En <strong>Inicio</strong> aparece un botón rojo: <strong>«Apagar sirena»</strong>. Tócalo.' },
+      { ic: 'escanear', texto: 'También se calla sola si la cámara <strong>reconoce tu cara</strong>.' },
+      { ic: 'reloj', texto: 'Si nadie la apaga, se calla sola a los <strong>2 minutos</strong>.' },
+    ] },
+    { id: 'vivo', ic: 'camara', titulo: 'Ver tus cámaras', sub: 'Lo que pasa en tu casa, ahora mismo', pasos: [
+      { ic: 'camara', texto: () => `En <strong>Inicio</strong>, toca el botón negro <strong>${variasCamaras() ? '«Ver las cámaras en vivo»' : '«Ver en vivo»'}</strong>.` },
+      { ic: 'maximizar', texto: () => (variasCamaras()
+        ? 'Vas a ver <strong>todas tus cámaras a la vez</strong>. Toca una para elegirla.'
+        : 'Vas a ver tu cámara <strong>en vivo</strong>, como en la tele.') },
+      { ic: 'imagen', texto: 'Abajo hay botones para <strong>sacar una foto</strong> o <strong>grabar un video</strong>. Se guardan solo en tu celular.' },
+      { ic: 'reloj', texto: 'Para salir, toca la flecha de arriba. El video se cierra solo a los <strong>10 minutos</strong>.' },
+    ], probar: { texto: 'Ver las cámaras', accion: 'ir-envivo', ic: 'camara', puede: () => !!camaraParaVer() } },
+    { id: 'hablar', ic: 'microfono', titulo: 'Hablar por la cámara', sub: 'Tu voz sale por la cámara', pasos: [
+      { ic: 'camara', texto: () => (variasCamaras()
+        ? 'Abre las <strong>cámaras en vivo</strong> y toca la cámara por donde quieres hablar.'
+        : 'Abre la cámara <strong>en vivo</strong>.') },
+      { ic: 'microfono', texto: '<strong>Mantén apretado</strong> el botón <strong>«Hablar»</strong> mientras hablas. Tu voz sale por la cámara.' },
+      { ic: 'check', texto: 'Suelta el botón al terminar. Tu micrófono <strong>solo se abre mientras lo aprietas</strong>.' },
+      { ic: 'volumen', texto: 'Para oír lo que pasa en la casa, toca <strong>«Escuchar»</strong>.' },
+    ], probar: { texto: 'Ver las cámaras', accion: 'ir-envivo', ic: 'camara', puede: () => !!camaraParaVer() } },
+    { id: 'familia', ic: 'usuarios', titulo: 'Tu familia', sub: 'Para que BloK los reconozca', pasos: [
+      { ic: 'usuarios', texto: 'BloK aprende la <strong>cara de tu familia</strong>, para que la sirena no suene cuando llegan.' },
+      { ic: 'escanear', texto: 'Para agregar a alguien, ve a <strong>Ajustes → Familia</strong> y escanea su cara con el celular.' },
+      { ic: 'volumen', texto: 'Cuando llega alguien de la familia, la cámara puede <strong>saludarlo por su nombre</strong>.' },
+    ], probar: { texto: 'Ver la familia', href: '#familia', ic: 'usuarios' } },
+    { id: 'llamar', ic: 'telefono', titulo: 'Pedir ayuda', sub: 'Llamar a la caseta o al 911', pasos: [
+      { ic: 'escudoAlerta', texto: 'Si la cámara ve a un <strong>desconocido</strong>, en Inicio aparecen botones para llamar.' },
+      { ic: 'telefono', texto: () => `Toca <strong>«Llamar a la caseta»</strong> o <strong>«Llamar al ${esc(prefs.contactos.emergencias || '911')}»</strong> y tu teléfono llama.` },
+      { ic: 'info', texto: 'BloK <strong>no llama solo</strong>: así no hay llamadas por error.' },
+      { ic: 'casa', texto: 'El número de la caseta se guarda en <strong>Ajustes → Emergencias</strong>.' },
+    ], probar: { texto: 'Ver los números', accion: 'contactos', ic: 'telefono' } },
+    { id: 'historial', ic: 'historial', titulo: 'Ver lo que pasó', sub: 'Quién llegó y a qué hora', pasos: [
+      { ic: 'historial', texto: 'Toca <strong>Historial</strong>, abajo en la pantalla, para ver lo que vio la cámara.' },
+      { ic: 'casa', texto: 'Ahí sale <strong>quién llegó</strong> y <strong>a qué hora</strong>.' },
+      { ic: 'escudoAlerta', texto: 'Lo que sale en <strong>rojo</strong> es importante: un desconocido, o que <strong>taparon o movieron</strong> la cámara.' },
+    ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
+  ];
+
+  const temaAyuda = () => AYUDA.find((t) => t.id === st.ayudaTema) || null;
+  const pasoAyuda = (t) => Math.max(0, Math.min(t.pasos.length - 1, st.ayudaPaso || 0));
+  const textoPaso = (p) => (typeof p.texto === 'function' ? p.texto() : p.texto);
+
+  // El dibujo de cada paso: el ícono en verde dentro del recuadro oscuro de la marca (como el logo). Cada trazo lleva
+  // pathLength 100 para dibujarse al aparecer (animarAyuda)
+  function dibujoAyuda(ic) {
+    const trazos = (I[ic] || I.info).replace(/<(path|circle|rect|line|polyline|polygon|ellipse)\b/g, '<$1 pathLength="100"');
+    return `<div class="ayuda-dibujo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false">${trazos}</svg></div>`;
+  }
+
+  function vistaAyuda() {
+    const habla = 'speechSynthesis' in window;
+    return `${volverInicio()}
+      ${titular('¿Qué puede hacer BloK?', 'Toca un tema y te lo explicamos paso a paso.')}
+      <div class="lista guia-temas">${AYUDA.map((t) => `<a class="fila ayuda-fila" href="#ayuda=${t.id}">
+          <span class="fila-icono">${icono(t.ic)}</span>
+          <span class="fila-texto"><span class="fila-titulo">${esc(t.titulo)}</span><span class="fila-sub">${esc(t.sub)}</span></span>
+          ${icono('derecha', 'ic--20 fila-flecha')}
+        </a>`).join('')}</div>
+      <section class="grupo">
+        <h2 class="rotulo-seccion">¿Te cuesta leer?</h2>
+        <div class="lista guia-temas">
+          <label class="fila ayuda-fila" for="swLetra">
+            <span class="fila-icono">${icono('letra')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Letra más grande</span><span class="fila-sub">Agranda toda la app en este teléfono</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swLetra"${prefs.letraGrande ? ' checked' : ''}>
+          </label>
+        </div>
+      </section>
+      ${habla ? '<p class="pie">En cada tema puedes tocar «Escuchar» y BloK te lo lee en voz alta.</p>' : ''}`;
+  }
+
+  function vistaAyudaTema() {
+    const t = temaAyuda();
+    if (!t) return vistaAyuda();
+    const n = t.pasos.length;
+    const i = pasoAyuda(t);
+    const p = t.pasos[i];
+    const ultimo = i === n - 1;
+    const puntos = t.pasos.map((_, k) => `<span class="ayuda-punto${k === i ? ' ayuda-punto--actual' : k < i ? ' ayuda-punto--hecho' : ''}"></span>`).join('');
+    const fuerte = (texto, ic) => `<span>${esc(texto)}</span><span class="boton-circulo">${icono(ic, 'ic--20')}</span>`;
+    let siguiente;
+    if (!ultimo) {
+      siguiente = boton({ accion: 'ayuda-siguiente', texto: 'Siguiente', tipo: 'fuerte', ic: 'adelante' });
+    } else if (t.probar && t.probar.href) {
+      siguiente = `<a class="boton boton--fuerte" href="${t.probar.href}">${fuerte(t.probar.texto, t.probar.ic)}</a>`;
+    } else if (t.probar) {
+      siguiente = boton({ accion: t.probar.accion, texto: t.probar.texto, tipo: 'fuerte', ic: t.probar.ic,
+        deshabilitado: t.probar.puede ? !t.probar.puede() : false });
+    } else {
+      siguiente = `<a class="boton boton--fuerte" href="#ayuda">${fuerte('Listo', 'check')}</a>`;
+    }
+    const leyendo = vozAyuda.leyendo;
+    return `<a class="volver" href="#ayuda">${icono('derecha')}<span>Ayuda</span></a>
+      <section class="ayuda-paso">
+        <p class="ayuda-tema">${esc(t.titulo)}</p>
+        ${dibujoAyuda(p.ic)}
+        <div class="ayuda-progreso" aria-hidden="true">${puntos}</div>
+        <p class="ayuda-texto" aria-live="polite">${textoPaso(p)}</p>
+        <p class="ayuda-cuenta">Paso ${i + 1} de ${n}</p>
+      </section>
+      <div class="ayuda-botones">
+        ${'speechSynthesis' in window ? `<button type="button" class="boton boton--suave${leyendo ? ' ayuda-leyendo' : ''}" data-accion="ayuda-escuchar">${icono(leyendo ? 'detener' : 'volumen', 'ic--20')}<span>${leyendo ? 'Detener' : 'Escuchar'}</span></button>` : ''}
+        <div class="ayuda-pasos">
+          ${i > 0 ? `<button type="button" class="boton boton--suave ayuda-atras" data-accion="ayuda-atras">${icono('derecha', 'ic--20')}<span>Atrás</span></button>` : ''}
+          ${siguiente}
+        </div>
+        ${ultimo ? '<a class="enlace" href="#ayuda">Ver otros temas</a>' : ''}
+      </div>`;
+  }
+
+  // Al cambiar de paso: el paso entra del lado hacia donde se va y su dibujo se traza en verde, trazo por trazo.
+  // dir 0 (al entrar al tema): solo el dibujo (la pantalla ya se desliza con animarPaso)
+  function animarAyuda(dir) {
+    const paso = document.querySelector('.ayuda-paso');
+    if (!paso || !paso.animate || menosMovimiento.matches) return;
+    if (dir) {
+      paso.animate([{ opacity: 0, transform: `translateX(${dir * 28}px)` }, { opacity: 1, transform: 'translateX(0)' }],
+        { duration: 340, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+    }
+    paso.querySelectorAll('.ayuda-dibujo [pathLength]').forEach((el, k) => el.animate(
+      [{ strokeDashoffset: 100 }, { strokeDashoffset: 0 }],
+      { duration: 650, delay: 140 + k * 110, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'backwards' }));
+  }
+
+  // «Escuchar»: la voz del teléfono lee el paso en español (sin las marcas del texto). Se calla al cambiar de paso,
+  // de pantalla o al salir de BloK
+  const vozAyuda = { leyendo: false, u: null };
+
+  function callarAyuda() {
+    if (!vozAyuda.leyendo) return;
+    vozAyuda.leyendo = false;
+    try { speechSynthesis.cancel(); } catch (e) { /* sin voz */ }
+  }
+
+  function leerAyuda(html) {
+    if (!('speechSynthesis' in window)) return;
+    const texto = html.replace(/<[^>]+>/g, '').replace(/\s*→\s*/g, ', ').replace(/[«»]/g, '');
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(texto);
+    const voces = speechSynthesis.getVoices();
+    const voz = voces.find((v) => /^es[-_](MX|US|419|HN)/i.test(v.lang)) || voces.find((v) => /^es([-_]|$)/i.test(v.lang));
+    if (voz) u.voice = voz;
+    u.lang = voz ? voz.lang : 'es-MX';
+    u.rate = 0.9;
+    u.onend = u.onerror = () => {
+      if (vozAyuda.u !== u || !vozAyuda.leyendo) return;
+      vozAyuda.leyendo = false;
+      render();
+    };
+    vozAyuda.u = u;
+    vozAyuda.leyendo = true;
+    speechSynthesis.speak(u);
+  }
+
+  document.addEventListener('visibilitychange', () => { if (document.hidden && vozAyuda.leyendo) { callarAyuda(); render(); } });
+
   function vistaHistorial() {
     const h = todosLosEventos();
     const cabeza = titular('Historial', variasCamaras() ? 'Lo que han visto tus cámaras' : 'Lo que ha visto tu cámara');
@@ -3489,29 +3669,6 @@
   // Vigila de verdad: su programa está en línea y la cámara manda video (sin corriente o sin WiFi, no)
   const conSenal = (c) => c.conexion === 'en_linea' && !(c.estado && c.estado.senal === false);
 
-  // El estado que importa es el de las cámaras. Con varias, cuántas vigilan: «2/2» en verde, «1/2» en amarillo si
-  // falta alguna y en rojo si no hay ninguna (pedido del usuario, 2026-12-05). Con una, también rojo si no vigila.
-  function chipDe() {
-    if (prefs.modo !== 'real') return ['punto--apagado', 'Sin conectar'];
-    if (st.conexion === 'sin_servidor') return ['punto--aviso', 'Sin internet'];
-    if (st.conexion === 'sin_permiso') return ['punto--aviso', 'Revisa la contraseña'];
-    if (!conectadoAlServidor()) return ['punto--cargando', 'Conectando…'];
-    if (sirenaSonando()) return ['punto--peligro', '¡Sirena!'];
-    if (alertaActiva()) return ['punto--peligro', '¡Desconocido!'];
-    const todas = camaras();
-    const sabidas = todas.filter((c) => c.conexion).length;
-    if (!sabidas || (sabidas < todas.length && Date.now() - (st.enLineaDesde || 0) < ESPERA_CAMARAS_MS)) {
-      return ['punto--cargando', todas.length > 1 ? 'Buscando las cámaras…' : 'Buscando la cámara…'];
-    }
-    const vigilan = todas.filter(conSenal).length;
-    if (todas.length > 1) {
-      const clase = vigilan === todas.length ? 'punto--ok' : vigilan ? 'punto--aviso' : 'punto--peligro';
-      return [clase, `${vigilan}/${todas.length} cámaras en línea`];
-    }
-    if (vigilan) return ['punto--ok', 'Cámara en línea'];
-    return ['punto--peligro', cam.conexion === 'en_linea' ? 'Cámara sin señal' : 'Cámara apagada'];
-  }
-
   /*
     Actualizar sin redibujar: en vez de borrar la pantalla y pintarla de nuevo,
     se compara con lo nuevo y solo se cambia lo que cambió. Así los elementos
@@ -3563,9 +3720,6 @@
   function render() {
     const mirando = st.vista === 'camara' ? camVista().id : '';
     if (mirando !== camaraMirada) { camaraMirada = mirando; miradaDesde = Date.now(); }
-    const [clase, texto] = chipDe();
-    pintar($('#chip'), `<span class="chip-cuerpo"><span class="punto ${clase}"></span>${texto}</span><span class="sr">. Toca para cambiar la conexión</span>`);
-
     document.title = alertaActiva() ? '¡Desconocido! · BloK' : 'BloK';
     $('#insigniaInicio').hidden = !alertaActiva();
     // La zona se marca desde Ajustes (apartado de la cámara): esa pestaña queda encendida
@@ -3587,6 +3741,8 @@
       st.vista === 'perfil' ? vistaPerfil() :
       st.vista === 'zona' ? vistaZona() :
       st.vista === 'envivo' ? vistaEnVivo() :
+      st.vista === 'ayuda' ? vistaAyuda() :
+      st.vista === 'ayudaTema' ? vistaAyudaTema() :
       vistaInicio();
     const c = $('#contenido');
 
@@ -3611,6 +3767,7 @@
     }
     // La pantalla de vigilancia va a oscuras y sin las barras; el video en vivo solo vive ahí: al salir se cierra
     document.documentElement.classList.toggle('modo-vigilancia', st.vista === 'envivo');
+    document.documentElement.classList.toggle('modo-guia', st.vista === 'ayudaTema'); // los pasos de la ayuda, sin la barra de abajo
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { // la barra de estado del celular, también oscura
       if (!m.dataset.normal) m.dataset.normal = m.content;
       m.content = st.vista === 'envivo' ? '#050505' : m.dataset.normal;
@@ -3627,7 +3784,8 @@
     desde la derecha; volver, desde la izquierda. Las pestañas de abajo cambian al instante (como en iOS).
     Mismas curva y duración que el cajón de las hojas (--ease-drawer). Con «reducir movimiento», nada.
   */
-  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, zona: 1, envivo: 2 };
+  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, zona: 1, envivo: 2,
+    ayuda: 1, ayudaTema: 2 };
 
   function animarPaso(c, de, a) {
     if (menosMovimiento.matches || !c.animate) return;
@@ -3673,6 +3831,13 @@
       st.perfilId = decodeURIComponent(v.slice(7));
       return 'perfil';
     }
+    if (v.startsWith('ayuda=')) { // un tema de la ayuda, paso a paso: #ayuda=<tema>
+      const tema = decodeURIComponent(v.slice(6));
+      if (!AYUDA.some((t) => t.id === tema)) return 'ayuda';
+      if (st.ayudaTema !== tema) st.ayudaPaso = 0;
+      st.ayudaTema = tema;
+      return 'ayudaTema';
+    }
     return VISTAS.includes(v) || HIJAS.includes(v) ? v : 'inicio';
   }
 
@@ -3682,6 +3847,8 @@
     if (cambio && st.vista === 'muestras' && tomandoMuestras()) cancelarMuestras(); // se fue a mitad: no se guarda
     const desde = st.vista;
     st.vista = nueva;
+    if (cambio || nueva === 'ayudaTema') callarAyuda(); // otro tema u otra pantalla: la voz de la ayuda se calla
+    if (cambio && nueva === 'ayudaTema') st.ayudaPaso = 0; // cada tema empieza por el primer paso
     if (cambio && nueva === 'envivo') {
       st.envivoDesde = HIJAS.includes(desde) || VISTAS.includes(desde) ? desde : 'inicio';
       setTimeout(() => iniciarVigilancia(true), 0);
@@ -3695,6 +3862,7 @@
     cerrarHoja(true);
     render(); // si hay un apartado pedido (st.irA), render baja hasta él
     if (!ir && cambio) window.scrollTo(0, 0);
+    if (nueva === 'ayudaTema') animarAyuda(0); // el dibujo del primer paso se traza al entrar
   });
 
   // Bajar hasta un apartado pedido por el enlace (st.irA); true si lo hizo
@@ -3734,6 +3902,27 @@
       case 'cuenta-salir':
         if (confirm('¿Cerrar sesión en este teléfono?')) cuentas.cerrarSesion();
         break;
+      case 'ayuda-siguiente':
+      case 'ayuda-atras': {
+        const t = temaAyuda();
+        if (!t) break;
+        const dir = el.dataset.accion === 'ayuda-siguiente' ? 1 : -1;
+        st.ayudaPaso = Math.max(0, Math.min(t.pasos.length - 1, pasoAyuda(t) + dir));
+        callarAyuda();
+        render();
+        animarAyuda(dir);
+        break;
+      }
+      case 'ayuda-escuchar': {
+        if (vozAyuda.leyendo) {
+          callarAyuda();
+        } else {
+          const t = temaAyuda();
+          if (t) leerAyuda(textoPaso(t.pasos[pasoAyuda(t)]));
+        }
+        render();
+        break;
+      }
       case 'nombre':
         hojaNombre();
         break;
