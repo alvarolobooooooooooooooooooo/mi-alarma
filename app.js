@@ -1191,10 +1191,14 @@
     const urgenteAntes = alertaActiva() || sirenaSonando();
     const golpe = () => { if (!urgenteAntes && (alertaActiva() || sirenaSonando())) golpeAlarma(); };
     switch (tema) {
-      case 'conexion': cam.conexion = textoDe(datos) || null; break;
+      case 'conexion':
+        cam.conexion = textoDe(datos) || null;
+        if (st.vista === 'envivo') setTimeout(iniciarVigilancia, 0);
+        break;
       case 'estado': {
         const antes = sirenaCamara(cam);
         cam.estado = jsonDe(datos);
+        if (st.vista === 'envivo') setTimeout(iniciarVigilancia, 0);
         if (sirenaCamara(cam) === 'aviso' && antes !== 'aviso') irAlAviso(cam);
         break;
       }
@@ -1574,8 +1578,9 @@
   /* ---------- Video en vivo (blok.Vivo en la PC) ----------
      Lo pasa el servidor de BloK (go2rtc en Oracle) de la cámara al celular por WebRTC, tal cual y sin pasar por la PC:
      no le quita cámaras. La app manda su oferta por cmd ('vivo:{sesion, oferta}') y la PC contesta en «vivo»
-     ({sesion, respuesta} o {sesion, error}). Solo se pide al tocar «Ver en vivo», una cámara a la vez; si nadie mira,
-     el servidor deja de pedirle video a la cámara. Una sola calidad (la ligera de la cámara): sin HD, para cuidar el
+     ({sesion, respuesta} o {sesion, error}). Solo se pide al abrir la pantalla de vigilancia: ahí se ven todas las
+     cámaras a la vez (grilla, pedido del usuario 2026-12-08), una sesión por cámara; si nadie mira, el servidor deja de
+     pedirle video a la cámara. Una sola calidad (la ligera de la cámara): sin HD, para cuidar el
      internet de la casa y el del servidor (pedido del usuario, 2026-12-07).
      Grabar: MediaRecorder, en el celular. Se guarda solo en el celular (nada en la PC ni en el servidor). */
   const VIVO_ESPERA_MS = 25000;            // sin video en este tiempo: no se pudo
@@ -1583,13 +1588,21 @@
   const GRABACION_MAX_MS = 5 * 60 * 1000;  // la grabación vive en la memoria del celular hasta guardarla
   const TIPOS_GRABACION = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   const vivo = {
-    cam: '', sesion: '', estado: '', mensaje: '', // estado: conectando · en_vivo · cerrado · error
-    pc: null, stream: null, espera: 0, limite: 0, sonido: false,
-    rec: null, recDesde: 0, recReloj: 0, recFin: 0,
+    sel: '',                               // la cámara elegida en la grilla: Hablar, Escuchar, Foto y Grabar van a ella
+    ses: {},                               // por cámara: {sesion, estado, mensaje, pc, stream, espera}; estado: conectando · en_vivo · cerrado · error
+    auto: false,                           // en la pantalla de vigilancia: abrir solas las cámaras que se vayan conectando
+    reintentos: {},                        // por cámara: cuántas veces se reintentó sola desde que entró
+    limite: 0, sonido: false,
+    rec: null, recCam: '', recDesde: 0, recReloj: 0, recFin: 0,
     habla: null, hablaEstado: '',          // «Mantener para hablar»: {sesion, cam, ctx, mic, nodo, suelto} · abriendo · hablando
     grabaciones: [],                       // {blob, tipo, ms, t, cam, nombre}: hechas y sin guardar todavía
   };
   const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const sesionDe = (id) => vivo.ses[id] || null;
+  const abierta = (s) => !!s && (s.estado === 'conectando' || s.estado === 'en_vivo' || !!s.reintento);
+  const enVivoSel = () => { const s = sesionDe(vivo.sel); return !!s && s.estado === 'en_vivo'; };
+  const hayVivo = () => Object.values(vivo.ses).some((s) => s.pc);
+  const videoDe = (id) => document.querySelector(`video[data-vivo="${CSS.escape(id)}"]`);
 
   // El logo de BloK (el de la carga de la app: un trazo verde recorre el escudo) mientras llega el video
   const ESCUDO_D = (ESCUDO.match(/ d="([^"]+)"/) || [])[1] || '';
@@ -1598,101 +1611,130 @@
     return `<div class="cuentas-escudo cuentas-escudo--cargando vivo-escudo" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${trazo('base')}${trazo('trazo')}<path class="cuentas-escudo-check" d="m9 12 2 2 4-4" pathLength="100"/></svg></div>`;
   }
 
+  // Pide el video de UNA cámara (las demás siguen como están)
   async function verEnVivo(c) {
     if (!c || !enLinea(c) || !cliente || !cliente.connected) { nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error'); return; }
     if (!window.RTCPeerConnection) { nota('Este celular no puede mostrar video en vivo.', 'error'); return; }
-    pararVivo();
-    const sesion = idSesion();
-    Object.assign(vivo, { cam: c.id, sesion, estado: 'conectando', mensaje: '' });
+    cerrarVivo(c.id);
+    const s = { sesion: idSesion(), estado: 'conectando', mensaje: '', pc: null, stream: null, espera: 0 };
+    vivo.ses[c.id] = s;
+    if (!camDe(vivo.sel)) vivo.sel = c.id;
     render();
     let pc;
     try {
       pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
-      vivo.pc = pc;
+      s.pc = pc;
       pc.addTransceiver('video', { direction: 'recvonly' });
       pc.addTransceiver('audio', { direction: 'recvonly' });
       const stream = new MediaStream();
-      vivo.stream = stream;
-      pc.ontrack = (e) => { if (vivo.pc === pc) { stream.addTrack(e.track); montarVivo(); } };
+      s.stream = stream;
+      pc.ontrack = (e) => { if (s.pc === pc) { stream.addTrack(e.track); montarVivo(); } };
       pc.onconnectionstatechange = () => {
-        if (vivo.pc === pc && pc.connectionState === 'failed') fallarVivo('Se cortó el video. Revisa el internet del celular e inténtalo otra vez.');
+        if (s.pc === pc && pc.connectionState === 'failed') fallarVivo(c.id, 'Se cortó el video. Revisa el internet del celular.');
       };
       await pc.setLocalDescription(await pc.createOffer());
     } catch (e) {
-      if (vivo.sesion === sesion) fallarVivo('Este celular no pudo preparar el video en vivo.');
+      if (vivo.ses[c.id] === s) fallarVivo(c.id, 'Este celular no pudo preparar el video en vivo.');
       return;
     }
-    if (vivo.sesion !== sesion) return;
-    cliente.publish(temaDe(c) + 'cmd', 'vivo:' + JSON.stringify({ sesion, oferta: pc.localDescription.sdp }), { qos: 1 });
-    vivo.espera = setTimeout(() => {
-      if (vivo.sesion === sesion && vivo.estado === 'conectando') fallarVivo('La cámara no mandó video. Inténtalo otra vez.');
+    if (vivo.ses[c.id] !== s) return;
+    cliente.publish(temaDe(c) + 'cmd', 'vivo:' + JSON.stringify({ sesion: s.sesion, oferta: pc.localDescription.sdp }), { qos: 1 });
+    s.espera = setTimeout(() => {
+      if (vivo.ses[c.id] === s && s.estado === 'conectando') fallarVivo(c.id, 'La cámara no mandó video.');
     }, VIVO_ESPERA_MS);
-    vivo.limite = setTimeout(() => limiteVivo(sesion), VIVO_MAX_MS);
+    if (!vivo.limite) vivo.limite = setTimeout(limiteVivo, VIVO_MAX_MS);
   }
 
-  function limiteVivo(sesion) {
-    if (vivo.sesion !== sesion || !vivo.pc) return;
-    if (vivo.rec) { vivo.limite = setTimeout(() => limiteVivo(sesion), 5000); return; } // grabando: cuando termine
-    pararVivo('cerrado', 'Se cerró a los 10 minutos para cuidar el internet de la casa.');
+  // A los 10 minutos se cierran todas (cuida el internet de la casa); grabando, cuando termine
+  function limiteVivo() {
+    vivo.limite = 0;
+    if (!hayVivo()) return;
+    if (vivo.rec) { vivo.limite = setTimeout(limiteVivo, 5000); return; }
+    vivo.auto = false;
+    Object.keys(vivo.ses).forEach((id) => cerrarVivo(id, 'cerrado', 'Se cerró a los 10 minutos para cuidar el internet de la casa.'));
     render();
   }
 
   function recibirVivo(c, d) {
-    if (!d || d.sesion !== vivo.sesion || c.id !== vivo.cam || !vivo.pc) return;
-    if (typeof d.error === 'string' && d.error) { fallarVivo(d.error); return; }
+    const s = sesionDe(c.id);
+    if (!d || !s || d.sesion !== s.sesion || !s.pc) return;
+    if (typeof d.error === 'string' && d.error) { fallarVivo(c.id, d.error); return; }
     if (typeof d.respuesta !== 'string') return;
-    const pc = vivo.pc;
+    const pc = s.pc;
     pc.setRemoteDescription({ type: 'answer', sdp: d.respuesta }).catch(() => {
-      if (vivo.pc === pc) fallarVivo('No se pudo abrir el video en vivo. Inténtalo otra vez.');
+      if (s.pc === pc) fallarVivo(c.id, 'No se pudo abrir el video en vivo.');
     });
   }
 
-  // Después de cada dibujo: el <video> puede ser otro (si cambió lo de arriba); se le vuelve a poner el video
+  // Después de cada dibujo: cada <video> puede ser otro (si cambió lo de arriba); se le vuelve a poner su video. Solo
+  // se oye la cámara elegida, y solo con «Escuchar».
   function montarVivo() {
-    const v = $('#vivoVideo');
-    if (!v || !vivo.stream) return;
-    v.muted = !vivo.sonido;
-    if (v.srcObject !== vivo.stream) {
-      v.srcObject = vivo.stream;
-      v.play().catch(() => {});
-    }
-    v.onplaying = () => {
-      if (vivo.estado !== 'conectando') return;
-      vivo.estado = 'en_vivo';
-      clearTimeout(vivo.espera);
-      render();
-    };
+    Object.entries(vivo.ses).forEach(([id, s]) => {
+      const v = videoDe(id);
+      if (!v || !s.stream) return;
+      v.muted = !(vivo.sonido && id === vivo.sel);
+      if (v.srcObject !== s.stream) {
+        v.srcObject = s.stream;
+        v.play().catch(() => {});
+      }
+      v.onplaying = () => {
+        if (vivo.ses[id] !== s || s.estado !== 'conectando') return;
+        s.estado = 'en_vivo';
+        clearTimeout(s.espera);
+        delete vivo.reintentos[id];
+        render();
+      };
+    });
   }
 
-  // Deja de mostrar el video. Una grabación en curso se termina y queda en «Grabaciones sin guardar».
-  // estado: '' (se cierra sin decir nada), 'cerrado' o 'error' (con mensaje y el botón «Ver en vivo»)
-  function pararVivo(estado = '', mensaje = '') {
+  // Cierra el video de una cámara. estado: '' (se olvida), 'cerrado' o 'error' (queda con su mensaje y ▶ para volver)
+  function cerrarVivo(id, estado = '', mensaje = '') {
+    const s = sesionDe(id);
+    if (!s) return;
+    if (vivo.habla && vivo.habla.cam === id) terminarHablar();
+    if (vivo.rec && vivo.recCam === id) detenerGrabacion();
+    clearTimeout(s.espera);
+    if (s.pc) { try { s.pc.close(); } catch (e) { /* nada */ } }
+    const v = videoDe(id);
+    if (v) v.srcObject = null;
+    if (estado) vivo.ses[id] = { sesion: '', estado, mensaje, pc: null, stream: null, espera: 0 };
+    else delete vivo.ses[id];
+    if (!hayVivo()) { clearTimeout(vivo.limite); vivo.limite = 0; }
+  }
+
+  // Todas: al salir de la pantalla o de BloK. Una grabación en curso se termina y queda en «Grabaciones sin guardar».
+  function pararVivo() {
     terminarHablar();
     soltarMicrofonos();
     detenerGrabacion();
-    clearTimeout(vivo.espera);
+    Object.keys(vivo.ses).forEach((id) => cerrarVivo(id));
     clearTimeout(vivo.limite);
-    if (vivo.pc) { try { vivo.pc.close(); } catch (e) { /* nada */ } }
-    vivo.pc = null;
-    vivo.stream = null;
-    vivo.sesion = '';
-    vivo.estado = vivo.cam ? estado : '';
-    vivo.mensaje = mensaje;
-    if (!estado) vivo.cam = '';
-    const v = $('#vivoVideo');
-    if (v) v.srcObject = null;
+    vivo.limite = 0;
   }
 
-  function fallarVivo(texto) {
-    pararVivo('error', texto);
+  // Un corte pasajero (el servidor de video a veces corta la primera conexión, más con dos cámaras a la vez): en la
+  // pantalla de vigilancia se reintenta solo, hasta 2 veces, mostrando «Conectando…»; después queda el error con su ▶
+  function fallarVivo(id, texto) {
+    cerrarVivo(id, 'error', texto);
+    const n = vivo.reintentos[id] || 0;
+    const s = sesionDe(id);
+    if (s && vivo.auto && st.vista === 'envivo' && n < 2) {
+      vivo.reintentos[id] = n + 1;
+      s.reintento = true;
+      setTimeout(() => {
+        const c = camDe(id);
+        if (sesionDe(id) === s && vivo.auto && st.vista === 'envivo' && puedeVerse(c)) verEnVivo(c);
+        else if (sesionDe(id) === s) { s.reintento = false; render(); }
+      }, 1500 * (n + 1));
+    }
     render();
   }
 
   // Qué se graba. En el iPhone, el MediaRecorder de Safari no graba bien el video que llega por WebRTC (la grabación
   // quedaba vacía, lo vio el usuario el 2026-12-07): se graba lo que se ve, copiado a un lienzo. En los demás, el
   // video tal cual (y el sonido si está «Escuchando»).
-  function fuenteGrabacion() {
-    const v = $('#vivoVideo');
+  function fuenteGrabacion(id, s) {
+    const v = videoDe(id);
     if (esIOS() && v && HTMLCanvasElement.prototype.captureStream) {
       const lienzo = document.createElement('canvas');
       lienzo.width = v.videoWidth || 640;
@@ -1701,7 +1743,7 @@
       let sigue = true;
       const dibujar = () => {
         if (!sigue) return;
-        const actual = $('#vivoVideo');
+        const actual = videoDe(id);
         if (actual && actual.videoWidth) {
           if (lienzo.width !== actual.videoWidth || lienzo.height !== actual.videoHeight) {
             lienzo.width = actual.videoWidth;
@@ -1715,15 +1757,15 @@
       const stream = lienzo.captureStream(15);
       return { stream, parar: () => { sigue = false; stream.getTracks().forEach((t) => t.stop()); } };
     }
-    const pistas = [...vivo.stream.getVideoTracks(), ...(vivo.sonido ? vivo.stream.getAudioTracks() : [])];
+    const pistas = [...s.stream.getVideoTracks(), ...(vivo.sonido ? s.stream.getAudioTracks() : [])];
     return { stream: new MediaStream(pistas), parar: () => {} };
   }
 
   // Pantalla completa: el cuadro del video (con «En vivo» y el reloj de la grabación) donde se puede; en el iPhone,
   // el reproductor del sistema (el único que deja), que también gira al acostar el celular.
   function pantallaCompleta() {
-    const caja = document.querySelector('.vivo');
-    const v = $('#vivoVideo');
+    const v = videoDe(vivo.sel);
+    const caja = v && v.closest('.vivo');
     if (!caja || !v) return;
     if (document.fullscreenElement || document.webkitFullscreenElement) {
       (document.exitFullscreen || document.webkitExitFullscreen).call(document);
@@ -1759,8 +1801,8 @@
   }
 
   async function empezarHablar() {
-    if (vivo.habla || vivo.estado !== 'en_vivo') return;
-    const c = camDe(vivo.cam);
+    if (vivo.habla || !enVivoSel()) return;
+    const c = camDe(vivo.sel);
     if (!c || !cliente || !cliente.connected) return;
     const Contexto = window.AudioContext || window.webkitAudioContext;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !Contexto || !window.AudioWorkletNode) {
@@ -1876,7 +1918,9 @@
   document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('[data-accion=vivo-hablar]')) e.preventDefault(); });
 
   function grabarVivo() {
-    if (!vivo.stream || vivo.estado !== 'en_vivo' || vivo.rec) return;
+    const id = vivo.sel;
+    const s = sesionDe(id);
+    if (!s || !s.stream || s.estado !== 'en_vivo' || vivo.rec) return;
     if (!window.MediaRecorder) { nota('Este celular no puede grabar el video.', 'error'); return; }
     const tipo = TIPOS_GRABACION.find((t) => MediaRecorder.isTypeSupported(t)) || '';
     // La cámara manda ~0.25 Mbps (su video ligero): grabarlo a más solo hace el archivo más pesado, no más nítido.
@@ -1884,7 +1928,7 @@
     const opciones = { videoBitsPerSecond: 500000 };
     if (tipo) opciones.mimeType = tipo;
     let rec;
-    const fuente = fuenteGrabacion();
+    const fuente = fuenteGrabacion(id, s);
     try {
       rec = new MediaRecorder(fuente.stream, opciones);
       rec.start(1000);
@@ -1894,7 +1938,7 @@
       return;
     }
     const trozos = [];
-    const c = camDe(vivo.cam);
+    const c = camDe(id);
     const desde = Date.now();
     rec.ondataavailable = (e) => { if (e.data && e.data.size) trozos.push(e.data); };
     let fallo = '';
@@ -1914,6 +1958,7 @@
       render();
     }, 400);
     vivo.rec = rec;
+    vivo.recCam = id;
     vivo.recDesde = desde;
     vivo.recReloj = setInterval(() => { const el = $('#vivoReloj'); if (el) el.textContent = mmss(Date.now() - desde); }, 500);
     vivo.recFin = setTimeout(() => {
@@ -1945,7 +1990,7 @@
   // «Foto»: lo que se ve en el monitor, en la galería del celular (como la captura de la app Tapo). Todo en el mismo
   // toque (sin esperas), para que el iPhone deje abrir «Compartir → Guardar imagen».
   function fotoDelVivo() {
-    const v = $('#vivoVideo');
+    const v = videoDe(vivo.sel);
     if (!v || !v.videoWidth) { nota('Todavía no llega el video.', 'error'); return; }
     const lienzo = document.createElement('canvas');
     lienzo.width = v.videoWidth;
@@ -1954,9 +1999,9 @@
     const bin = atob(lienzo.toDataURL('image/jpeg', 0.92).split(',')[1]);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const m = document.querySelector('.monitor');
+    const m = v.closest('.monitor');
     if (m) { m.classList.remove('monitor--foto'); void m.offsetWidth; m.classList.add('monitor--foto'); }
-    const c = camDe(vivo.cam);
+    const c = camDe(vivo.sel);
     const quien = c && variasCamaras() ? '-' + nombreCamara(c).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : '';
     guardarFoto(new Blob([bytes], { type: 'image/jpeg' }), nombreFoto('blok' + quien, 0));
   }
@@ -1987,10 +2032,11 @@
 
   /* ---------- Pantalla de vigilancia (#envivo) ----------
      Pedido del usuario (2026-12-08): en Inicio un solo botón, y que el video se abra en una pantalla aparte «con diseño
-     de vigilancia», sin tarjetas. A oscuras y sin las barras de la app, como un monitor: arriba las cámaras como
-     canales (CAM 1 · Sala), el monitor con su hora y sus esquinas, y abajo Hablar, Escuchar y Grabar. Al entrar se pide
-     el video de la cámara elegida; una a la vez (tocar otro canal cierra el anterior) para cuidar el internet de la casa
-     y los datos del celular. Al salir se cierra. */
+     de vigilancia», sin tarjetas. A oscuras y sin las barras de la app. Todas las cámaras a la vez en una grilla (las 2
+     del paquete, una debajo de la otra en el celular; lado a lado en pantallas anchas), cada una con su nombre DEBAJO:
+     encima del video no va ningún texto (la cámara ya pone su hora). La elegida lleva las esquinas verdes: Hablar,
+     Escuchar, Foto y Grabar van a ella. Al entrar se piden todas; al salir (o salir de BloK) se cierran; a los 10
+     minutos, también. */
   const puedeVerse = (c) => !!c && enLinea(c) && conSenal(c); // sin señal de la cámara, el video tampoco llegaría
   const camaraParaVer = () => (puedeVerse(camVista()) ? camVista() : camaras().find(puedeVerse) || null);
   const dos2 = (n) => String(n).padStart(2, '0');
@@ -2004,68 +2050,72 @@
     document.querySelectorAll('[data-hora]').forEach((el) => { el.textContent = el.dataset.hora === 'corta' ? h.slice(11) : h; });
   }, 1000);
 
-  function iniciarVigilancia() {
-    if (st.vista !== 'envivo' || (vivo.pc && (vivo.estado === 'conectando' || vivo.estado === 'en_vivo'))) return;
-    const c = camaraParaVer();
-    if (!c) { render(); return; }
-    camId = c.id;
-    verEnVivo(c);
+  // Abre las cámaras que se pueden ver y todavía no tienen video (las que quedaron con error o cerradas esperan su ▶)
+  function iniciarVigilancia(entrando) {
+    if (st.vista !== 'envivo') return;
+    if (entrando) {
+      vivo.auto = true;
+      vivo.reintentos = {};
+      const c = camaraParaVer();
+      vivo.sel = (c || camVista()).id;
+    }
+    if (!vivo.auto) return;
+    camaras().filter((c) => puedeVerse(c) && !sesionDe(c.id)).forEach((c) => verEnVivo(c));
+  }
+
+  function recuadroVivo(c, elegida, varias) {
+    const s = sesionDe(c.id);
+    const activo = abierta(s);
+    const enVivo = activo && s.estado === 'en_vivo';
+    const nombre = varias ? nombreCamara(c) : 'Cámara';
+    const grabandoAqui = !!vivo.rec && vivo.recCam === c.id;
+    const hablandoAqui = !!vivo.hablaEstado && !!vivo.habla && vivo.habla.cam === c.id;
+    const tono = !conectadoAlServidor() || !c.conexion ? '' : conSenal(c) ? ' monitor-pie--en-linea' : ' monitor-pie--fuera';
+    const estado = hablandoAqui ? (vivo.hablaEstado === 'abriendo' ? 'Abriendo tu micrófono…' : 'Hablando por la cámara')
+      : enVivo ? 'En vivo' : activo ? 'Conectando…' : !puedeVerse(c) ? textoCamara(c)
+        : !s ? '' : s.estado === 'error' ? 'Sin video' : 'Cerrada';
+    const esquinas = elegida && varias ? '<span class="monitor-esquina monitor-esquina--1"></span><span class="monitor-esquina monitor-esquina--2"></span><span class="monitor-esquina monitor-esquina--3"></span><span class="monitor-esquina monitor-esquina--4"></span>' : '';
+    const elegir = varias ? ` role="button" tabindex="0" aria-pressed="${elegida}" aria-label="Elegir ${esc(nombre)}" data-accion="vivo-elegir" data-camara="${esc(c.id)}"` : '';
+    // La misma estructura conectando y en vivo (solo hidden): así el <video> es el mismo y no se corta
+    const dentro = activo
+      ? `<video data-vivo="${esc(c.id)}" class="vivo-video" playsinline autoplay muted></video>
+         <div class="vivo-capa"${enVivo ? ' hidden' : ''}>${escudoCargando()}</div>`
+      : `<div class="monitor-centro">${puedeVerse(c)
+          ? `<button type="button" class="monitor-play" data-accion="vivo-ver" data-camara="${esc(c.id)}" aria-label="Ver ${esc(nombre)} en vivo">${icono('play')}</button>
+             ${s && s.mensaje ? `<p class="monitor-texto${s.estado === 'error' ? ' monitor-texto--error' : ''}">${esc(s.mensaje)}</p>` : ''}`
+          : `<span class="monitor-apagado">${icono('videoApagado')}</span>`}</div>`;
+    return `<div class="monitor-caja${elegida ? ' monitor-caja--elegida' : ''}">
+      <div class="vivo monitor${activo ? '' : ' monitor--quieto'}"${elegir}>
+        ${dentro}${esquinas}
+        ${elegida && enVivo ? `<button type="button" class="vivo-completa" data-accion="vivo-completa" aria-label="Ver ${esc(nombre)} en pantalla completa">${icono('maximizar', 'ic--20')}</button>` : ''}
+      </div>
+      <div class="monitor-pie${tono}">
+        <span class="monitor-pie-punto"></span><span class="monitor-pie-nombre">${esc(nombre)}</span>
+        <span class="monitor-pie-estado">${esc(estado)}</span>
+        ${grabandoAqui ? `<span class="monitor-pie-rec"><span class="vivo-punto"></span>REC <span id="vivoReloj">${mmss(Date.now() - vivo.recDesde)}</span></span>` : ''}
+      </div>
+    </div>`;
   }
 
   function vistaEnVivo() {
     const lista = camaras();
     const varias = lista.length > 1;
-    const c = (vivo.cam && camDe(vivo.cam)) || camVista();
-    const num = Math.max(1, lista.indexOf(c) + 1);
-    const nombre = varias ? nombreCamara(c) : 'Cámara';
-    const activo = vivo.cam === c.id && (vivo.estado === 'conectando' || vivo.estado === 'en_vivo');
-    const enVivo = activo && vivo.estado === 'en_vivo';
+    if (!camDe(vivo.sel)) vivo.sel = (camaraParaVer() || camVista()).id;
+    const sel = camDe(vivo.sel);
+    const enVivo = enVivoSel();
     const grabando = !!vivo.rec;
     const hablando = !!vivo.hablaEstado;
-    const micApagado = vivo.sonido && c.dispositivo && c.dispositivo.microfono === false;
-    const mensaje = !activo && vivo.cam === c.id && vivo.mensaje ? vivo.mensaje : '';
-    const esquinas = '<span class="monitor-esquina monitor-esquina--1"></span><span class="monitor-esquina monitor-esquina--2"></span><span class="monitor-esquina monitor-esquina--3"></span><span class="monitor-esquina monitor-esquina--4"></span>';
-    const canales = varias ? `<div class="canales" role="tablist" aria-label="Cámaras">${lista.map((x, i) => {
-      const elegido = x.id === c.id;
-      const puede = puedeVerse(x);
-      const tono = !conectadoAlServidor() || !x.conexion ? '' : conSenal(x) ? ' canal--en-linea' : ' canal--fuera';
-      return `<button type="button" class="canal${elegido ? ' canal--elegido' : ''}${tono}" role="tab" aria-selected="${elegido}" data-accion="vivo-ver" data-camara="${esc(x.id)}"${puede ? '' : ' disabled'}>
-        <span class="canal-num">CAM ${i + 1}</span><span class="canal-nombre"><span class="canal-punto"></span>${esc(nombreCamara(x))}</span>
-      </button>`;
-    }).join('')}</div>` : '';
-    // El monitor: la misma estructura conectando y en vivo (solo hidden), para que el <video> sea el mismo y no se corte
-    const monitor = activo
-      ? `<div class="vivo monitor${hablando ? ' monitor--hablando' : ''}">
-          <video id="vivoVideo" class="vivo-video" playsinline autoplay muted></video>
-          <div class="vivo-capa"${enVivo ? ' hidden' : ''}>${escudoCargando()}<p class="vivo-capa-texto" role="status">Conectando con ${esc(nombre === 'Cámara' ? 'la cámara' : nombre)}…</p></div>
-          ${esquinas}
-          <span class="vivo-insignia"${enVivo ? '' : ' hidden'}><span class="vivo-punto"></span>En vivo</span>
-          <span class="vivo-rec"${grabando ? '' : ' hidden'}><span class="vivo-punto"></span>REC <span id="vivoReloj">${mmss(Date.now() - vivo.recDesde)}</span></span>
-          <span class="monitor-osd"${enVivo ? '' : ' hidden'}><span class="monitor-osd-cam">CAM ${num} · ${esc(nombre)}</span><span class="monitor-osd-hora" data-hora="larga">${horaMonitor()}</span></span>
-          <span class="vivo-habla"${hablando ? '' : ' hidden'}>${icono('microfono', 'ic--16')}${vivo.hablaEstado === 'abriendo' ? 'Abriendo el micrófono…' : 'Hablando por la cámara'}</span>
-          <button type="button" class="vivo-completa" data-accion="vivo-completa" aria-label="Ver en pantalla completa"${enVivo ? '' : ' hidden'}>${icono('maximizar', 'ic--20')}</button>
-        </div>`
-      : `<div class="vivo monitor monitor--quieto">
-          ${esquinas}
-          <div class="monitor-centro">
-            ${puedeVerse(c)
-              ? `<button type="button" class="monitor-play" data-accion="vivo-ver" data-camara="${esc(c.id)}" aria-label="Ver ${esc(nombre)} en vivo">${icono('play')}</button>
-                 <p class="monitor-texto${vivo.estado === 'error' && mensaje ? ' monitor-texto--error' : ''}">${mensaje ? esc(mensaje) : `Toca para ver ${esc(nombre === 'Cámara' ? 'la cámara' : nombre)}`}</p>`
-              : `<span class="monitor-apagado">${icono('videoApagado')}</span>
-                 <p class="monitor-texto">${prefs.modo !== 'real' ? 'Conecta BloK para ver las cámaras' : esc(textoCamara(c))}</p>`}
-          </div>
-          <span class="monitor-osd"><span class="monitor-osd-cam">CAM ${num} · ${esc(nombre)}</span></span>
-        </div>`;
+    const micApagado = vivo.sonido && sel.dispositivo && sel.dispositivo.microfono === false;
     return `<div class="vigilancia">
       <header class="vigilancia-barra">
         <a class="vigilancia-salir" href="#${st.envivoDesde || 'inicio'}" aria-label="Salir de la vigilancia en vivo">${icono('derecha')}</a>
         <h1 class="vigilancia-titulo">Vigilancia en vivo</h1>
         <span class="vigilancia-hora" data-hora="corta">${horaMonitor().slice(11)}</span>
       </header>
-      ${canales}
-      ${monitor}
+      <div class="monitores${lista.length > 2 ? ' monitores--varias' : ''}">${lista.map((c) => recuadroVivo(c, c.id === sel.id, varias)).join('')}</div>
       ${seccionGrabaciones()}
       <div class="vigilancia-controles">
+      ${varias ? `<p class="vigilancia-pista">Los botones de abajo son para <strong>${esc(nombreCamara(sel))}</strong>. Toca ${lista.length > 2 ? 'otra cámara' : 'la otra cámara'} para cambiar.</p>` : ''}
       <div class="vivo-acciones">
         <button type="button" class="accion accion--vivo${hablando ? ' accion--hablando' : ''}" data-accion="vivo-hablar" aria-pressed="${hablando}"${enVivo ? '' : ' disabled'}>
           <span class="accion-circulo">${icono('microfono')}</span><span>${hablando ? 'Suelta para terminar' : 'Mantén para hablar'}</span></button>
@@ -2078,7 +2128,7 @@
       </div>
       <p class="vivo-nota">${micApagado
         ? 'No se oye nada: el micrófono de la cámara está apagado. Actívalo en Ajustes de la cámara → Micrófono.'
-        : 'El micrófono de tu celular solo se abre mientras mantienes apretado «Hablar». Las fotos y videos se guardan solo en este celular.'}</p>
+        : 'Tu micrófono solo se abre mientras aprietas «Hablar». Fotos y videos quedan solo en este celular.'}</p>
       </div>
     </div>`;
   }
@@ -3566,7 +3616,7 @@
       m.content = st.vista === 'envivo' ? '#050505' : m.dataset.normal;
     });
     if (st.vista === 'envivo') montarVivo();
-    else if (vivo.pc) pararVivo();
+    else if (Object.keys(vivo.ses).length) { vivo.auto = false; pararVivo(); }
     if (st.vista === 'escanear') montarEscaner();
     else if (escaneando()) cancelarEscaneo(); // salió de la pantalla a medio escanear: no se guarda nada
     if (st.irA) bajarA(); // si todavía no está (sin conexión), se intenta en el próximo dibujo
@@ -3634,7 +3684,7 @@
     st.vista = nueva;
     if (cambio && nueva === 'envivo') {
       st.envivoDesde = HIJAS.includes(desde) || VISTAS.includes(desde) ? desde : 'inicio';
-      setTimeout(iniciarVigilancia, 0);
+      setTimeout(() => iniciarVigilancia(true), 0);
     }
     // Al entrar a «Zona de vigilancia»: se parte de la zona guardada y se pide una foto nueva para marcarla encima
     if (cambio && nueva === 'zona') {
@@ -3757,9 +3807,17 @@
         pararVivo();
         render();
         break;
+      case 'vivo-elegir': { // la cámara de la grilla a la que van Hablar, Escuchar, Foto y Grabar
+        const id = el.dataset.camara;
+        if (!camDe(id) || id === vivo.sel) break;
+        terminarHablar();
+        vivo.sel = id;
+        render();
+        break;
+      }
       case 'vivo-sonido': {
         vivo.sonido = !vivo.sonido;
-        const c = camDe(vivo.cam);
+        const c = camDe(vivo.sel);
         if (vivo.sonido && c && c.dispositivo && c.dispositivo.microfono === false) {
           nota('El micrófono de la cámara está apagado: actívalo en Ajustes de la cámara → Micrófono.', 'error');
         }
@@ -4017,10 +4075,13 @@
   window.addEventListener('focus', reajustarPronto);
   document.addEventListener('focusout', reajustarPronto);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') reajustarPronto();
+    if (document.visibilityState === 'visible') {
+      reajustarPronto();
+      if (st.vista === 'envivo') setTimeout(() => iniciarVigilancia(true), 300); // de vuelta en BloK: se vuelven a abrir
+    }
     // Fuera de BloK el video en vivo no se ve (y el iPhone lo congela): se cierra del todo, para volver a tocar «Ver
     // en vivo» al regresar (si quedaba en pausa, se pegaba: pedido del usuario, 2026-12-07). La grabación queda guardada.
-    else if (vivo.pc) { pararVivo(); render(); }
+    else if (Object.keys(vivo.ses).length) { pararVivo(); render(); }
   });
   ajustarPantalla();
 
