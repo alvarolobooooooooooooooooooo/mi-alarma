@@ -54,6 +54,8 @@
   --aviso: #D99A00;
   --aviso-suave: #FFF1CC;
   --aviso-texto: #7A5200;
+  --naranja: #FF8A1F;         /* el de «Llamar a la caseta» y la tarjeta en alerta */
+  --naranja-texto: #9A4400;
   --interruptor-apagado: #8E9090;
   --sombra: 0 8px 16px rgba(0, 0, 0, .06);
   --sombra-alta: 0 12px 24px rgba(0, 0, 0, .16);
@@ -120,6 +122,7 @@
     --verde-texto: #8EE070;
     --aviso-suave: #2E2408;
     --aviso-texto: #F2C46B;
+    --naranja-texto: #FFB067;
     --interruptor-apagado: #5A5A5A;
     --sombra: 0 8px 16px rgba(0, 0, 0, .5);
     --sombra-alta: 0 12px 24px rgba(0, 0, 0, .6);
@@ -149,6 +152,7 @@
   --verde-texto: #8EE070;
   --aviso-suave: #2E2408;
   --aviso-texto: #F2C46B;
+  --naranja-texto: #FFB067;
   --interruptor-apagado: #5A5A5A;
   --sombra: 0 8px 16px rgba(0, 0, 0, .5);
   --sombra-alta: 0 12px 24px rgba(0, 0, 0, .6);
@@ -1370,6 +1374,15 @@ button.fila, label.fila { cursor: pointer; }
 }
 .tarjeta--fuera .tarjeta-icono { background: var(--rojo-suave); color: var(--rojo-texto); }
 .tarjeta--fuera .tarjeta-sub { color: var(--rojo-texto); }
+
+/* Inicio: con el pitido, la sirena sonando o un desconocido, naranja (pedido del usuario, 2026-12-08). Verde = vigila,
+   rojo = sin conexión, naranja = algo está pasando */
+.tarjeta--atencion {
+  background: linear-gradient(rgba(255, 138, 31, .13), rgba(255, 138, 31, .13)), var(--superficie);
+  box-shadow: var(--sombra), inset 0 0 0 1.5px rgba(255, 138, 31, .75);
+}
+.tarjeta--atencion .tarjeta-icono { background: var(--naranja); color: var(--negro); }
+.tarjeta--atencion .tarjeta-sub { color: var(--naranja-texto); font-weight: 500; }
 
 .tarjeta--alerta { background: var(--rojo); color: var(--blanco); }
 .tarjeta--alerta .tarjeta-icono { background: rgba(255, 255, 255, .2); color: var(--blanco); }

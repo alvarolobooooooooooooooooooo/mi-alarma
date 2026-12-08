@@ -543,12 +543,15 @@
     const varias = variasCamaras();
     // En línea (su PC conectada y la cámara manda video): verde sutil; si se sabe que no: rojo sutil (pedido del
     // usuario, 2026-12-07). Mientras la app todavía no sabe (abriendo, sin internet en el celular), sin color.
+    // Con el pitido (esperando una cara de la familia), la sirena sonando o un desconocido: naranja (pedido del usuario,
+    // 2026-12-08). Solo con la cámara en línea: si no, el estado que tiene es viejo y la tarjeta dice «Apagada» (rojo)
     const tarjeta = (c) => {
-      const urg = alertaDe(c) || sirenaCamara(c) === 'alarma';
+      const s = sirenaCamara(c);
       const sabe = conectadoAlServidor() && !!c.conexion;
-      const tono = urg ? ' tarjeta--alerta' : !sabe ? '' : conSenal(c) ? ' tarjeta--en-linea' : ' tarjeta--fuera';
+      const atencion = sabe && c.conexion === 'en_linea' && (s === 'aviso' || s === 'alarma' || alertaDe(c));
+      const tono = atencion ? ' tarjeta--atencion' : !sabe ? '' : conSenal(c) ? ' tarjeta--en-linea' : ' tarjeta--fuera';
       return `<a class="tarjeta${varias ? '' : ' tarjeta--sola'}${tono}" href="${alertaDe(c) ? '#alerta' : '#camara'}" data-camara="${esc(c.id)}">
-        <span class="tarjeta-icono">${icono(urg ? 'escudoAlerta' : 'camara')}</span>
+        <span class="tarjeta-icono">${icono(!atencion ? 'camara' : s === 'alarma' ? 'volumen' : 'escudoAlerta')}</span>
         <span class="tarjeta-titulo">${varias ? esc(nombreCamara(c)) : 'Cámara'}</span>
         <span class="tarjeta-sub">${textoCamara(c)}</span>
       </a>`;
