@@ -572,35 +572,10 @@
     </section>`;
   }
 
-  /* ---------- Cámara en vivo (HLS desde el servidor de video de la estación) ---------- */
-
-  // La app se sirve desde la misma PC que el servidor de video (MediaMTX, puerto 8888),
-  // así que el video sale del mismo host que abrió la app.
-  const CAMARA_RUTA = 'tapo/index.m3u8';
-  const CAMARA_PUERTO = 8888;
-  let camaraHls = null;   // instancia de hls.js activa
-  let camaraEl = null;    // <video> al que está enganchado el reproductor
-  let camaraTimer = null; // reintento tras un corte
-
-  function camaraUrl() {
-    return `http://${location.hostname}:${CAMARA_PUERTO}/${CAMARA_RUTA}`;
-  }
-
-  // El video en vivo sale de la PC por http: solo se puede ver con la app abierta desde la red de la casa.
-  // Desde la app instalada (https) se usa la «foto de ahora», que llega por el servidor de mensajes.
-  const videoEnCasa = () => location.protocol === 'http:';
-
   function vistaCamara() {
     const cam = camVista();
     const partes = [volverInicio(), titular(variasCamaras() ? nombreCamara(cam) : 'Cámara', textoCamara(cam)), selectorCamara(),
       `<div class="principal">${heroeCamara('#historial', cam)}${botonApagarSirena()}</div>`];
-    if (videoEnCasa() && cam.id === 'tapo') { // el video en casa (MediaMTX) es solo de la 1
-      partes.push(`<section class="camara">
-        <video id="video" class="camara-video" controls muted playsinline autoplay></video>
-        <p class="camara-estado" id="camaraEstado" role="status">Conectando…</p>
-        <button type="button" class="camara-boton" id="camaraReconectar">Reconectar</button>
-      </section>`);
-    }
     if (prefs.modo !== 'real') {
       partes.push(vacio('camara', 'Conecta BloK', 'En Ajustes → Conexión escribe el código y la contraseña de BloK. Son los mismos para toda tu familia.'));
       return partes.join('');
@@ -1574,16 +1549,17 @@
 
   /* ---------- Video en vivo (blok.Vivo en la PC) ----------
      Lo pasa el servidor de BloK (go2rtc en Oracle) de la cámara al celular por WebRTC, tal cual y sin pasar por la PC:
-     no le quita cámaras. La app manda su oferta por cmd ('vivo:{sesion, calidad, oferta}') y la PC contesta en «vivo»
-     ({sesion, respuesta} o {sesion, error}). Si nadie mira, el servidor deja de pedirle video a la cámara.
+     no le quita cámaras. La app manda su oferta por cmd ('vivo:{sesion, oferta}') y la PC contesta en «vivo»
+     ({sesion, respuesta} o {sesion, error}). Solo se pide al tocar «Ver en vivo», una cámara a la vez; si nadie mira,
+     el servidor deja de pedirle video a la cámara. Una sola calidad (la ligera de la cámara): sin HD, para cuidar el
+     internet de la casa y el del servidor (pedido del usuario, 2026-12-07).
      Grabar: MediaRecorder, en el celular. Se guarda solo en el celular (nada en la PC ni en el servidor). */
   const VIVO_ESPERA_MS = 25000;            // sin video en este tiempo: no se pudo
   const VIVO_MAX_MS = 10 * 60 * 1000;      // se pausa solo: cuida el internet de la casa (la cámara sube el video)
   const GRABACION_MAX_MS = 5 * 60 * 1000;  // la grabación vive en la memoria del celular hasta guardarla
   const TIPOS_GRABACION = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
-  const CALIDADES_VIVO = [{ valor: 'normal', texto: 'Normal' }, { valor: 'hd', texto: 'HD' }];
   const vivo = {
-    cam: '', sesion: '', calidad: 'normal', estado: '', mensaje: '', // estado: conectando · en_vivo · pausado · error
+    cam: '', sesion: '', estado: '', mensaje: '', // estado: conectando · en_vivo · pausado · error
     pc: null, stream: null, espera: 0, limite: 0, sonido: false,
     rec: null, recDesde: 0, recReloj: 0, recFin: 0,
     grabaciones: [],                       // {blob, tipo, ms, t, cam, nombre}: hechas y sin guardar todavía
@@ -1597,12 +1573,12 @@
     return `<div class="cuentas-escudo cuentas-escudo--cargando vivo-escudo" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${trazo('base')}${trazo('trazo')}<path class="cuentas-escudo-check" d="m9 12 2 2 4-4" pathLength="100"/></svg></div>`;
   }
 
-  async function verEnVivo(c, calidad) {
+  async function verEnVivo(c) {
     if (!c || !enLinea(c) || !cliente || !cliente.connected) { nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error'); return; }
     if (!window.RTCPeerConnection) { nota('Este celular no puede mostrar video en vivo.', 'error'); return; }
     pararVivo();
     const sesion = idSesion();
-    Object.assign(vivo, { cam: c.id, sesion, calidad: calidad || vivo.calidad, estado: 'conectando', mensaje: '' });
+    Object.assign(vivo, { cam: c.id, sesion, estado: 'conectando', mensaje: '' });
     render();
     let pc;
     try {
@@ -1622,7 +1598,7 @@
       return;
     }
     if (vivo.sesion !== sesion) return;
-    cliente.publish(temaDe(c) + 'cmd', 'vivo:' + JSON.stringify({ sesion, calidad: vivo.calidad, oferta: pc.localDescription.sdp }), { qos: 1 });
+    cliente.publish(temaDe(c) + 'cmd', 'vivo:' + JSON.stringify({ sesion, oferta: pc.localDescription.sdp }), { qos: 1 });
     vivo.espera = setTimeout(() => {
       if (vivo.sesion === sesion && vivo.estado === 'conectando') fallarVivo('La cámara no mandó video. Inténtalo otra vez.');
     }, VIVO_ESPERA_MS);
@@ -1689,7 +1665,7 @@
     if (!vivo.stream || vivo.estado !== 'en_vivo' || vivo.rec) return;
     if (!window.MediaRecorder) { nota('Este celular no puede grabar el video.', 'error'); return; }
     const tipo = TIPOS_GRABACION.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-    const opciones = { videoBitsPerSecond: vivo.calidad === 'hd' ? 2500000 : 800000 };
+    const opciones = { videoBitsPerSecond: 800000 };
     if (tipo) opciones.mimeType = tipo;
     let rec;
     try {
@@ -1776,17 +1752,16 @@
       <div class="vivo">
         <video id="vivoVideo" class="vivo-video" playsinline autoplay muted></video>
         <div class="vivo-capa"${enVivo ? ' hidden' : ''}>${escudoCargando()}<p class="vivo-capa-texto" role="status">Conectando con la cámara…</p></div>
-        <span class="vivo-insignia"${enVivo ? '' : ' hidden'}><span class="vivo-punto"></span>En vivo${vivo.calidad === 'hd' ? ' · HD' : ''}</span>
+        <span class="vivo-insignia"${enVivo ? '' : ' hidden'}><span class="vivo-punto"></span>En vivo</span>
         <span class="vivo-rec"${grabando ? '' : ' hidden'}><span class="vivo-punto"></span><span id="vivoReloj">${mmss(Date.now() - vivo.recDesde)}</span></span>
       </div>
       <div class="vivo-barra">
-        ${segmentos('vivoCalidad', CALIDADES_VIVO, vivo.calidad, grabando ? ' disabled' : '', 'Calidad del video')}
+        ${grabando ? boton({ accion: 'vivo-detener', texto: 'Detener la grabación', tipo: 'peligro', ic: 'detener' })
+                   : boton({ accion: 'vivo-grabar', texto: 'Grabar', tipo: 'suave', ic: 'grabar', deshabilitado: !enVivo })}
         <button type="button" class="vivo-redondo" data-accion="vivo-sonido" aria-pressed="${vivo.sonido}" aria-label="${vivo.sonido ? 'Quitar el sonido' : 'Poner el sonido'}">${icono(vivo.sonido ? 'volumen' : 'volumenX', 'ic--20')}</button>
         <button type="button" class="vivo-redondo" data-accion="vivo-cerrar" aria-label="Cerrar el video en vivo">${icono('x', 'ic--20')}</button>
       </div>
-      ${grabando ? boton({ accion: 'vivo-detener', texto: 'Detener la grabación', tipo: 'peligro', ic: 'detener' })
-                 : boton({ accion: 'vivo-grabar', texto: 'Grabar', tipo: 'suave', ic: 'grabar', deshabilitado: !enVivo })}
-      <p class="vivo-nota">${vivo.calidad === 'hd' ? 'HD usa más el internet de la casa: si se traba, cambia a Normal. ' : ''}Lo que grabes se guarda solo en este celular.</p>
+      <p class="vivo-nota">Lo que grabes se guarda solo en este celular.</p>
     </section>`;
   }
 
@@ -2880,53 +2855,6 @@
     </div>`);
   }
 
-  function pararCamara() {
-    clearTimeout(camaraTimer);
-    camaraTimer = null;
-    if (camaraHls) { camaraHls.destroy(); camaraHls = null; }
-    camaraEl = null;
-  }
-
-  function montarCamara() {
-    const v = $('#video');
-    if (!v) { pararCamara(); return; }
-    if (v === camaraEl) return; // ya está enganchado a este elemento
-    pararCamara();
-    camaraEl = v;
-
-    const pon = (texto) => { const e = $('#camaraEstado'); if (e) e.textContent = texto; };
-    const url = camaraUrl();
-
-    // Safari y iOS reproducen HLS sin librería
-    if (v.canPlayType('application/vnd.apple.mpegurl')) {
-      v.src = url;
-      v.addEventListener('playing', () => pon('En vivo'), { once: true });
-      v.play().catch(() => {});
-      return;
-    }
-    if (!window.Hls || !window.Hls.isSupported()) {
-      pon('Este navegador no puede reproducir el video');
-      return;
-    }
-    const h = new window.Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 });
-    camaraHls = h;
-    h.loadSource(url);
-    h.attachMedia(v);
-    h.on(window.Hls.Events.MANIFEST_PARSED, () => { pon('En vivo'); v.play().catch(() => {}); });
-    h.on(window.Hls.Events.ERROR, (_, datos) => {
-      if (!datos.fatal) return;
-      pon('Sin señal. Reintentando…');
-      pararCamara();
-      camaraTimer = setTimeout(() => { if (st.vista === 'camara') montarCamara(); }, 3000);
-    });
-  }
-
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest || !e.target.closest('#camaraReconectar')) return;
-    pararCamara();
-    montarCamara();
-  });
-
   function vistaHistorial() {
     const h = todosLosEventos();
     const cabeza = titular('Historial', variasCamaras() ? 'Lo que han visto tus cámaras' : 'Lo que ha visto tu cámara');
@@ -3303,8 +3231,6 @@
         animarPaso(c, anterior, st.vista);
       }
     }
-    if (st.vista === 'camara' && videoEnCasa()) montarCamara();
-    else pararCamara();
     // El video en vivo, solo en la pantalla de su cámara: al salir (o elegir otra) se cierra
     if (st.vista === 'camara' && vivo.pc && vivo.cam === camVista().id) montarVivo();
     else if (vivo.pc) pararVivo();
@@ -3879,10 +3805,6 @@
   });
 
   document.addEventListener('change', async (e) => {
-    if (e.target.name === 'vivoCalidad') { // Normal / HD del video en vivo: se vuelve a abrir en esa calidad
-      if (vivo.cam && e.target.value !== vivo.calidad) verEnVivo(camDe(vivo.cam), e.target.value);
-      return;
-    }
     if (e.target.name === 'camara') { // el selector de cámara (paquete de 2 o más)
       if (camDe(e.target.value)) camId = e.target.value;
       render();
