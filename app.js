@@ -1597,6 +1597,7 @@
   const TIPOS_GRABACION = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   const vivo = {
     sel: '',                               // la cámara elegida en la grilla: Hablar, Escuchar, Foto y Grabar van a ella
+    sola: '',                              // entrando desde la pantalla de una cámara: solo esa (si no, todas en grilla)
     ses: {},                               // por cámara: {sesion, estado, mensaje, pc, stream, espera}; estado: conectando · en_vivo · cerrado · error
     auto: false,                           // en la pantalla de vigilancia: abrir solas las cámaras que se vayan conectando
     reintentos: {},                        // por cámara: cuántas veces se reintentó sola desde que entró
@@ -2028,7 +2029,7 @@
     const hora = deAhora && c.instantaneaT ? new Date(c.instantaneaT).toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' }) : '';
     return `<section class="grupo">
       <h2 class="rotulo-seccion">Lo que ve ahora</h2>
-      ${boton({ accion: 'ir-envivo', tipo: 'fuerte', ic: 'camara', deshabilitado: !puedeVerse(c), texto: 'Ver en vivo' })}
+      ${boton({ accion: 'ir-envivo-camara', tipo: 'fuerte', ic: 'camara', deshabilitado: !puedeVerse(c), texto: 'Ver en vivo' })}
       ${deAhora ? `<div class="foto-marco"><img class="camara-foto" src="${c.instantaneaUrl}" alt="Foto de la cámara${hora ? ` de las ${hora}` : ''}">
         <span class="vivo-insignia vivo-insignia--foto">${icono('imagen', 'ic--16')}Foto${hora ? ` · ${hora}` : ''}</span></div>
         ${boton({ accion: 'guardar-foto-ahora', texto: 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' })}` : ''}
@@ -2044,9 +2045,12 @@
      del paquete, una debajo de la otra en el celular; lado a lado en pantallas anchas), cada una con su nombre DEBAJO:
      encima del video no va ningún texto (la cámara ya pone su hora). La elegida lleva las esquinas verdes: Hablar,
      Escuchar, Foto y Grabar van a ella. Al entrar se piden todas; al salir (o salir de BloK) se cierran; a los 10
-     minutos, también. */
+     minutos, también.
+     Desde la pantalla de UNA cámara, «Ver en vivo» abre solo esa, como antes de la grilla (pedido del usuario,
+     2026-12-08): la misma pantalla, con un solo video y su nombre debajo. El botón de Inicio sigue abriendo todas. */
   const puedeVerse = (c) => !!c && enLinea(c) && conSenal(c); // sin señal de la cámara, el video tampoco llegaría
   const camaraParaVer = () => (puedeVerse(camVista()) ? camVista() : camaras().find(puedeVerse) || null);
+  const camarasVivo = () => { const c = vivo.sola && camDe(vivo.sola); return c ? [c] : camaras(); }; // las de la pantalla
   const dos2 = (n) => String(n).padStart(2, '0');
   function horaMonitor() {
     const d = new Date();
@@ -2064,18 +2068,18 @@
     if (entrando) {
       vivo.auto = true;
       vivo.reintentos = {};
-      const c = camaraParaVer();
+      const c = (vivo.sola && camDe(vivo.sola)) || camaraParaVer();
       vivo.sel = (c || camVista()).id;
     }
     if (!vivo.auto) return;
-    camaras().filter((c) => puedeVerse(c) && !sesionDe(c.id)).forEach((c) => verEnVivo(c));
+    camarasVivo().filter((c) => puedeVerse(c) && !sesionDe(c.id)).forEach((c) => verEnVivo(c));
   }
 
   function recuadroVivo(c, elegida, varias) {
     const s = sesionDe(c.id);
     const activo = abierta(s);
     const enVivo = activo && s.estado === 'en_vivo';
-    const nombre = varias ? nombreCamara(c) : 'Cámara';
+    const nombre = variasCamaras() ? nombreCamara(c) : 'Cámara';
     const grabandoAqui = !!vivo.rec && vivo.recCam === c.id;
     const hablandoAqui = !!vivo.hablaEstado && !!vivo.habla && vivo.habla.cam === c.id;
     const tono = !conectadoAlServidor() || !c.conexion ? '' : conSenal(c) ? ' monitor-pie--en-linea' : ' monitor-pie--fuera';
@@ -2106,9 +2110,9 @@
   }
 
   function vistaEnVivo() {
-    const lista = camaras();
+    const lista = camarasVivo();
     const varias = lista.length > 1;
-    if (!camDe(vivo.sel)) vivo.sel = (camaraParaVer() || camVista()).id;
+    if (!lista.some((c) => c.id === vivo.sel)) vivo.sel = ((lista.length === 1 ? lista[0] : camaraParaVer()) || camVista()).id;
     const sel = camDe(vivo.sel);
     const enVivo = enVivoSel();
     const grabando = !!vivo.rec;
@@ -2120,7 +2124,7 @@
         <h1 class="vigilancia-titulo">Vigilancia en vivo</h1>
         <span class="vigilancia-hora" data-hora="corta">${horaMonitor().slice(11)}</span>
       </header>
-      <div class="monitores${lista.length > 2 ? ' monitores--varias' : ''}">${lista.map((c) => recuadroVivo(c, c.id === sel.id, varias)).join('')}</div>
+      <div class="monitores${lista.length > 2 ? ' monitores--varias' : lista.length === 1 ? ' monitores--una' : ''}">${lista.map((c) => recuadroVivo(c, c.id === sel.id, varias)).join('')}</div>
       ${seccionGrabaciones()}
       <div class="vigilancia-controles">
       ${varias ? `<p class="vigilancia-pista">Los botones de abajo son para <strong>${esc(nombreCamara(sel))}</strong>. Toca ${lista.length > 2 ? 'otra cámara' : 'la otra cámara'} para cambiar.</p>` : ''}
@@ -3247,7 +3251,7 @@
       { ic: 'volumen', texto: 'Cuando la cámara ve a una persona, se oye <strong>un pitido corto</strong>.' },
       { ic: 'escanear', texto: 'Si eres tú o alguien de tu familia, <strong>mira a la cámara</strong>. BloK te reconoce y no pasa nada más.' },
       { ic: 'campana', texto: () => `Si en <strong>${graciaSirena()} segundos</strong> no reconoce a nadie, suena la <strong>sirena</strong>${variasCamaras() ? ' <strong>en todas las cámaras</strong>' : ''} y te llega un <strong>aviso al celular</strong>.` },
-      { ic: 'escudoAlerta', texto: 'Aunque la persona salga corriendo, la sirena <strong>suena igual</strong>. Solo la calla reconocer tu cara o tocar <strong>«Apagar sirena»</strong> en BloK.' },
+      { ic: 'escudoAlerta', texto: 'Aunque la persona salga corriendo, la sirena <strong>suena igual</strong>. La calla reconocer tu cara o tocar <strong>«Apagar sirena»</strong> en BloK.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
     { id: 'sirena', ic: 'volumenX', titulo: 'Apagar la sirena', sub: 'Si suena y no hay peligro', pasos: [
       { ic: 'volumen', texto: 'Si la sirena suena y no hay peligro, <strong>abre BloK</strong>.' },
@@ -3258,7 +3262,7 @@
     { id: 'vivo', ic: 'camara', titulo: 'Ver tus cámaras', sub: 'Lo que pasa en tu casa, ahora mismo', pasos: [
       { ic: 'camara', texto: () => `En <strong>Inicio</strong>, toca el botón negro <strong>${variasCamaras() ? '«Ver las cámaras en vivo»' : '«Ver en vivo»'}</strong>.` },
       { ic: 'maximizar', texto: () => (variasCamaras()
-        ? 'Vas a ver <strong>todas tus cámaras a la vez</strong>. Toca una para elegirla.'
+        ? 'Vas a ver <strong>todas tus cámaras a la vez</strong>. Para ver <strong>una sola</strong>, tócala en Inicio y después <strong>«Ver en vivo»</strong>.'
         : 'Vas a ver tu cámara <strong>en vivo</strong>, como en la tele.') },
       { ic: 'imagen', texto: 'Abajo hay botones para <strong>sacar una foto</strong> o <strong>grabar un video</strong>. Se guardan solo en tu celular.' },
       { ic: 'reloj', texto: 'Para salir, toca la flecha de arriba. El video se cierra solo a los <strong>10 minutos</strong>.' },
@@ -3989,12 +3993,18 @@
       case 'vivo-ver':
         verEnVivo(camVista());
         break;
-      case 'ir-envivo': {
+      case 'ir-envivo': { // Inicio (y la ayuda): todas las cámaras en grilla
+        vivo.sola = '';
         const c = camaraParaVer();
         if (c) camId = c.id;
         location.hash = '#envivo';
         break;
       }
+      case 'ir-envivo-camara': // la pantalla de una cámara: solo esa
+        vivo.sola = camVista().id;
+        camId = vivo.sola;
+        location.hash = '#envivo';
+        break;
       case 'vivo-cerrar':
         pararVivo();
         render();
