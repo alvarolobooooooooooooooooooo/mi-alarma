@@ -479,8 +479,8 @@
       case 'sirena_ok': return { titulo: 'La sirena volvió a funcionar', icono: 'volumen', tono: 'ok' };
       case 'firmware': return { titulo: `Firmware ${ev.version || ''} sin probar en BloK`, icono: 'info', tono: 'peligro' };
       case 'manipulada': return { titulo: 'Taparon o movieron la cámara', icono: 'escudoAlerta', tono: 'peligro' };
-      // Pitó por el sensor de la cámara y la IA no vio a nadie (pedido del usuario, 2026-12-08: oyó el pitido y
-      // BloK decía «Vigilando» sin explicar por qué)
+      // Pitó por el sensor de la cámara y la IA no vio a nadie: ya no pasa (desde el 2026-12-08 suena la sirena igual,
+      // decisión del usuario); queda para los eventos de antes
       case 'descartado': return { titulo: 'Pitó, pero no era una persona', sub: 'BloK revisó y no vio a nadie: no sonó la sirena', icono: 'volumen', tono: '' };
       default: return { titulo: ev.e, icono: 'camara', tono: '' };
     }
@@ -3243,12 +3243,12 @@
     { id: 'llega', ic: 'persona', titulo: 'Si llega alguien', sub: 'El pitido, la sirena y el aviso', pasos: [
       { ic: 'volumen', texto: 'Cuando la cámara ve a una persona, se oye <strong>un pitido corto</strong>.' },
       { ic: 'escanear', texto: 'Si eres tú o alguien de tu familia, <strong>mira a la cámara</strong>. BloK te reconoce y no pasa nada más.' },
-      { ic: 'campana', texto: () => `Si en <strong>${graciaSirena()} segundos</strong> no reconoce a nadie, suena la <strong>sirena</strong> y te llega un <strong>aviso al celular</strong>.` },
-      { ic: 'historial', texto: 'A veces pita por una sombra o un reflejo. Si BloK revisa y no era una persona, <strong>no suena la sirena</strong> y lo anota en el <strong>Historial</strong>.' },
+      { ic: 'campana', texto: () => `Si en <strong>${graciaSirena()} segundos</strong> no reconoce a nadie, suena la <strong>sirena</strong>${variasCamaras() ? ' <strong>en todas las cámaras</strong>' : ''} y te llega un <strong>aviso al celular</strong>.` },
+      { ic: 'escudoAlerta', texto: 'Aunque la persona salga corriendo, la sirena <strong>suena igual</strong>. Solo la calla reconocer tu cara o tocar <strong>«Apagar sirena»</strong> en BloK.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
     { id: 'sirena', ic: 'volumenX', titulo: 'Apagar la sirena', sub: 'Si suena y no hay peligro', pasos: [
       { ic: 'volumen', texto: 'Si la sirena suena y no hay peligro, <strong>abre BloK</strong>.' },
-      { ic: 'volumenX', texto: 'En <strong>Inicio</strong> aparece un botón rojo: <strong>«Apagar sirena»</strong>. Tócalo.' },
+      { ic: 'volumenX', texto: () => `En <strong>Inicio</strong> aparece un botón rojo: <strong>«Apagar sirena»</strong>. Tócalo${variasCamaras() ? ' y se callan <strong>todas las cámaras</strong>' : ''}.` },
       { ic: 'escanear', texto: 'También se calla sola si la cámara <strong>reconoce tu cara</strong>.' },
       { ic: 'reloj', texto: 'Si nadie la apaga, se calla sola a los <strong>2 minutos</strong>.' },
     ] },
