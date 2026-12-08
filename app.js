@@ -3143,7 +3143,7 @@
           </label>
           <label class="fila" for="swSaludoCamara">
             <span class="fila-icono">${icono('casa')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Saludo al reconocer</span><span class="fila-sub">${cam.ajustes.saludo ? 'La bocina dice «<em>nombre</em>, te he reconocido. Bienvenido.»' : 'Apagado: la cámara reconoce en silencio.'}</span></span>
+            <span class="fila-texto"><span class="fila-titulo">Saludo al reconocer</span><span class="fila-sub">${cam.ajustes.saludo ? 'La bocina dice «Te he reconocido. Bienvenido.»' : 'Apagado: la cámara reconoce en silencio.'}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swSaludoCamara"${cam.ajustes.saludo ? ' checked' : ''}${deshabilitado}>
           </label>
           <button type="button" class="fila" data-accion="quien-soy">
@@ -3290,7 +3290,7 @@
     { id: 'familia', ic: 'usuarios', titulo: 'Tu familia', sub: 'Para que BloK los reconozca', pasos: [
       { ic: 'usuarios', texto: 'BloK aprende la <strong>cara de tu familia</strong>, para que la sirena no suene cuando llegan.' },
       { ic: 'escanear', texto: 'Para agregar a alguien, ve a <strong>Ajustes → Familia</strong> y escanea su cara con el celular.' },
-      { ic: 'volumen', texto: 'Cuando llega alguien de la familia, la cámara puede <strong>saludarlo por su nombre</strong>.' },
+      { ic: 'volumen', texto: 'Cuando llega alguien de la familia, la cámara puede <strong>saludarlo</strong>: «Te he reconocido. Bienvenido.»' },
     ], probar: { texto: 'Ver la familia', href: '#familia', ic: 'usuarios' } },
     { id: 'llamar', ic: 'telefono', titulo: 'Pedir ayuda', sub: 'Llamar a la caseta o al 911', pasos: [
       { ic: 'escudoAlerta', texto: 'Si la cámara ve a un <strong>desconocido</strong>, en Inicio aparecen botones para llamar.' },
