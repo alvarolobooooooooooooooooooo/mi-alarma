@@ -61,6 +61,8 @@
     imagen: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
     zona: '<line x1="22" x2="2" y1="6" y2="6"/><line x1="22" x2="2" y1="18" y2="18"/><line x1="6" x2="6" y1="2" y2="22"/><line x1="18" x2="18" y1="2" y2="22"/>',
+    grabar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>',
+    detener: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
     salir: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
   };
 
@@ -622,14 +624,9 @@
         <span class="tarjeta-sub">${cuando(cam.alerta.t)} · Toca para ver la foto y llamar</span>
       </a>`);
     }
-    partes.push(`<section class="grupo">
-      <h2 class="rotulo-seccion">Lo que ve ahora</h2>
-      ${cam.instantaneaUrl ? `<img class="camara-foto" src="${cam.instantaneaUrl}" alt="Lo que ve la cámara ahora">
-        ${boton({ accion: 'guardar-foto-ahora', texto: 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' })}` : ''}
-      ${boton({ accion: 'instantanea', tipo: 'suave', ic: 'imagen',
-                texto: cam.instantaneaPedida ? 'Pidiendo la foto…' : cam.instantaneaUrl ? 'Actualizar la foto' : 'Ver foto de ahora',
-                deshabilitado: !enLinea(cam) || !!cam.instantaneaPedida })}
-    </section>`);
+    partes.push(seccionVivo(cam));
+    const grabaciones = seccionGrabaciones();
+    if (grabaciones) partes.push(grabaciones);
     const eventos = cam.historial.slice(0, 5);
     if (eventos.length) {
       partes.push(`<section class="grupo">
@@ -1216,6 +1213,9 @@
         cam.fotoUrl = urlDeImagen(cam.fotoUrl, datos);
         cam.fotoBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
         break;
+      case 'vivo':
+        recibirVivo(cam, jsonDe(datos));
+        return;
       case 'instantanea':
         cam.instantaneaUrl = urlDeImagen(cam.instantaneaUrl, datos);
         cam.instantaneaBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
@@ -1545,6 +1545,12 @@
 
   function guardarFoto(blob, nombre) {
     if (!blob) { nota('Todavía no hay foto para guardar.', 'error'); return; }
+    guardarArchivo(blob, nombre, 'image/jpeg', 'Foto descargada.');
+  }
+
+  // Al celular: en el iPhone, la hoja de Compartir (Guardar imagen / Guardar video, a Fotos); si no se puede, se
+  // descarga. hecho(): ya se guardó (o se descargó)
+  function guardarArchivo(blob, nombre, tipo, textoDescarga, hecho) {
     const descargar = () => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -1552,15 +1558,254 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      nota('Foto descargada.');
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      nota(textoDescarga);
+      if (hecho) hecho();
     };
-    const archivo = new File([blob], nombre, { type: 'image/jpeg' });
+    const archivo = new File([blob], nombre, { type: tipo });
     if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
-      navigator.share({ files: [archivo] }).catch((e) => { if (!e || e.name !== 'AbortError') descargar(); });
+      navigator.share({ files: [archivo] })
+        .then(() => { if (hecho) hecho(); })
+        .catch((e) => { if (!e || e.name !== 'AbortError') descargar(); });
     } else {
       descargar();
     }
+  }
+
+  /* ---------- Video en vivo (blok.Vivo en la PC) ----------
+     Lo pasa el servidor de BloK (go2rtc en Oracle) de la cámara al celular por WebRTC, tal cual y sin pasar por la PC:
+     no le quita cámaras. La app manda su oferta por cmd ('vivo:{sesion, calidad, oferta}') y la PC contesta en «vivo»
+     ({sesion, respuesta} o {sesion, error}). Si nadie mira, el servidor deja de pedirle video a la cámara.
+     Grabar: MediaRecorder, en el celular. Se guarda solo en el celular (nada en la PC ni en el servidor). */
+  const VIVO_ESPERA_MS = 25000;            // sin video en este tiempo: no se pudo
+  const VIVO_MAX_MS = 10 * 60 * 1000;      // se pausa solo: cuida el internet de la casa (la cámara sube el video)
+  const GRABACION_MAX_MS = 5 * 60 * 1000;  // la grabación vive en la memoria del celular hasta guardarla
+  const TIPOS_GRABACION = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  const CALIDADES_VIVO = [{ valor: 'normal', texto: 'Normal' }, { valor: 'hd', texto: 'HD' }];
+  const vivo = {
+    cam: '', sesion: '', calidad: 'normal', estado: '', mensaje: '', // estado: conectando · en_vivo · pausado · error
+    pc: null, stream: null, espera: 0, limite: 0, sonido: false,
+    rec: null, recDesde: 0, recReloj: 0, recFin: 0,
+    grabaciones: [],                       // {blob, tipo, ms, t, cam, nombre}: hechas y sin guardar todavía
+  };
+  const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+  // El logo de BloK (el de la carga de la app: un trazo verde recorre el escudo) mientras llega el video
+  const ESCUDO_D = (ESCUDO.match(/ d="([^"]+)"/) || [])[1] || '';
+  function escudoCargando() {
+    const trazo = (clase) => `<path class="cuentas-escudo-${clase}" d="${ESCUDO_D}" pathLength="100"/>`;
+    return `<div class="cuentas-escudo cuentas-escudo--cargando vivo-escudo" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${trazo('base')}${trazo('trazo')}<path class="cuentas-escudo-check" d="m9 12 2 2 4-4" pathLength="100"/></svg></div>`;
+  }
+
+  async function verEnVivo(c, calidad) {
+    if (!c || !enLinea(c) || !cliente || !cliente.connected) { nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error'); return; }
+    if (!window.RTCPeerConnection) { nota('Este celular no puede mostrar video en vivo.', 'error'); return; }
+    pararVivo();
+    const sesion = idSesion();
+    Object.assign(vivo, { cam: c.id, sesion, calidad: calidad || vivo.calidad, estado: 'conectando', mensaje: '' });
+    render();
+    let pc;
+    try {
+      pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
+      vivo.pc = pc;
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+      const stream = new MediaStream();
+      vivo.stream = stream;
+      pc.ontrack = (e) => { if (vivo.pc === pc) { stream.addTrack(e.track); montarVivo(); } };
+      pc.onconnectionstatechange = () => {
+        if (vivo.pc === pc && pc.connectionState === 'failed') fallarVivo('Se cortó el video. Revisa el internet del celular e inténtalo otra vez.');
+      };
+      await pc.setLocalDescription(await pc.createOffer());
+    } catch (e) {
+      if (vivo.sesion === sesion) fallarVivo('Este celular no pudo preparar el video en vivo.');
+      return;
+    }
+    if (vivo.sesion !== sesion) return;
+    cliente.publish(temaDe(c) + 'cmd', 'vivo:' + JSON.stringify({ sesion, calidad: vivo.calidad, oferta: pc.localDescription.sdp }), { qos: 1 });
+    vivo.espera = setTimeout(() => {
+      if (vivo.sesion === sesion && vivo.estado === 'conectando') fallarVivo('La cámara no mandó video. Inténtalo otra vez.');
+    }, VIVO_ESPERA_MS);
+    vivo.limite = setTimeout(() => limiteVivo(sesion), VIVO_MAX_MS);
+  }
+
+  function limiteVivo(sesion) {
+    if (vivo.sesion !== sesion || !vivo.pc) return;
+    if (vivo.rec) { vivo.limite = setTimeout(() => limiteVivo(sesion), 5000); return; } // grabando: cuando termine
+    pararVivo('pausado', 'Se pausó a los 10 minutos para cuidar el internet de la casa.');
+    render();
+  }
+
+  function recibirVivo(c, d) {
+    if (!d || d.sesion !== vivo.sesion || c.id !== vivo.cam || !vivo.pc) return;
+    if (typeof d.error === 'string' && d.error) { fallarVivo(d.error); return; }
+    if (typeof d.respuesta !== 'string') return;
+    const pc = vivo.pc;
+    pc.setRemoteDescription({ type: 'answer', sdp: d.respuesta }).catch(() => {
+      if (vivo.pc === pc) fallarVivo('No se pudo abrir el video en vivo. Inténtalo otra vez.');
+    });
+  }
+
+  // Después de cada dibujo: el <video> puede ser otro (si cambió lo de arriba); se le vuelve a poner el video
+  function montarVivo() {
+    const v = $('#vivoVideo');
+    if (!v || !vivo.stream) return;
+    v.muted = !vivo.sonido;
+    if (v.srcObject !== vivo.stream) {
+      v.srcObject = vivo.stream;
+      v.play().catch(() => {});
+    }
+    v.onplaying = () => {
+      if (vivo.estado !== 'conectando') return;
+      vivo.estado = 'en_vivo';
+      clearTimeout(vivo.espera);
+      render();
+    };
+  }
+
+  // Deja de mostrar el video. Una grabación en curso se termina y queda en «Grabaciones sin guardar».
+  // estado: '' (se cierra), 'pausado' o 'error' (con mensaje y el botón para volver a verlo)
+  function pararVivo(estado = '', mensaje = '') {
+    detenerGrabacion();
+    clearTimeout(vivo.espera);
+    clearTimeout(vivo.limite);
+    if (vivo.pc) { try { vivo.pc.close(); } catch (e) { /* nada */ } }
+    vivo.pc = null;
+    vivo.stream = null;
+    vivo.sesion = '';
+    vivo.estado = vivo.cam ? estado : '';
+    vivo.mensaje = mensaje;
+    if (!estado) vivo.cam = '';
+    const v = $('#vivoVideo');
+    if (v) v.srcObject = null;
+  }
+
+  function fallarVivo(texto) {
+    pararVivo('error', texto);
+    render();
+  }
+
+  function grabarVivo() {
+    if (!vivo.stream || vivo.estado !== 'en_vivo' || vivo.rec) return;
+    if (!window.MediaRecorder) { nota('Este celular no puede grabar el video.', 'error'); return; }
+    const tipo = TIPOS_GRABACION.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+    const opciones = { videoBitsPerSecond: vivo.calidad === 'hd' ? 2500000 : 800000 };
+    if (tipo) opciones.mimeType = tipo;
+    let rec;
+    try {
+      rec = new MediaRecorder(vivo.stream, opciones);
+      rec.start(1000);
+    } catch (e) {
+      nota('Este celular no pudo empezar a grabar.', 'error');
+      return;
+    }
+    const trozos = [];
+    const c = camDe(vivo.cam);
+    const desde = Date.now();
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) trozos.push(e.data); };
+    rec.onstop = () => {
+      const t = (rec.mimeType || tipo || 'video/webm').split(';')[0];
+      const blob = new Blob(trozos, { type: t });
+      if (blob.size) {
+        vivo.grabaciones.unshift({ blob, tipo: t, ms: Date.now() - desde, t: desde, cam: c ? c.id : '', nombre: nombreVideo(c, desde, t) });
+        nota('Grabación lista: guárdala en el celular.');
+      } else {
+        nota('La grabación quedó vacía. Inténtalo otra vez.', 'error');
+      }
+      render();
+    };
+    vivo.rec = rec;
+    vivo.recDesde = desde;
+    vivo.recReloj = setInterval(() => { const el = $('#vivoReloj'); if (el) el.textContent = mmss(Date.now() - desde); }, 500);
+    vivo.recFin = setTimeout(() => {
+      if (vivo.rec !== rec) return;
+      detenerGrabacion();
+      nota('La grabación llegó a 5 minutos: se detuvo sola.');
+    }, GRABACION_MAX_MS);
+    render();
+  }
+
+  function detenerGrabacion() {
+    const rec = vivo.rec;
+    if (!rec) return;
+    vivo.rec = null;
+    clearInterval(vivo.recReloj);
+    clearTimeout(vivo.recFin);
+    try { if (rec.state !== 'inactive') rec.stop(); } catch (e) { /* nada */ }
+  }
+
+  function nombreVideo(c, t, tipo) {
+    const d = new Date(t);
+    const dos = (n) => String(n).padStart(2, '0');
+    const quien = variasCamaras() && c
+      ? '-' + nombreCamara(c).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+      : '';
+    return `blok${quien}-${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}-${dos(d.getHours())}${dos(d.getMinutes())}${dos(d.getSeconds())}.${tipo.includes('mp4') ? 'mp4' : 'webm'}`;
+  }
+
+  function guardarGrabacion(i) {
+    const g = vivo.grabaciones[i];
+    if (!g) return;
+    guardarArchivo(g.blob, g.nombre, g.tipo, 'Video descargado.', () => {
+      vivo.grabaciones = vivo.grabaciones.filter((x) => x !== g);
+      render();
+    });
+  }
+
+  function seccionVivo(c) {
+    const activo = vivo.cam === c.id && (vivo.estado === 'conectando' || vivo.estado === 'en_vivo');
+    const foto = `${c.instantaneaUrl ? `<img class="camara-foto" src="${c.instantaneaUrl}" alt="Lo que ve la cámara ahora">
+        ${boton({ accion: 'guardar-foto-ahora', texto: 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' })}` : ''}
+      ${boton({ accion: 'instantanea', tipo: 'suave', ic: 'imagen',
+                texto: c.instantaneaPedida ? 'Pidiendo la foto…' : c.instantaneaUrl ? 'Actualizar la foto' : 'Ver foto de ahora',
+                deshabilitado: !enLinea(c) || !!c.instantaneaPedida })}`;
+    if (!activo) {
+      const mio = vivo.cam === c.id && vivo.mensaje;
+      return `<section class="grupo">
+      <h2 class="rotulo-seccion">Lo que ve ahora</h2>
+      ${mio ? `<p class="vivo-nota${vivo.estado === 'error' ? ' vivo-nota--error' : ''}" role="status">${esc(vivo.mensaje)}</p>` : ''}
+      ${boton({ accion: 'vivo-ver', tipo: 'fuerte', ic: 'camara', deshabilitado: !enLinea(c),
+                texto: vivo.cam === c.id && vivo.estado === 'pausado' ? 'Seguir viendo en vivo' : 'Ver en vivo' })}
+      ${foto}
+    </section>`;
+    }
+    const enVivo = vivo.estado === 'en_vivo';
+    const grabando = !!vivo.rec;
+    return `<section class="grupo">
+      <h2 class="rotulo-seccion">En vivo</h2>
+      <div class="vivo">
+        <video id="vivoVideo" class="vivo-video" playsinline autoplay muted></video>
+        <div class="vivo-capa"${enVivo ? ' hidden' : ''}>${escudoCargando()}<p class="vivo-capa-texto" role="status">Conectando con la cámara…</p></div>
+        <span class="vivo-insignia"${enVivo ? '' : ' hidden'}><span class="vivo-punto"></span>En vivo${vivo.calidad === 'hd' ? ' · HD' : ''}</span>
+        <span class="vivo-rec"${grabando ? '' : ' hidden'}><span class="vivo-punto"></span><span id="vivoReloj">${mmss(Date.now() - vivo.recDesde)}</span></span>
+      </div>
+      <div class="vivo-barra">
+        ${segmentos('vivoCalidad', CALIDADES_VIVO, vivo.calidad, grabando ? ' disabled' : '', 'Calidad del video')}
+        <button type="button" class="vivo-redondo" data-accion="vivo-sonido" aria-pressed="${vivo.sonido}" aria-label="${vivo.sonido ? 'Quitar el sonido' : 'Poner el sonido'}">${icono(vivo.sonido ? 'volumen' : 'volumenX', 'ic--20')}</button>
+        <button type="button" class="vivo-redondo" data-accion="vivo-cerrar" aria-label="Cerrar el video en vivo">${icono('x', 'ic--20')}</button>
+      </div>
+      ${grabando ? boton({ accion: 'vivo-detener', texto: 'Detener la grabación', tipo: 'peligro', ic: 'detener' })
+                 : boton({ accion: 'vivo-grabar', texto: 'Grabar', tipo: 'suave', ic: 'grabar', deshabilitado: !enVivo })}
+      <p class="vivo-nota">${vivo.calidad === 'hd' ? 'HD usa más el internet de la casa: si se traba, cambia a Normal. ' : ''}Lo que grabes se guarda solo en este celular.</p>
+    </section>`;
+  }
+
+  function seccionGrabaciones() {
+    if (!vivo.grabaciones.length) return '';
+    return `<section class="grupo">
+      <h2 class="rotulo-seccion">Grabaciones sin guardar</h2>
+      <div class="lista">${vivo.grabaciones.map((g, i) => {
+        const c = camDe(g.cam);
+        const hora = new Date(g.t).toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' });
+        return `<div class="fila">
+          <span class="fila-icono">${icono('camara')}</span>
+          <span class="fila-texto"><span class="fila-titulo">Video de ${mmss(g.ms)}</span><span class="fila-sub">${variasCamaras() && c ? esc(nombreCamara(c)) + ' · ' : ''}${esc(hora)} · ${(g.blob.size / 1e6).toFixed(1)} MB</span></span>
+          <button type="button" class="vivo-guardar" data-accion="vivo-guardar" data-i="${i}">Guardar</button>
+          <button type="button" class="vivo-redondo" data-accion="vivo-borrar" data-i="${i}" aria-label="Borrar esta grabación">${icono('basura', 'ic--20')}</button>
+        </div>`;
+      }).join('')}</div>
+      <p class="vivo-nota">Se pierden si cierras BloK sin guardarlas. En el iPhone: Guardar → «Guardar video» (queda en Fotos).</p>
+    </section>`;
   }
 
   function pedirFoto() {
@@ -3060,6 +3305,9 @@
     }
     if (st.vista === 'camara' && videoEnCasa()) montarCamara();
     else pararCamara();
+    // El video en vivo, solo en la pantalla de su cámara: al salir (o elegir otra) se cierra
+    if (st.vista === 'camara' && vivo.pc && vivo.cam === camVista().id) montarVivo();
+    else if (vivo.pc) pararVivo();
     if (st.vista === 'escanear') montarEscaner();
     else if (escaneando()) cancelarEscaneo(); // salió de la pantalla a medio escanear: no se guarda nada
     if (st.irA) bajarA(); // si todavía no está (sin conexión), se intenta en el próximo dibujo
@@ -3231,6 +3479,32 @@
       }
       case 'instantanea':
         pedirFoto();
+        break;
+      case 'vivo-ver':
+        verEnVivo(camVista());
+        break;
+      case 'vivo-cerrar':
+        pararVivo();
+        render();
+        break;
+      case 'vivo-sonido':
+        vivo.sonido = !vivo.sonido;
+        render();
+        break;
+      case 'vivo-grabar':
+        grabarVivo();
+        break;
+      case 'vivo-detener':
+        detenerGrabacion();
+        render();
+        break;
+      case 'vivo-guardar':
+        guardarGrabacion(Number(el.dataset.i));
+        break;
+      case 'vivo-borrar':
+        vivo.grabaciones.splice(Number(el.dataset.i), 1);
+        nota('Grabación borrada.');
+        render();
         break;
       case 'guardar-foto-alerta': {
         const c = camAlerta();
@@ -3457,6 +3731,8 @@
   document.addEventListener('focusout', reajustarPronto);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') reajustarPronto();
+    // Fuera de BloK el video en vivo no se ve (y el iPhone lo congela): se pausa; la grabación queda guardada
+    else if (vivo.pc) { pararVivo('pausado', 'El video se pausó al salir de BloK.'); render(); }
   });
   ajustarPantalla();
 
@@ -3603,6 +3879,10 @@
   });
 
   document.addEventListener('change', async (e) => {
+    if (e.target.name === 'vivoCalidad') { // Normal / HD del video en vivo: se vuelve a abrir en esa calidad
+      if (vivo.cam && e.target.value !== vivo.calidad) verEnVivo(camDe(vivo.cam), e.target.value);
+      return;
+    }
     if (e.target.name === 'camara') { // el selector de cámara (paquete de 2 o más)
       if (camDe(e.target.value)) camId = e.target.value;
       render();

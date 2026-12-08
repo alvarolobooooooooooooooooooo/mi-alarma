@@ -376,3 +376,99 @@ a.fila { color: inherit; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   .progreso-barra, .escaner-ovalo, .fila-boton, .muestras-cara { transition: none; }
 }
+
+/* Video en vivo (blok.Vivo): el video; encima, mientras llega, el logo de BloK, y luego «En vivo» y lo que va grabado;
+   abajo, Normal/HD, sonido y cerrar. La estructura no cambia entre conectando y en vivo (solo hidden): así el <video>
+   es el mismo elemento y no se corta */
+.vivo {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--c-24);
+  background: var(--negro);
+}
+.vivo-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--negro);
+}
+.vivo-capa {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--e-3);
+  background: var(--negro);
+}
+.vivo-capa[hidden] { display: none; }
+.vivo-escudo { width: 84px; height: 84px; border-radius: 24px; box-shadow: none; }
+.vivo-escudo svg { width: 52px; height: 52px; }
+.vivo-capa-texto { margin: 0; font-size: var(--t-14); color: rgba(255, 255, 255, .78); }
+.vivo-insignia,
+.vivo-rec {
+  position: absolute;
+  top: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--pildora);
+  background: rgba(0, 0, 0, .55);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.vivo-insignia { left: 12px; text-transform: uppercase; }
+.vivo-rec { right: 12px; font-variant-numeric: tabular-nums; }
+.vivo-insignia[hidden],
+.vivo-rec[hidden] { display: none; }
+.vivo-punto { width: 8px; height: 8px; border-radius: 50%; background: var(--verde); }
+.vivo-rec .vivo-punto { background: var(--rojo-brillo); }
+@media (prefers-reduced-motion: no-preference) {
+  .vivo-rec .vivo-punto { animation: vivo-latido 1.2s ease-in-out infinite; }
+}
+@keyframes vivo-latido {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .3; }
+}
+.vivo-barra { display: flex; align-items: center; gap: var(--e-2); }
+.vivo-barra .segmentos { flex: 1; }
+.vivo-redondo {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--superficie-2);
+  color: var(--tinta);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.vivo-redondo[aria-pressed="true"] { background: var(--primario); color: var(--sobre-primario); }
+.vivo-redondo:active { transform: scale(.94); }
+.vivo-nota { margin: 0; padding: 0 var(--e-1); font-size: var(--t-14); line-height: 1.4; color: var(--tinta-3); }
+.vivo-nota--error { color: var(--rojo-texto); }
+.vivo-guardar {
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--pildora);
+  background: var(--primario);
+  color: var(--sobre-primario);
+  font: inherit;
+  font-size: var(--t-14);
+  font-weight: 600;
+  cursor: pointer;
+}
