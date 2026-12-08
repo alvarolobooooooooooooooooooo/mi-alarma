@@ -38,6 +38,8 @@
     power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
     volumen: BOCINA + '<path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
     volumenX: BOCINA + '<path d="m22 9-6 6"/><path d="m16 9 6 6"/>',
+    microfono: '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>',
+    maximizar: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
     wifi: '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>',
     wifiOff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
     campana: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
@@ -473,6 +475,7 @@
       case 'sirena_falla': return { titulo: 'La sirena no respondía', icono: 'volumenX', tono: 'peligro' };
       case 'sirena_ok': return { titulo: 'La sirena volvió a funcionar', icono: 'volumen', tono: 'ok' };
       case 'firmware': return { titulo: `Firmware ${ev.version || ''} sin probar en BloK`, icono: 'info', tono: 'peligro' };
+      case 'manipulada': return { titulo: 'Taparon o movieron la cámara', icono: 'escudoAlerta', tono: 'peligro' };
       default: return { titulo: ev.e, icono: 'camara', tono: '' };
     }
   }
@@ -858,6 +861,10 @@
             <span class="fila-texto"><span class="fila-titulo">Probar la voz de la alarma</span><span class="fila-sub">${sonando('probar_voz') ? 'Sonando en la cámara…' : 'La cámara la dice una vez, sin la sirena.'}</span></span>
           </button>`);
     }
+    if (typeof d.microfono === 'boolean') { // para oír la casa en el video en vivo (como en la app Tapo)
+      filasSonido.push(interruptor('swMicrofono', 'microfono', 'Micrófono',
+        'Para oír lo que pasa en el video en vivo (botón «Escuchar»). Apagado, el video llega sin sonido.', 'microfono'));
+    }
     if (filasSonido.length) {
       partes.push(`<section class="grupo">
         <h2 class="rotulo-seccion">Sonido</h2>
@@ -870,6 +877,8 @@
         <h2 class="rotulo-seccion">Privacidad</h2>
         <div class="lista">
           ${interruptor('swPrivacidad', 'escudo', 'Modo privacidad', 'Tapa la imagen. Mientras esté activado, BloK no vigila.', 'privacidad')}
+          ${typeof d.manipulacion === 'boolean' ? interruptor('swManipulacion', 'escudoAlerta', 'Avisar si la tapan o la mueven',
+            'Si alguien tapa la cámara, la mueve o la cubre, te llega un aviso urgente.', 'manipulacion') : ''}
         </div>
       </section>`);
     const cambiando = cam.dispPendiente && cam.dispPendiente.ajuste === 'wifi_conectar';
@@ -1194,6 +1203,9 @@
         break;
       case 'vivo':
         recibirVivo(cam, jsonDe(datos));
+        return;
+      case 'hablar':
+        recibirHabla(cam, jsonDe(datos));
         return;
       case 'instantanea':
         cam.instantaneaUrl = urlDeImagen(cam.instantaneaUrl, datos);
@@ -1567,6 +1579,7 @@
     cam: '', sesion: '', estado: '', mensaje: '', // estado: conectando · en_vivo · cerrado · error
     pc: null, stream: null, espera: 0, limite: 0, sonido: false,
     rec: null, recDesde: 0, recReloj: 0, recFin: 0,
+    habla: null, hablaEstado: '',          // «Mantener para hablar»: {sesion, cam, ctx, mic, nodo, suelto} · abriendo · hablando
     grabaciones: [],                       // {blob, tipo, ms, t, cam, nombre}: hechas y sin guardar todavía
   };
   const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -1647,6 +1660,7 @@
   // Deja de mostrar el video. Una grabación en curso se termina y queda en «Grabaciones sin guardar».
   // estado: '' (se cierra sin decir nada), 'cerrado' o 'error' (con mensaje y el botón «Ver en vivo»)
   function pararVivo(estado = '', mensaje = '') {
+    terminarHablar();
     detenerGrabacion();
     clearTimeout(vivo.espera);
     clearTimeout(vivo.limite);
@@ -1666,6 +1680,168 @@
     render();
   }
 
+  // Qué se graba. En el iPhone, el MediaRecorder de Safari no graba bien el video que llega por WebRTC (la grabación
+  // quedaba vacía, lo vio el usuario el 2026-12-07): se graba lo que se ve, copiado a un lienzo. En los demás, el
+  // video tal cual (y el sonido si está «Escuchando»).
+  function fuenteGrabacion() {
+    const v = $('#vivoVideo');
+    if (esIOS() && v && HTMLCanvasElement.prototype.captureStream) {
+      const lienzo = document.createElement('canvas');
+      lienzo.width = v.videoWidth || 640;
+      lienzo.height = v.videoHeight || 360;
+      const ctx = lienzo.getContext('2d');
+      let sigue = true;
+      const dibujar = () => {
+        if (!sigue) return;
+        const actual = $('#vivoVideo');
+        if (actual && actual.videoWidth) {
+          if (lienzo.width !== actual.videoWidth || lienzo.height !== actual.videoHeight) {
+            lienzo.width = actual.videoWidth;
+            lienzo.height = actual.videoHeight;
+          }
+          ctx.drawImage(actual, 0, 0, lienzo.width, lienzo.height);
+        }
+        requestAnimationFrame(dibujar);
+      };
+      dibujar();
+      const stream = lienzo.captureStream(15);
+      return { stream, parar: () => { sigue = false; stream.getTracks().forEach((t) => t.stop()); } };
+    }
+    const pistas = [...vivo.stream.getVideoTracks(), ...(vivo.sonido ? vivo.stream.getAudioTracks() : [])];
+    return { stream: new MediaStream(pistas), parar: () => {} };
+  }
+
+  // Pantalla completa: el cuadro del video (con «En vivo» y el reloj de la grabación) donde se puede; en el iPhone,
+  // el reproductor del sistema (el único que deja), que también gira al acostar el celular.
+  function pantallaCompleta() {
+    const caja = document.querySelector('.vivo');
+    const v = $('#vivoVideo');
+    if (!caja || !v) return;
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      return;
+    }
+    const pedir = caja.requestFullscreen || caja.webkitRequestFullscreen;
+    if (pedir && (document.fullscreenEnabled || document.webkitFullscreenEnabled)) {
+      Promise.resolve(pedir.call(caja))
+        .then(() => { try { screen.orientation.lock('landscape').catch(() => {}); } catch (e) { /* nada */ } })
+        .catch(() => { if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); });
+    } else if (v.webkitEnterFullscreen) {
+      v.addEventListener('webkitendfullscreen', () => v.play().catch(() => {}), { once: true });
+      v.webkitEnterFullscreen();
+    }
+  }
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) { try { screen.orientation.unlock(); } catch (e) { /* nada */ } }
+  });
+
+  /* «Mantener para hablar» (pedido del usuario, 2026-12-07): mientras se mantiene apretado, el micrófono del celular
+     va a la bocina de la cámara. hablar-worklet.js lo pasa a A-law de 8 kHz en trozos de 200 ms; van a la PC por MQTT
+     ('hablar:{sesion, a}' en cmd) y la PC los toca con la bocina, como la voz de la alarma. Se oye ~1.5 s después. */
+  const HABLAR_MAX_MS = 60000;
+
+  async function empezarHablar() {
+    if (vivo.habla || vivo.estado !== 'en_vivo') return;
+    const c = camDe(vivo.cam);
+    if (!c || !cliente || !cliente.connected) return;
+    const Contexto = window.AudioContext || window.webkitAudioContext;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !Contexto || !window.AudioWorkletNode) {
+      nota('Este celular no puede hablar por la cámara.', 'error');
+      return;
+    }
+    const h = { sesion: idSesion(), cam: c.id, suelto: false, ctx: null, mic: null, nodo: null, limite: 0 };
+    vivo.habla = h;
+    vivo.hablaEstado = 'abriendo';
+    // El audio se abre en el mismo toque (el iPhone no deja abrirlo después de esperar el permiso), a la frecuencia
+    // del celular: hablar-worklet.js la baja a 8 kHz (abrirlo a 8 kHz falla en algunos navegadores con el micrófono)
+    h.ctx = new Contexto();
+    render();
+    try {
+      h.mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+      if (vivo.habla !== h || h.suelto) { cerrarHabla(h); return; } // soltó mientras pedía el permiso
+      await h.ctx.audioWorklet.addModule('hablar-worklet.js');
+      if (vivo.habla !== h || h.suelto) { cerrarHabla(h); return; }
+      const fuente = h.ctx.createMediaStreamSource(h.mic);
+      h.nodo = new AudioWorkletNode(h.ctx, 'blok-hablar');
+      h.nodo.port.onmessage = (e) => mandarVoz(h, e.data);
+      const mudo = h.ctx.createGain(); // conectado a la salida para que el navegador lo procese, sin oírse uno mismo
+      mudo.gain.value = 0;
+      fuente.connect(h.nodo).connect(mudo).connect(h.ctx.destination);
+      if (h.ctx.state === 'suspended') await h.ctx.resume();
+      vivo.hablaEstado = 'hablando';
+      h.limite = setTimeout(() => { if (vivo.habla === h) terminarHablar(); }, HABLAR_MAX_MS);
+      render();
+    } catch (e) {
+      if (vivo.habla !== h) return;
+      terminarHablar();
+      nota(e && e.name === 'NotAllowedError'
+        ? 'BloK no tiene permiso para usar el micrófono. Actívalo en Ajustes del teléfono → BloK (o Safari) → Micrófono.'
+        : 'No se pudo abrir el micrófono del celular.', 'error');
+      render();
+    }
+  }
+
+  function mandarVoz(h, d) {
+    const c = camDe(h.cam);
+    if (!c || !cliente || !cliente.connected || !d) return;
+    const bytes = d.audio;
+    if (bytes && bytes.length) {
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      cliente.publish(temaDe(c) + 'cmd', 'hablar:' + JSON.stringify({ sesion: h.sesion, a: btoa(bin) }), { qos: 0 });
+    }
+    if (d.fin) {
+      cliente.publish(temaDe(c) + 'cmd', 'hablar:' + JSON.stringify({ sesion: h.sesion, fin: true }), { qos: 1 });
+      cerrarHabla(h);
+    }
+  }
+
+  // Soltó el botón: lo que quedaba en el micrófono se manda y la PC termina de tocarlo
+  function terminarHablar() {
+    const h = vivo.habla;
+    if (!h) return;
+    vivo.habla = null;
+    vivo.hablaEstado = '';
+    h.suelto = true;
+    clearTimeout(h.limite);
+    if (h.nodo) {
+      h.nodo.port.postMessage('fin'); // contesta con el último pedazo y fin (mandarVoz)
+      setTimeout(() => cerrarHabla(h), 1000);
+    } else {
+      cerrarHabla(h);
+    }
+  }
+
+  function cerrarHabla(h) {
+    if (h.cerrado) return;
+    h.cerrado = true;
+    if (h.mic) h.mic.getTracks().forEach((t) => t.stop());
+    if (h.ctx) h.ctx.close().catch(() => {});
+  }
+
+  function recibirHabla(c, d) {
+    if (!d || typeof d.sesion !== 'string' || d.estado !== 'error') return;
+    if (vivo.habla && vivo.habla.sesion === d.sesion) terminarHablar();
+    nota(typeof d.error === 'string' && d.error ? d.error : 'No se pudo hablar por la cámara.', 'error');
+    render();
+  }
+
+  // Apretar y soltar (dedo o ratón): soltar en cualquier parte termina
+  document.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest && e.target.closest('[data-accion=vivo-hablar]');
+    if (!b || b.disabled) return;
+    e.preventDefault();
+    empezarHablar();
+  });
+  ['pointerup', 'pointercancel'].forEach((t) => document.addEventListener(t, () => {
+    if (!vivo.habla) return;
+    terminarHablar();
+    render();
+  }));
+  document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('[data-accion=vivo-hablar]')) e.preventDefault(); });
+
   function grabarVivo() {
     if (!vivo.stream || vivo.estado !== 'en_vivo' || vivo.rec) return;
     if (!window.MediaRecorder) { nota('Este celular no puede grabar el video.', 'error'); return; }
@@ -1673,10 +1849,12 @@
     const opciones = { videoBitsPerSecond: 800000 };
     if (tipo) opciones.mimeType = tipo;
     let rec;
+    const fuente = fuenteGrabacion();
     try {
-      rec = new MediaRecorder(vivo.stream, opciones);
+      rec = new MediaRecorder(fuente.stream, opciones);
       rec.start(1000);
     } catch (e) {
+      fuente.parar();
       nota('Este celular no pudo empezar a grabar.', 'error');
       return;
     }
@@ -1684,17 +1862,22 @@
     const c = camDe(vivo.cam);
     const desde = Date.now();
     rec.ondataavailable = (e) => { if (e.data && e.data.size) trozos.push(e.data); };
-    rec.onstop = () => {
+    let fallo = '';
+    rec.onerror = (e) => { fallo = (e && e.error && e.error.name) || 'error'; };
+    // El último trozo puede llegar después de «stop» (Safari): el archivo se arma un momento después
+    rec.onstop = () => setTimeout(() => {
+      fuente.parar();
       const t = (rec.mimeType || tipo || 'video/webm').split(';')[0];
       const blob = new Blob(trozos, { type: t });
+      const ms = Date.now() - desde;
       if (blob.size) {
-        vivo.grabaciones.unshift({ blob, tipo: t, ms: Date.now() - desde, t: desde, cam: c ? c.id : '', nombre: nombreVideo(c, desde, t) });
+        vivo.grabaciones.unshift({ blob, tipo: t, ms, t: desde, cam: c ? c.id : '', nombre: nombreVideo(c, desde, t) });
         nota('Grabación lista: guárdala en el celular.');
       } else {
-        nota('La grabación quedó vacía. Inténtalo otra vez.', 'error');
+        nota(`La grabación quedó vacía${fallo ? ` (${fallo})` : ''}. Inténtalo otra vez.`, 'error');
       }
       render();
-    };
+    }, 400);
     vivo.rec = rec;
     vivo.recDesde = desde;
     vivo.recReloj = setInterval(() => { const el = $('#vivoReloj'); if (el) el.textContent = mmss(Date.now() - desde); }, 500);
@@ -1755,6 +1938,8 @@
     }
     const enVivo = vivo.estado === 'en_vivo';
     const grabando = !!vivo.rec;
+    const hablando = !!vivo.hablaEstado;
+    const micApagado = vivo.sonido && c.dispositivo && c.dispositivo.microfono === false;
     return `<section class="grupo">
       <h2 class="rotulo-seccion">En vivo</h2>
       <div class="vivo">
@@ -1762,14 +1947,22 @@
         <div class="vivo-capa"${enVivo ? ' hidden' : ''}>${escudoCargando()}<p class="vivo-capa-texto" role="status">Conectando con la cámara…</p></div>
         <span class="vivo-insignia"${enVivo ? '' : ' hidden'}><span class="vivo-punto"></span>En vivo</span>
         <span class="vivo-rec"${grabando ? '' : ' hidden'}><span class="vivo-punto"></span><span id="vivoReloj">${mmss(Date.now() - vivo.recDesde)}</span></span>
+        <span class="vivo-habla"${hablando ? '' : ' hidden'}>${icono('microfono', 'ic--16')}${vivo.hablaEstado === 'abriendo' ? 'Abriendo el micrófono…' : 'Hablando por la cámara'}</span>
+        <button type="button" class="vivo-completa" data-accion="vivo-completa" aria-label="Ver en pantalla completa"${enVivo ? '' : ' hidden'}>${icono('maximizar', 'ic--20')}</button>
       </div>
-      <div class="vivo-barra">
-        ${grabando ? boton({ accion: 'vivo-detener', texto: 'Detener la grabación', tipo: 'peligro', ic: 'detener' })
-                   : boton({ accion: 'vivo-grabar', texto: 'Grabar', tipo: 'suave', ic: 'grabar', deshabilitado: !enVivo })}
-        <button type="button" class="vivo-redondo" data-accion="vivo-sonido" aria-pressed="${vivo.sonido}" aria-label="${vivo.sonido ? 'Quitar el sonido' : 'Poner el sonido'}">${icono(vivo.sonido ? 'volumen' : 'volumenX', 'ic--20')}</button>
-        <button type="button" class="vivo-redondo" data-accion="vivo-cerrar" aria-label="Cerrar el video en vivo">${icono('x', 'ic--20')}</button>
+      <div class="vivo-acciones">
+        <button type="button" class="accion accion--vivo${hablando ? ' accion--hablando' : ''}" data-accion="vivo-hablar" aria-pressed="${hablando}"${enVivo ? '' : ' disabled'}>
+          <span class="accion-circulo">${icono('microfono')}</span><span>${hablando ? 'Suelta para terminar' : 'Mantén para hablar'}</span></button>
+        <button type="button" class="accion accion--vivo${vivo.sonido ? ' accion--activa' : ''}" data-accion="vivo-sonido" aria-pressed="${vivo.sonido}">
+          <span class="accion-circulo">${icono(vivo.sonido ? 'volumen' : 'volumenX')}</span><span>${vivo.sonido ? 'Escuchando' : 'Escuchar'}</span></button>
+        ${grabando
+          ? `<button type="button" class="accion accion--vivo accion--grabando" data-accion="vivo-detener"><span class="accion-circulo">${icono('detener')}</span><span>Detener</span></button>`
+          : `<button type="button" class="accion accion--vivo" data-accion="vivo-grabar"${enVivo ? '' : ' disabled'}><span class="accion-circulo">${icono('grabar')}</span><span>Grabar</span></button>`}
+        <button type="button" class="accion accion--vivo" data-accion="vivo-cerrar"><span class="accion-circulo">${icono('x')}</span><span>Cerrar</span></button>
       </div>
-      <p class="vivo-nota">Lo que grabes se guarda solo en este celular.</p>
+      <p class="vivo-nota">${micApagado
+        ? 'No se oye nada: el micrófono de la cámara está apagado. Actívalo en Ajustes de la cámara → Micrófono.'
+        : 'Lo que grabes se guarda solo en este celular.'}</p>
     </section>`;
   }
 
@@ -3430,9 +3623,19 @@
         pararVivo();
         render();
         break;
-      case 'vivo-sonido':
+      case 'vivo-sonido': {
         vivo.sonido = !vivo.sonido;
+        const c = camDe(vivo.cam);
+        if (vivo.sonido && c && c.dispositivo && c.dispositivo.microfono === false) {
+          nota('El micrófono de la cámara está apagado: actívalo en Ajustes de la cámara → Micrófono.', 'error');
+        }
         render();
+        break;
+      }
+      case 'vivo-completa':
+        pantallaCompleta();
+        break;
+      case 'vivo-hablar': // se maneja al apretar y soltar (pointerdown / pointerup), no al tocar
         break;
       case 'vivo-grabar':
         grabarVivo();
@@ -3881,7 +4084,8 @@
       hojaPrivacidad();
       return;
     }
-    const AJUSTE_SW = { swPrivacidad: 'privacidad', swVoltear: 'voltear', swLed: 'led' };
+    const AJUSTE_SW = { swPrivacidad: 'privacidad', swVoltear: 'voltear', swLed: 'led', swMicrofono: 'microfono',
+      swManipulacion: 'manipulacion' };
     if (AJUSTE_SW[e.target.id]) {
       enviarAjusteCamara(AJUSTE_SW[e.target.id], e.target.checked);
       return;
