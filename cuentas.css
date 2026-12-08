@@ -22,17 +22,24 @@ html.con-cuentas, html.con-cuentas body { overflow: hidden; }
   gap: var(--e-4);
 }
 
+/* El logo, como el de la barra (.marca, estilos.css) y el ícono del celular: cuadro redondeado oscuro, escudo verde
+   relleno y el ✓ calado. Mismas proporciones que la barra (48 px, esquinas de 11, escudo de 28) */
 .cuentas-marca {
   width: 64px;
   height: 64px;
   margin-top: var(--e-6);
   display: grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: 15px;
   background: var(--heroe);
   color: var(--verde);
 }
-.cuentas-marca .ic { width: 32px; height: 32px; }
+.cuentas-marca .ic { width: 37px; height: 37px; }
+.cuentas-marca .marca-check { stroke: var(--heroe); stroke-width: 2.4; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .cuentas-marca { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
+}
+:root[data-theme="dark"] .cuentas-marca { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
 
 .cuentas-cargando {
   color: var(--tinta-2);

@@ -1352,11 +1352,12 @@
         return;
       }
       // Con el nombre de quien usa este teléfono: queda en el historial quién la desactivó
-      // A cada cámara con video (cada PC pausa la suya y avisa a las demás). Antes iba solo a la 1, y con la C100
-      // (cámara 1) sin señal su programa, atorado buscándola, no lo atendía: la C310 nunca se enteraba y «la
-      // desactivación con Face ID no sirve» (lo vio el usuario, 2026-12-06)
-      const conVideo = camaras().filter((c) => enLinea(c) && !(c.estado && c.estado.senal === false));
-      const destinos = conVideo.length ? conVideo : camaras().filter(enLinea);
+      // Solo a las cámaras que vieron a alguien (avisando, sonando o con su alerta): solo esas quedan en pausa; las
+      // demás siguen vigilando (pedido del usuario, 2026-12-08: la pausa de una cámara no es la de toda la casa). Si
+      // sonaba, su PC calla la sirena de las demás. Nunca solo a la 1: con la C100 (cámara 1) sin señal su programa,
+      // atorado buscándola, no lo atendía y la C310 nunca se enteraba (lo vio el usuario, 2026-12-06)
+      const piden = camaras().filter((c) => enLinea(c) && (['aviso', 'alarma'].includes(sirenaCamara(c)) || alertaDe(c)));
+      const destinos = piden.length ? piden : [camAlerta()];
       (destinos.length ? destinos : [cam]).forEach((c) => cliente.publish(temaDe(c) + 'cmd', 'sirena:faceid:' + (prefs.quienSoy || ''), { qos: 1 }));
       try { if (navigator.vibrate) navigator.vibrate([60, 80, 60]); } catch (e) { /* nada */ }
       nota('Listo: sirena y alertas desactivadas hasta que no quede nadie a la vista.');
@@ -3307,7 +3308,8 @@
     ], probar: { texto: 'Ver Inicio', href: '#inicio', ic: 'casa' } },
     { id: 'llega', ic: 'persona', titulo: 'Si llega alguien', sub: 'El pitido, la sirena y el aviso', pasos: [
       { ic: 'volumen', texto: 'Cuando la cámara ve a una persona, se oye <strong>un pitido corto</strong>.' },
-      { ic: 'escanear', texto: 'Si eres tú o alguien de tu familia, <strong>mira a la cámara</strong>. BloK te reconoce y no pasa nada más.' },
+      { ic: 'escanear', texto: () => `Si eres tú o alguien de tu familia, <strong>mira a la cámara</strong>. BloK te reconoce y no pasa nada más.${variasCamaras()
+        ? ' <strong>Cada cámara</strong> tiene que verte la cara: si pasas por otra, mírala también.' : ''}` },
       { ic: 'campana', texto: () => `Si en <strong>${graciaSirena()} segundos</strong> no reconoce a nadie, suena la <strong>sirena</strong>${variasCamaras() ? ' <strong>en todas las cámaras</strong>' : ''} y te llega un <strong>aviso al celular</strong>.` },
       { ic: 'escudoAlerta', texto: 'Aunque la persona salga corriendo, la sirena <strong>suena igual</strong>. La calla reconocer tu cara o tocar <strong>«Apagar sirena»</strong> en BloK.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },

@@ -181,7 +181,9 @@
     + '</svg>';
   const botonGoogle = () => `<button type="button" class="boton cuentas-google" data-c="google">${G_LOGO}<span>Continuar con Google</span></button>`;
 
-  const marca = () => `<div class="cuentas-marca" aria-hidden="true">${ui.icono('escudo')}</div>`;
+  // El logo de BloK, el mismo de la barra de la app y del ícono del celular: escudo verde relleno con el ✓ calado.
+  // Antes era el escudo de contorno, sin ✓, en un círculo («el logo no es el mismo», el usuario, 2026-12-08)
+  const marca = () => `<div class="cuentas-marca" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path fill="currentColor" d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path class="marca-check" d="m9 12 2 2 4-4"/></svg></div>`;
   const error = (id) => `<p class="campo-error" id="${id}" hidden></p>`;
   function ponerError(id, texto) {
     const el = $c('#' + id);
