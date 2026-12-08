@@ -1155,6 +1155,8 @@
     if (s === 'alarma') return '¡Sirena sonando!';
     if (alertaDe(c)) return '¡Persona desconocida!';
     if (c.estado && c.estado.senal === false) return 'Sin señal de la cámara';
+    // Recién arrancada: hasta que se conecta el detector de personas de la cámara, no vigila (pedido del usuario, 2026-12-07)
+    if (c.estado && c.estado.preparando) return 'Preparando: conectando el detector de personas…';
     if (s === 'aviso') return 'Vio a alguien: esperando una cara de la familia';
     if (s === 'familia' || s === 'silenciada') {
       // A quién reconoció (pedido del usuario, 2026-12-06: la cámara confundió a alguien con un familiar y en la app solo
