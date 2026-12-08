@@ -531,9 +531,13 @@
     const partes = [titular('Tu casa', eventosDeHoy())];
     // Inicio: una tarjeta por cámara (la grande con radar va en la pantalla Cámara)
     const varias = variasCamaras();
+    // En línea (su PC conectada y la cámara manda video): verde sutil; si se sabe que no: rojo sutil (pedido del
+    // usuario, 2026-12-07). Mientras la app todavía no sabe (abriendo, sin internet en el celular), sin color.
     const tarjeta = (c) => {
       const urg = alertaDe(c) || sirenaCamara(c) === 'alarma';
-      return `<a class="tarjeta${varias ? '' : ' tarjeta--sola'}${urg ? ' tarjeta--alerta' : enLinea(c) ? ' tarjeta--negra' : ''}" href="${alertaDe(c) ? '#alerta' : '#camara'}" data-camara="${esc(c.id)}">
+      const sabe = conectadoAlServidor() && !!c.conexion;
+      const tono = urg ? ' tarjeta--alerta' : !sabe ? '' : conSenal(c) ? ' tarjeta--negra tarjeta--en-linea' : ' tarjeta--fuera';
+      return `<a class="tarjeta${varias ? '' : ' tarjeta--sola'}${tono}" href="${alertaDe(c) ? '#alerta' : '#camara'}" data-camara="${esc(c.id)}">
         <span class="tarjeta-icono">${icono(urg ? 'escudoAlerta' : 'camara')}</span>
         <span class="tarjeta-titulo">${varias ? esc(nombreCamara(c)) : 'Cámara'}</span>
         <span class="tarjeta-sub">${textoCamara(c)}</span>
@@ -1195,6 +1199,7 @@
         cam.instantaneaUrl = urlDeImagen(cam.instantaneaUrl, datos);
         cam.instantaneaBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
         cam.instantaneaPedida = 0;
+        cam.instantaneaT = Date.now();
         break;
       case 'historial': {
         const h = jsonDe(datos);
@@ -1559,7 +1564,7 @@
   const GRABACION_MAX_MS = 5 * 60 * 1000;  // la grabación vive en la memoria del celular hasta guardarla
   const TIPOS_GRABACION = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   const vivo = {
-    cam: '', sesion: '', estado: '', mensaje: '', // estado: conectando · en_vivo · pausado · error
+    cam: '', sesion: '', estado: '', mensaje: '', // estado: conectando · en_vivo · cerrado · error
     pc: null, stream: null, espera: 0, limite: 0, sonido: false,
     rec: null, recDesde: 0, recReloj: 0, recFin: 0,
     grabaciones: [],                       // {blob, tipo, ms, t, cam, nombre}: hechas y sin guardar todavía
@@ -1608,7 +1613,7 @@
   function limiteVivo(sesion) {
     if (vivo.sesion !== sesion || !vivo.pc) return;
     if (vivo.rec) { vivo.limite = setTimeout(() => limiteVivo(sesion), 5000); return; } // grabando: cuando termine
-    pararVivo('pausado', 'Se pausó a los 10 minutos para cuidar el internet de la casa.');
+    pararVivo('cerrado', 'Se cerró a los 10 minutos para cuidar el internet de la casa.');
     render();
   }
 
@@ -1640,7 +1645,7 @@
   }
 
   // Deja de mostrar el video. Una grabación en curso se termina y queda en «Grabaciones sin guardar».
-  // estado: '' (se cierra), 'pausado' o 'error' (con mensaje y el botón para volver a verlo)
+  // estado: '' (se cierra sin decir nada), 'cerrado' o 'error' (con mensaje y el botón «Ver en vivo»)
   function pararVivo(estado = '', mensaje = '') {
     detenerGrabacion();
     clearTimeout(vivo.espera);
@@ -1730,10 +1735,13 @@
 
   function seccionVivo(c) {
     const activo = vivo.cam === c.id && (vivo.estado === 'conectando' || vivo.estado === 'en_vivo');
-    const foto = `${c.instantaneaUrl ? `<img class="camara-foto" src="${c.instantaneaUrl}" alt="Lo que ve la cámara ahora">
+    const deAhora = c.instantaneaUrl && c.fotoPedidaEn >= miradaDesde; // pedida en esta visita a la cámara
+    const hora = deAhora && c.instantaneaT ? new Date(c.instantaneaT).toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' }) : '';
+    const foto = `${deAhora ? `<div class="foto-marco"><img class="camara-foto" src="${c.instantaneaUrl}" alt="Foto de la cámara${hora ? ` de las ${hora}` : ''}">
+        <span class="vivo-insignia vivo-insignia--foto">${icono('imagen', 'ic--16')}Foto${hora ? ` · ${hora}` : ''}</span></div>
         ${boton({ accion: 'guardar-foto-ahora', texto: 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' })}` : ''}
       ${boton({ accion: 'instantanea', tipo: 'suave', ic: 'imagen',
-                texto: c.instantaneaPedida ? 'Pidiendo la foto…' : c.instantaneaUrl ? 'Actualizar la foto' : 'Ver foto de ahora',
+                texto: c.instantaneaPedida ? 'Pidiendo la foto…' : deAhora ? 'Tomar otra foto' : 'Ver foto de ahora',
                 deshabilitado: !enLinea(c) || !!c.instantaneaPedida })}`;
     if (!activo) {
       const mio = vivo.cam === c.id && vivo.mensaje;
@@ -1741,7 +1749,7 @@
       <h2 class="rotulo-seccion">Lo que ve ahora</h2>
       ${mio ? `<p class="vivo-nota${vivo.estado === 'error' ? ' vivo-nota--error' : ''}" role="status">${esc(vivo.mensaje)}</p>` : ''}
       ${boton({ accion: 'vivo-ver', tipo: 'fuerte', ic: 'camara', deshabilitado: !enLinea(c),
-                texto: vivo.cam === c.id && vivo.estado === 'pausado' ? 'Seguir viendo en vivo' : 'Ver en vivo' })}
+                texto: 'Ver en vivo' })}
       ${foto}
     </section>`;
     }
@@ -1788,6 +1796,7 @@
     if (!enLinea(cam) || cam.instantaneaPedida) return;
     cliente.publish(temaDe(cam) + 'cmd', 'instantanea', { qos: 1 });
     cam.instantaneaPedida = Date.now();
+    cam.fotoPedidaEn = cam.instantaneaPedida;
     setTimeout(() => {
       if (cam.instantaneaPedida && Date.now() - cam.instantaneaPedida >= 8000) {
         cam.instantaneaPedida = 0;
@@ -3185,7 +3194,15 @@
   const menosMovimiento = window.matchMedia('(prefers-reduced-motion: reduce)');
   let vistaDibujada = null;
 
+  // La «foto de ahora» en la pantalla de la cámara es solo de esta visita: al cambiar de cámara o salir y volver ya no
+  // está (una foto vieja parecía el video en vivo pegado: el usuario se confundió, 2026-12-07). Zona y muestras la
+  // siguen usando.
+  let camaraMirada = '';
+  let miradaDesde = 0;
+
   function render() {
+    const mirando = st.vista === 'camara' ? camVista().id : '';
+    if (mirando !== camaraMirada) { camaraMirada = mirando; miradaDesde = Date.now(); }
     const [clase, texto] = chipDe();
     pintar($('#chip'), `<span class="chip-cuerpo"><span class="punto ${clase}"></span>${texto}</span><span class="sr">. Toca para cambiar la conexión</span>`);
 
@@ -3440,8 +3457,12 @@
       case 'guardar-foto-ahora':
         guardarFoto(camVista().instantaneaBlob, nombreFoto('camara'));
         break;
-      case 'ver-foto': // desde la tarjeta de Inicio: abre la cámara y pide la foto
-        if (location.hash !== '#camara') location.hash = '#camara';
+      case 'ver-foto': // desde la tarjeta de arriba (también en Alerta): abre la cámara y pide la foto
+        if (location.hash !== '#camara') { // la visita a la cámara empieza ya, para que esta foto sea de ella
+          location.hash = '#camara';
+          camaraMirada = camVista().id;
+          miradaDesde = Date.now();
+        }
         pedirFoto();
         break;
       case 'agregar-familiar':
@@ -3657,8 +3678,9 @@
   document.addEventListener('focusout', reajustarPronto);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') reajustarPronto();
-    // Fuera de BloK el video en vivo no se ve (y el iPhone lo congela): se pausa; la grabación queda guardada
-    else if (vivo.pc) { pararVivo('pausado', 'El video se pausó al salir de BloK.'); render(); }
+    // Fuera de BloK el video en vivo no se ve (y el iPhone lo congela): se cierra del todo, para volver a tocar «Ver
+    // en vivo» al regresar (si quedaba en pausa, se pegaba: pedido del usuario, 2026-12-07). La grabación queda guardada.
+    else if (vivo.pc) { pararVivo(); render(); }
   });
   ajustarPantalla();
 

@@ -387,6 +387,9 @@ a.fila { color: inherit; text-decoration: none; }
   backdrop-filter: blur(8px);
 }
 .vivo-insignia { left: 12px; text-transform: uppercase; }
+/* «Foto de ahora»: dice que es una foto y de qué hora (no el video en vivo) */
+.foto-marco { position: relative; }
+.vivo-insignia--foto .ic { width: 16px; height: 16px; }
 .vivo-rec { right: 12px; font-variant-numeric: tabular-nums; }
 .vivo-insignia[hidden],
 .vivo-rec[hidden] { display: none; }
