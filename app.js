@@ -20,7 +20,7 @@
   const CLAVE_PREFS = 'mi-alarma:prefs';
   const VISTAS = ['inicio', 'historial', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
-  const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'muestras', 'perfil', 'dispositivo', 'zona'];
+  const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'muestras', 'perfil', 'dispositivo', 'zona', 'envivo'];
 
   const $ = (s) => document.querySelector(s);
   // Cuentas (cuentas.js): solo en Firebase Hosting; en GitHub Pages la app sigue con código y contraseña a mano
@@ -552,7 +552,10 @@
     partes.push(botonApagarSirena());
     if (alertaActiva()) partes.push(botonesEmergencia());
     if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
-    partes.push(seccionVivoInicio());
+    if (real && camaras().length) {
+      partes.push(`<div class="acciones">${boton({ accion: 'ir-envivo', tipo: 'fuerte', ic: 'camara',
+        texto: varias ? 'Ver las cámaras en vivo' : 'Ver en vivo', deshabilitado: !camaraParaVer() })}</div>`);
+    }
     partes.push(seccionGrabaciones());
     partes.push(tarjetaAvisos());
     partes.push(ultimos());
@@ -1665,6 +1668,7 @@
   // estado: '' (se cierra sin decir nada), 'cerrado' o 'error' (con mensaje y el botón «Ver en vivo»)
   function pararVivo(estado = '', mensaje = '') {
     terminarHablar();
+    soltarMicrofonos();
     detenerGrabacion();
     clearTimeout(vivo.espera);
     clearTimeout(vivo.limite);
@@ -1741,8 +1745,18 @@
 
   /* «Mantener para hablar» (pedido del usuario, 2026-12-07): mientras se mantiene apretado, el micrófono del celular
      va a la bocina de la cámara. hablar-worklet.js lo pasa a A-law de 8 kHz en trozos de 200 ms; van a la PC por MQTT
-     ('hablar:{sesion, a}' en cmd) y la PC los toca con la bocina, como la voz de la alarma. Se oye ~1.5 s después. */
+     ('hablar:{sesion, a}' en cmd) y la PC los toca con la bocina, como la voz de la alarma. Se oye ~1.5 s después.
+     El micrófono solo está abierto MIENTRAS se aprieta (el usuario lo vio encendido en la Dynamic Island sin estar
+     hablando, 2026-12-08): se apaga en cuanto se suelta, al salir de la pantalla o de BloK, y si el iPhone mostró su
+     permiso (ese cuadro se queda con el «soltar» y la app creía que seguía apretado) no se habla hasta apretar de nuevo. */
   const HABLAR_MAX_MS = 60000;
+  const PERMISO_MS = 900;          // abrir el micrófono tardó más: el iPhone mostró su permiso y el dedo ya no está
+  const microfonos = new Set();    // todo micrófono abierto, para apagarlo pase lo que pase
+
+  function soltarMicrofonos() {
+    microfonos.forEach((s) => s.getTracks().forEach((t) => t.stop()));
+    microfonos.clear();
+  }
 
   async function empezarHablar() {
     if (vivo.habla || vivo.estado !== 'en_vivo') return;
@@ -1761,10 +1775,19 @@
     h.ctx = new Contexto();
     render();
     try {
+      const desde = performance.now();
       h.mic = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
-      if (vivo.habla !== h || h.suelto) { cerrarHabla(h); return; } // soltó mientras pedía el permiso
+      microfonos.add(h.mic);
+      const huboPermiso = performance.now() - desde > PERMISO_MS;
+      if (vivo.habla !== h || h.suelto || huboPermiso) { // soltó, o el permiso se quedó con el «soltar»
+        if (vivo.habla === h) { vivo.habla = null; vivo.hablaEstado = ''; }
+        cerrarHabla(h);
+        nota('Listo. Para hablar, mantén apretado el botón mientras hablas y suéltalo al terminar.');
+        render();
+        return;
+      }
       await h.ctx.audioWorklet.addModule('hablar-worklet.js');
       if (vivo.habla !== h || h.suelto) { cerrarHabla(h); return; }
       const fuente = h.ctx.createMediaStreamSource(h.mic);
@@ -1778,6 +1801,7 @@
       h.limite = setTimeout(() => { if (vivo.habla === h) terminarHablar(); }, HABLAR_MAX_MS);
       render();
     } catch (e) {
+      cerrarHabla(h); // pase lo que pase, el micrófono no queda abierto
       if (vivo.habla !== h) return;
       terminarHablar();
       nota(e && e.name === 'NotAllowedError'
@@ -1789,7 +1813,7 @@
 
   function mandarVoz(h, d) {
     const c = camDe(h.cam);
-    if (!c || !cliente || !cliente.connected || !d) return;
+    if (h.cerrado || !c || !cliente || !cliente.connected || !d) return;
     const bytes = d.audio;
     if (bytes && bytes.length) {
       let bin = '';
@@ -1810,6 +1834,8 @@
     vivo.hablaEstado = '';
     h.suelto = true;
     clearTimeout(h.limite);
+    // El micrófono se apaga YA: lo dicho hasta aquí ya está en el worklet, que manda lo último con «fin»
+    if (h.mic) h.mic.getTracks().forEach((t) => t.stop());
     if (h.nodo) {
       h.nodo.port.postMessage('fin'); // contesta con el último pedazo y fin (mandarVoz)
       setTimeout(() => cerrarHabla(h), 1000);
@@ -1819,9 +1845,10 @@
   }
 
   function cerrarHabla(h) {
+    if (h.mic) { h.mic.getTracks().forEach((t) => t.stop()); microfonos.delete(h.mic); }
     if (h.cerrado) return;
     h.cerrado = true;
-    if (h.mic) h.mic.getTracks().forEach((t) => t.stop());
+    if (h.nodo) { try { h.nodo.port.onmessage = null; h.nodo.disconnect(); } catch (e) { /* nada */ } }
     if (h.ctx) h.ctx.close().catch(() => {});
   }
 
@@ -1844,6 +1871,8 @@
     terminarHablar();
     render();
   }));
+  window.addEventListener('blur', () => { if (vivo.habla) { terminarHablar(); render(); } });
+  window.addEventListener('pagehide', () => { terminarHablar(); soltarMicrofonos(); });
   document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('[data-accion=vivo-hablar]')) e.preventDefault(); });
 
   function grabarVivo() {
@@ -1913,6 +1942,25 @@
     return `blok${quien}-${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}-${dos(d.getHours())}${dos(d.getMinutes())}${dos(d.getSeconds())}.${tipo.includes('mp4') ? 'mp4' : 'webm'}`;
   }
 
+  // «Foto»: lo que se ve en el monitor, en la galería del celular (como la captura de la app Tapo). Todo en el mismo
+  // toque (sin esperas), para que el iPhone deje abrir «Compartir → Guardar imagen».
+  function fotoDelVivo() {
+    const v = $('#vivoVideo');
+    if (!v || !v.videoWidth) { nota('Todavía no llega el video.', 'error'); return; }
+    const lienzo = document.createElement('canvas');
+    lienzo.width = v.videoWidth;
+    lienzo.height = v.videoHeight;
+    lienzo.getContext('2d').drawImage(v, 0, 0);
+    const bin = atob(lienzo.toDataURL('image/jpeg', 0.92).split(',')[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const m = document.querySelector('.monitor');
+    if (m) { m.classList.remove('monitor--foto'); void m.offsetWidth; m.classList.add('monitor--foto'); }
+    const c = camDe(vivo.cam);
+    const quien = c && variasCamaras() ? '-' + nombreCamara(c).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : '';
+    guardarFoto(new Blob([bytes], { type: 'image/jpeg' }), nombreFoto('blok' + quien, 0));
+  }
+
   function guardarGrabacion(i) {
     const g = vivo.grabaciones[i];
     if (!g) return;
@@ -1923,89 +1971,116 @@
   }
 
   function seccionVivo(c) {
-    const activo = vivo.cam === c.id && (vivo.estado === 'conectando' || vivo.estado === 'en_vivo');
     const deAhora = c.instantaneaUrl && c.fotoPedidaEn >= miradaDesde; // pedida en esta visita a la cámara
     const hora = deAhora && c.instantaneaT ? new Date(c.instantaneaT).toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' }) : '';
-    const foto = `${deAhora ? `<div class="foto-marco"><img class="camara-foto" src="${c.instantaneaUrl}" alt="Foto de la cámara${hora ? ` de las ${hora}` : ''}">
+    return `<section class="grupo">
+      <h2 class="rotulo-seccion">Lo que ve ahora</h2>
+      ${boton({ accion: 'ir-envivo', tipo: 'fuerte', ic: 'camara', deshabilitado: !puedeVerse(c), texto: 'Ver en vivo' })}
+      ${deAhora ? `<div class="foto-marco"><img class="camara-foto" src="${c.instantaneaUrl}" alt="Foto de la cámara${hora ? ` de las ${hora}` : ''}">
         <span class="vivo-insignia vivo-insignia--foto">${icono('imagen', 'ic--16')}Foto${hora ? ` · ${hora}` : ''}</span></div>
         ${boton({ accion: 'guardar-foto-ahora', texto: 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' })}` : ''}
       ${boton({ accion: 'instantanea', tipo: 'suave', ic: 'imagen',
                 texto: c.instantaneaPedida ? 'Pidiendo la foto…' : deAhora ? 'Tomar otra foto' : 'Ver foto de ahora',
-                deshabilitado: !enLinea(c) || !!c.instantaneaPedida })}`;
-    if (!activo) {
-      const mio = vivo.cam === c.id && vivo.mensaje;
-      return `<section class="grupo">
-      <h2 class="rotulo-seccion">Lo que ve ahora</h2>
-      ${mio ? `<p class="vivo-nota${vivo.estado === 'error' ? ' vivo-nota--error' : ''}" role="status">${esc(vivo.mensaje)}</p>` : ''}
-      ${boton({ accion: 'vivo-ver', tipo: 'fuerte', ic: 'camara', deshabilitado: !enLinea(c),
-                texto: 'Ver en vivo' })}
-      ${foto}
-    </section>`;
-    }
-    return `<section class="grupo">
-      <h2 class="rotulo-seccion">En vivo</h2>
-      ${reproductorVivo(c, '')}
+                deshabilitado: !enLinea(c) || !!c.instantaneaPedida })}
     </section>`;
   }
 
-  // El video en vivo con sus controles: el mismo en la pantalla de la cámara y en Inicio (ahí con el nombre de la
-  // cámara en «En vivo · Sala», porque hay varias)
-  function reproductorVivo(c, nombre) {
-    const enVivo = vivo.estado === 'en_vivo';
+  /* ---------- Pantalla de vigilancia (#envivo) ----------
+     Pedido del usuario (2026-12-08): en Inicio un solo botón, y que el video se abra en una pantalla aparte «con diseño
+     de vigilancia», sin tarjetas. A oscuras y sin las barras de la app, como un monitor: arriba las cámaras como
+     canales (CAM 1 · Sala), el monitor con su hora y sus esquinas, y abajo Hablar, Escuchar y Grabar. Al entrar se pide
+     el video de la cámara elegida; una a la vez (tocar otro canal cierra el anterior) para cuidar el internet de la casa
+     y los datos del celular. Al salir se cierra. */
+  const puedeVerse = (c) => !!c && enLinea(c) && conSenal(c); // sin señal de la cámara, el video tampoco llegaría
+  const camaraParaVer = () => (puedeVerse(camVista()) ? camVista() : camaras().find(puedeVerse) || null);
+  const dos2 = (n) => String(n).padStart(2, '0');
+  function horaMonitor() {
+    const d = new Date();
+    return `${dos2(d.getDate())}/${dos2(d.getMonth() + 1)}/${d.getFullYear()} ${dos2(d.getHours())}:${dos2(d.getMinutes())}:${dos2(d.getSeconds())}`;
+  }
+  setInterval(() => {
+    if (st.vista !== 'envivo') return;
+    const h = horaMonitor();
+    document.querySelectorAll('[data-hora]').forEach((el) => { el.textContent = el.dataset.hora === 'corta' ? h.slice(11) : h; });
+  }, 1000);
+
+  function iniciarVigilancia() {
+    if (st.vista !== 'envivo' || (vivo.pc && (vivo.estado === 'conectando' || vivo.estado === 'en_vivo'))) return;
+    const c = camaraParaVer();
+    if (!c) { render(); return; }
+    camId = c.id;
+    verEnVivo(c);
+  }
+
+  function vistaEnVivo() {
+    const lista = camaras();
+    const varias = lista.length > 1;
+    const c = (vivo.cam && camDe(vivo.cam)) || camVista();
+    const num = Math.max(1, lista.indexOf(c) + 1);
+    const nombre = varias ? nombreCamara(c) : 'Cámara';
+    const activo = vivo.cam === c.id && (vivo.estado === 'conectando' || vivo.estado === 'en_vivo');
+    const enVivo = activo && vivo.estado === 'en_vivo';
     const grabando = !!vivo.rec;
     const hablando = !!vivo.hablaEstado;
     const micApagado = vivo.sonido && c.dispositivo && c.dispositivo.microfono === false;
-    return `<div class="vivo">
-        <video id="vivoVideo" class="vivo-video" playsinline autoplay muted></video>
-        <div class="vivo-capa"${enVivo ? ' hidden' : ''}>${escudoCargando()}<p class="vivo-capa-texto" role="status">Conectando con ${nombre ? esc(nombre) : 'la cámara'}…</p></div>
-        <span class="vivo-insignia"${enVivo ? '' : ' hidden'}><span class="vivo-punto"></span>En vivo${nombre ? `<span class="vivo-insignia-nombre">· ${esc(nombre)}</span>` : ''}</span>
-        <span class="vivo-rec"${grabando ? '' : ' hidden'}><span class="vivo-punto"></span><span id="vivoReloj">${mmss(Date.now() - vivo.recDesde)}</span></span>
-        <span class="vivo-habla"${hablando ? '' : ' hidden'}>${icono('microfono', 'ic--16')}${vivo.hablaEstado === 'abriendo' ? 'Abriendo el micrófono…' : 'Hablando por la cámara'}</span>
-        <button type="button" class="vivo-completa" data-accion="vivo-completa" aria-label="Ver en pantalla completa"${enVivo ? '' : ' hidden'}>${icono('maximizar', 'ic--20')}</button>
-      </div>
+    const mensaje = !activo && vivo.cam === c.id && vivo.mensaje ? vivo.mensaje : '';
+    const esquinas = '<span class="monitor-esquina monitor-esquina--1"></span><span class="monitor-esquina monitor-esquina--2"></span><span class="monitor-esquina monitor-esquina--3"></span><span class="monitor-esquina monitor-esquina--4"></span>';
+    const canales = varias ? `<div class="canales" role="tablist" aria-label="Cámaras">${lista.map((x, i) => {
+      const elegido = x.id === c.id;
+      const puede = puedeVerse(x);
+      const tono = !conectadoAlServidor() || !x.conexion ? '' : conSenal(x) ? ' canal--en-linea' : ' canal--fuera';
+      return `<button type="button" class="canal${elegido ? ' canal--elegido' : ''}${tono}" role="tab" aria-selected="${elegido}" data-accion="vivo-ver" data-camara="${esc(x.id)}"${puede ? '' : ' disabled'}>
+        <span class="canal-num">CAM ${i + 1}</span><span class="canal-nombre"><span class="canal-punto"></span>${esc(nombreCamara(x))}</span>
+      </button>`;
+    }).join('')}</div>` : '';
+    // El monitor: la misma estructura conectando y en vivo (solo hidden), para que el <video> sea el mismo y no se corte
+    const monitor = activo
+      ? `<div class="vivo monitor${hablando ? ' monitor--hablando' : ''}">
+          <video id="vivoVideo" class="vivo-video" playsinline autoplay muted></video>
+          <div class="vivo-capa"${enVivo ? ' hidden' : ''}>${escudoCargando()}<p class="vivo-capa-texto" role="status">Conectando con ${esc(nombre === 'Cámara' ? 'la cámara' : nombre)}…</p></div>
+          ${esquinas}
+          <span class="vivo-insignia"${enVivo ? '' : ' hidden'}><span class="vivo-punto"></span>En vivo</span>
+          <span class="vivo-rec"${grabando ? '' : ' hidden'}><span class="vivo-punto"></span>REC <span id="vivoReloj">${mmss(Date.now() - vivo.recDesde)}</span></span>
+          <span class="monitor-osd"${enVivo ? '' : ' hidden'}><span class="monitor-osd-cam">CAM ${num} · ${esc(nombre)}</span><span class="monitor-osd-hora" data-hora="larga">${horaMonitor()}</span></span>
+          <span class="vivo-habla"${hablando ? '' : ' hidden'}>${icono('microfono', 'ic--16')}${vivo.hablaEstado === 'abriendo' ? 'Abriendo el micrófono…' : 'Hablando por la cámara'}</span>
+          <button type="button" class="vivo-completa" data-accion="vivo-completa" aria-label="Ver en pantalla completa"${enVivo ? '' : ' hidden'}>${icono('maximizar', 'ic--20')}</button>
+        </div>`
+      : `<div class="vivo monitor monitor--quieto">
+          ${esquinas}
+          <div class="monitor-centro">
+            ${puedeVerse(c)
+              ? `<button type="button" class="monitor-play" data-accion="vivo-ver" data-camara="${esc(c.id)}" aria-label="Ver ${esc(nombre)} en vivo">${icono('play')}</button>
+                 <p class="monitor-texto${vivo.estado === 'error' && mensaje ? ' monitor-texto--error' : ''}">${mensaje ? esc(mensaje) : `Toca para ver ${esc(nombre === 'Cámara' ? 'la cámara' : nombre)}`}</p>`
+              : `<span class="monitor-apagado">${icono('videoApagado')}</span>
+                 <p class="monitor-texto">${prefs.modo !== 'real' ? 'Conecta BloK para ver las cámaras' : esc(textoCamara(c))}</p>`}
+          </div>
+          <span class="monitor-osd"><span class="monitor-osd-cam">CAM ${num} · ${esc(nombre)}</span></span>
+        </div>`;
+    return `<div class="vigilancia">
+      <header class="vigilancia-barra">
+        <a class="vigilancia-salir" href="#${st.envivoDesde || 'inicio'}" aria-label="Salir de la vigilancia en vivo">${icono('derecha')}</a>
+        <h1 class="vigilancia-titulo">Vigilancia en vivo</h1>
+        <span class="vigilancia-hora" data-hora="corta">${horaMonitor().slice(11)}</span>
+      </header>
+      ${canales}
+      ${monitor}
+      ${seccionGrabaciones()}
+      <div class="vigilancia-controles">
       <div class="vivo-acciones">
         <button type="button" class="accion accion--vivo${hablando ? ' accion--hablando' : ''}" data-accion="vivo-hablar" aria-pressed="${hablando}"${enVivo ? '' : ' disabled'}>
           <span class="accion-circulo">${icono('microfono')}</span><span>${hablando ? 'Suelta para terminar' : 'Mantén para hablar'}</span></button>
         <button type="button" class="accion accion--vivo${vivo.sonido ? ' accion--activa' : ''}" data-accion="vivo-sonido" aria-pressed="${vivo.sonido}">
           <span class="accion-circulo">${icono(vivo.sonido ? 'volumen' : 'volumenX')}</span><span>${vivo.sonido ? 'Escuchando' : 'Escuchar'}</span></button>
+        <button type="button" class="accion accion--vivo" data-accion="vivo-foto"${enVivo ? '' : ' disabled'}><span class="accion-circulo">${icono('imagen')}</span><span>Foto</span></button>
         ${grabando
           ? `<button type="button" class="accion accion--vivo accion--grabando" data-accion="vivo-detener"><span class="accion-circulo">${icono('detener')}</span><span>Detener</span></button>`
           : `<button type="button" class="accion accion--vivo" data-accion="vivo-grabar"${enVivo ? '' : ' disabled'}><span class="accion-circulo">${icono('grabar')}</span><span>Grabar</span></button>`}
-        <button type="button" class="accion accion--vivo" data-accion="vivo-cerrar"><span class="accion-circulo">${icono('x')}</span><span>Cerrar</span></button>
       </div>
       <p class="vivo-nota">${micApagado
         ? 'No se oye nada: el micrófono de la cámara está apagado. Actívalo en Ajustes de la cámara → Micrófono.'
-        : 'Lo que grabes se guarda solo en este celular.'}</p>`;
-  }
-
-  /* Inicio: el video de cada cámara a un toque (pedido del usuario, 2026-12-07). Nada se carga al entrar: cada cámara es
-     un recuadro oscuro con ▶ y su nombre; al tocarlo se pide ESE video y se ve ahí mismo con sus controles. Una a la vez
-     (tocar otra cierra la anterior): cuida el internet de la casa y los datos del celular. Lo que se abre aquí sigue
-     abierto si se entra a la pantalla de esa cámara, y al revés. */
-  function seccionVivoInicio() {
-    const lista = camaras();
-    if (prefs.modo !== 'real' || !lista.length || !window.RTCPeerConnection) return '';
-    const varias = lista.length > 1;
-    const activa = lista.find((c) => vivo.cam === c.id && (vivo.estado === 'conectando' || vivo.estado === 'en_vivo'));
-    const conMensaje = !activa && lista.find((c) => vivo.cam === c.id && vivo.mensaje);
-    const recuadro = (c) => {
-      const nombre = varias ? nombreCamara(c) : 'Cámara';
-      const puede = enLinea(c) && conSenal(c); // sin señal de la cámara, el video tampoco llegaría
-      const tono = !conectadoAlServidor() || !c.conexion ? '' : conSenal(c) ? ' vivo-mini--en-linea' : ' vivo-mini--fuera';
-      return `<button type="button" class="vivo-mini${tono}" data-accion="vivo-ver" data-camara="${esc(c.id)}"${puede ? '' : ' disabled'}
-          aria-label="${puede ? `Ver ${esc(nombre)} en vivo` : `${esc(nombre)}: ${esc(textoCamara(c))}`}">
-        <span class="vivo-mini-play">${icono(puede ? 'play' : 'videoApagado')}</span>
-        <span class="vivo-mini-pie"><span class="vivo-mini-punto"></span><span class="vivo-mini-nombre">${esc(nombre)}</span></span>
-        <span class="vivo-mini-estado">${puede ? (activa ? 'Ver en vivo' : '') : esc(textoCamara(c))}</span>
-      </button>`;
-    };
-    const resto = lista.filter((c) => c !== activa);
-    return `<section class="grupo">
-      <h2 class="rotulo-seccion">En vivo</h2>
-      ${activa ? reproductorVivo(activa, varias ? nombreCamara(activa) : '') : ''}
-      ${conMensaje ? `<p class="vivo-nota${vivo.estado === 'error' ? ' vivo-nota--error' : ''}" role="status">${varias ? esc(nombreCamara(conMensaje)) + ': ' : ''}${esc(vivo.mensaje)}</p>` : ''}
-      ${resto.length ? `<div class="vivos${resto.length === 1 && !varias ? ' vivos--una' : ''}${activa ? ' vivos--bajo' : ''}">${resto.map(recuadro).join('')}</div>` : ''}
-    </section>`;
+        : 'El micrófono de tu celular solo se abre mientras mantienes apretado «Hablar». Las fotos y videos se guardan solo en este celular.'}</p>
+      </div>
+    </div>`;
   }
 
   function seccionGrabaciones() {
@@ -3461,6 +3536,7 @@
       st.vista === 'muestras' ? vistaMuestras() :
       st.vista === 'perfil' ? vistaPerfil() :
       st.vista === 'zona' ? vistaZona() :
+      st.vista === 'envivo' ? vistaEnVivo() :
       vistaInicio();
     const c = $('#contenido');
 
@@ -3483,8 +3559,13 @@
         animarPaso(c, anterior, st.vista);
       }
     }
-    // El video en vivo, en Inicio o en la pantalla de su cámara: al ir a otra parte (o elegir otra cámara) se cierra
-    if (vivo.pc && (st.vista === 'inicio' || (st.vista === 'camara' && vivo.cam === camVista().id))) montarVivo();
+    // La pantalla de vigilancia va a oscuras y sin las barras; el video en vivo solo vive ahí: al salir se cierra
+    document.documentElement.classList.toggle('modo-vigilancia', st.vista === 'envivo');
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { // la barra de estado del celular, también oscura
+      if (!m.dataset.normal) m.dataset.normal = m.content;
+      m.content = st.vista === 'envivo' ? '#050505' : m.dataset.normal;
+    });
+    if (st.vista === 'envivo') montarVivo();
     else if (vivo.pc) pararVivo();
     if (st.vista === 'escanear') montarEscaner();
     else if (escaneando()) cancelarEscaneo(); // salió de la pantalla a medio escanear: no se guarda nada
@@ -3496,7 +3577,7 @@
     desde la derecha; volver, desde la izquierda. Las pestañas de abajo cambian al instante (como en iOS).
     Mismas curva y duración que el cajón de las hojas (--ease-drawer). Con «reducir movimiento», nada.
   */
-  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, zona: 1 };
+  const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, zona: 1, envivo: 2 };
 
   function animarPaso(c, de, a) {
     if (menosMovimiento.matches || !c.animate) return;
@@ -3549,7 +3630,12 @@
     const nueva = vistaDelEnlace();
     const cambio = nueva !== st.vista;
     if (cambio && st.vista === 'muestras' && tomandoMuestras()) cancelarMuestras(); // se fue a mitad: no se guarda
+    const desde = st.vista;
     st.vista = nueva;
+    if (cambio && nueva === 'envivo') {
+      st.envivoDesde = HIJAS.includes(desde) || VISTAS.includes(desde) ? desde : 'inicio';
+      setTimeout(iniciarVigilancia, 0);
+    }
     // Al entrar a «Zona de vigilancia»: se parte de la zona guardada y se pide una foto nueva para marcarla encima
     if (cambio && nueva === 'zona') {
       camVista().zonaEdicion = null;
@@ -3661,6 +3747,12 @@
       case 'vivo-ver':
         verEnVivo(camVista());
         break;
+      case 'ir-envivo': {
+        const c = camaraParaVer();
+        if (c) camId = c.id;
+        location.hash = '#envivo';
+        break;
+      }
       case 'vivo-cerrar':
         pararVivo();
         render();
@@ -3681,6 +3773,9 @@
         break;
       case 'vivo-grabar':
         grabarVivo();
+        break;
+      case 'vivo-foto':
+        fotoDelVivo();
         break;
       case 'vivo-detener':
         detenerGrabacion();
