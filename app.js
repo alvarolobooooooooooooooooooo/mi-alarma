@@ -4248,14 +4248,22 @@
   */
   const instalada = navigator.standalone === true ||
     window.matchMedia('(display-mode: standalone)').matches;
+  // En el iPhone, con la app instalada, el alto de la pantalla para un mismo ancho no cambia (no hay ventanas que se
+  // achiquen como en el iPad): el más grande que se vio es el de verdad
+  const esIPhone = /iPhone|iPod/.test(navigator.userAgent);
   const altoMaximo = new Map(); // ancho de la pantalla → alto más grande visto sin teclado
   let ultimaCura = 0;
   let curasSeguidas = 0;
+  let ultimoToque = 0;
   // Curas por cada vuelta a BloK. Antes eran 3 en total y solo se recargaban al verse la pantalla entera: cambiando
   // rápido de app se gastaban en la animación del cambio y la barra se quedaba a media pantalla (el usuario,
   // 2026-12-08: «estoy cansado…»). Ahora cada vuelta trae las suyas
   const CURAS_POR_VUELTA = 4;
+  // Si después de esas sigue mal (saliendo rápido con el gesto de abajo y entrando de una vez, el iPhone tarda más en
+  // acomodarse: el usuario, 2026-12-08), se sigue probando más despacio en vez de rendirse
+  const CURAS_LENTAS = 10;
   let desfaseAbajo = 0;
+  const escrito = new Map(); // lo último puesto en cada variable de CSS: si no cambió, el estilo no se toca
 
   function escribiendo() {
     const a = document.activeElement;
@@ -4289,20 +4297,36 @@
     if (hoja) hoja.scrollTop = yHoja;
   }
 
+  function ponerVariable(nombre, valor) {
+    if (escrito.get(nombre) === valor) return;
+    escrito.set(nombre, valor);
+    document.documentElement.style.setProperty(nombre, valor);
+  }
+
   function ajustarPantalla() {
     if (document.hidden) return; // mientras está en otra app, las medidas no sirven (y gastaban las curas)
     const vv = window.visualViewport;
     const raiz = document.documentElement;
     const tecleando = escribiendo();
     const sinZoom = !vv || Math.abs(vv.scale - 1) < 0.01;
+    // App instalada, sin teclado y sin zoom: tiene que verse la pantalla entera
+    const entera = instalada && !tecleando && sinZoom;
+    let maximo = 0;
 
-    if (instalada && !tecleando && sinZoom) {
+    if (entera) {
       const ancho = window.innerWidth;
-      const maximo = Math.max(altoMaximo.get(ancho) || 0, window.innerHeight);
+      maximo = Math.max(altoMaximo.get(ancho) || 0, window.innerHeight);
       altoMaximo.set(ancho, maximo);
-      if (window.innerHeight >= maximo - 4) {
+      // Medidas viejas: la página encogida, o visualViewport diciendo que se ve bastante menos que la página (sin
+      // teclado eso no pasa, y con esa medida la barra se subía a media pantalla)
+      const fondoVisto = vv ? vv.offsetTop + vv.height : window.innerHeight;
+      const viejas = window.innerHeight < maximo - 4 || fondoVisto < window.innerHeight - 40;
+      const rapidas = curasSeguidas < CURAS_POR_VUELTA;
+      if (!viejas) {
         curasSeguidas = 0;
-      } else if (curasSeguidas < CURAS_POR_VUELTA && Date.now() - ultimaCura > 500) {
+      } else if (curasSeguidas < CURAS_POR_VUELTA + CURAS_LENTAS &&
+        Date.now() - ultimaCura > (rapidas ? 500 : 3000) &&
+        (rapidas || Date.now() - ultimoToque > 1500)) { // las lentas no cortan un deslizamiento con el dedo
         curasSeguidas++;
         ultimaCura = Date.now();
         curarPantalla();
@@ -4311,20 +4335,33 @@
     if (!vv) return;
 
     const alto = window.innerHeight;
-    const teclado = Math.max(0, Math.round(alto - vv.height - vv.offsetTop));
+    let teclado = Math.max(0, Math.round(alto - vv.height - vv.offsetTop));
+    let visible = vv.height;
     // Mientras la página rebota al final del scroll, no se mueve la barra
     const y = window.scrollY;
     const rebotando = y < 0 || y + alto > document.documentElement.scrollHeight + 1;
     if (tecleando || !sinZoom) {
       desfaseAbajo = 0;
     } else if (!rebotando) {
-      const d = Math.round(vv.offsetTop + vv.height - alto);
+      let fondo = vv.offsetTop + vv.height;
+      if (entera) {
+        // La barra va al borde de abajo de lo que se ve, pero nunca más arriba que el de la página: si visualViewport
+        // se quedó corto, manda la página. Y en el iPhone, si las dos se quedaron cortas, el alto de verdad
+        fondo = Math.max(fondo, alto);
+        if (esIPhone && fondo < maximo - 4) fondo = maximo;
+      }
+      const d = Math.round(fondo - alto);
       desfaseAbajo = Math.abs(d) < 2 ? 0 : d;
     }
-    raiz.style.setProperty('--teclado', `${teclado}px`);
-    raiz.style.setProperty('--alto-visible', `${Math.round(vv.height)}px`);
-    raiz.style.setProperty('--desfase-abajo', `${desfaseAbajo}px`);
-    raiz.style.setProperty('--desfase-arriba', `${sinZoom ? Math.max(0, Math.round(vv.offsetTop)) : 0}px`);
+    if (entera) {
+      // Sin nada escribiendo no hay teclado, aunque visualViewport diga que algo tapa la parte de abajo
+      teclado = 0;
+      visible = Math.max(visible, alto, esIPhone ? maximo : 0);
+    }
+    ponerVariable('--teclado', `${teclado}px`);
+    ponerVariable('--alto-visible', `${Math.round(visible)}px`);
+    ponerVariable('--desfase-abajo', `${desfaseAbajo}px`);
+    ponerVariable('--desfase-arriba', `${sinZoom ? Math.max(0, Math.round(vv.offsetTop)) : 0}px`);
     raiz.toggleAttribute('data-teclado', teclado > 0);
   }
 
@@ -4347,6 +4384,13 @@
   window.addEventListener('pageshow', volvioABlok);
   window.addEventListener('focus', volvioABlok);
   document.addEventListener('focusout', reajustarPronto);
+  const tocando = () => { ultimoToque = Date.now(); };
+  document.addEventListener('touchstart', tocando, { passive: true });
+  document.addEventListener('touchmove', tocando, { passive: true });
+  // El iPhone no siempre avisa al volver: saliendo rápido con el gesto de abajo y entrando de una vez, la barra se
+  // quedaba a media pantalla (el usuario, 2026-12-08). Con la app instalada se mira también cada segundo mientras se
+  // ve BloK: solo lee medidas, y el estilo no se toca si no cambiaron
+  if (instalada) setInterval(ajustarPantalla, 1000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       volvioABlok();
