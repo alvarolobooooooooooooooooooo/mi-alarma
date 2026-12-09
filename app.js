@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '95'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '96'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -34,7 +34,6 @@
     escudo: ESCUDO,
     escudoCheck: ESCUDO + '<path d="m9 12 2 2 4-4"/>',
     escudoAlerta: ESCUDO + '<path d="M12 8v4"/><path d="M12 16h.01"/>',
-    huella: '<circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"/>',
     persona: '<circle cx="12" cy="5" r="1"/><path d="m9 20 3-6 3 6"/><path d="m6 8 6 2 6-2"/><path d="M12 10v4"/>',
     power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
     volumen: BOCINA + '<path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
@@ -499,9 +498,6 @@
       case 'sirena_ok': return { titulo: 'La sirena volvió a funcionar', icono: 'volumen', tono: 'ok' };
       case 'firmware': return { titulo: `Firmware ${ev.version || ''} sin probar en BloK`, icono: 'info', tono: 'peligro' };
       case 'manipulada': return { titulo: 'Taparon o movieron la cámara', icono: 'escudoAlerta', tono: 'peligro' };
-      // Pitó por el sensor de la cámara, pero la IA vio solo un perro o un gato y ninguna persona: no sonó (pedido del
-      // usuario, 2026-12-09: su perro hizo pitar la cámara). ev.que: «perro», «gato» o «animal»
-      case 'era_animal': return { titulo: `Pitó, pero era un ${ev.que || 'animal'}`, sub: 'BloK vio solo al animal, a ninguna persona: no sonó la sirena', icono: 'huella', tono: '' };
       // Pitó por el sensor de la cámara y la IA no vio a nadie: ya no pasa (desde el 2026-12-08 suena la sirena igual,
       // decisión del usuario); queda para los eventos de antes
       case 'descartado': return { titulo: 'Pitó, pero no era una persona', sub: 'BloK revisó y no vio a nadie: no sonó la sirena', icono: 'volumen', tono: '' };
@@ -3338,7 +3334,6 @@
         ? ' <strong>Cada cámara</strong> tiene que verte la cara: si pasas por otra, mírala también.' : ''}` },
       { ic: 'campana', texto: () => `Si en <strong>${graciaSirena()} segundos</strong> no reconoce a nadie, suena la <strong>sirena</strong>${variasCamaras() ? ' <strong>en todas las cámaras</strong>' : ''} y te llega un <strong>aviso al celular</strong>.` },
       { ic: 'escudoAlerta', texto: 'Aunque la persona salga corriendo, la sirena <strong>suena igual</strong>. La calla reconocer tu cara o tocar <strong>«Apagar sirena»</strong> en BloK.' },
-      { ic: 'huella', texto: 'Si es solo <strong>tu perro o tu gato</strong>, BloK se da cuenta de que no es una persona y <strong>no suena la sirena</strong>. Queda anotado en el <strong>Historial</strong>.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
     { id: 'sirena', ic: 'volumenX', titulo: 'Apagar la sirena', sub: 'Si suena y no hay peligro', pasos: [
       { ic: 'volumen', texto: 'Si la sirena suena y no hay peligro, <strong>abre BloK</strong>.' },
