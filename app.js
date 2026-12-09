@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '0.1.0';
+  const VERSION = '93'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -3594,7 +3594,7 @@
         </div>
       </section>
 
-      <p class="pie">BloK · versión ${VERSION} · prototipo</p>`;
+      <p class="pie">BloK · versión ${VERSION}</p>`;
   }
 
   /* ---------- Hojas (lo que se llena sube desde abajo) ---------- */
@@ -4396,7 +4396,37 @@
   // acomodarse: el usuario, 2026-12-08), se sigue probando más despacio en vez de rendirse
   const CURAS_LENTAS = 10;
   let desfaseAbajo = 0;
+  let ultimoScroll = 0;
   const escrito = new Map(); // lo último puesto en cada variable de CSS: si no cambió, el estilo no se toca
+
+  // Una pieza invisible pegada arriba y abajo, como la barra: dice dónde pone el iPhone de verdad las cosas fijas. A
+  // veces deja corto ese alto aunque innerHeight diga bien: al bajar con el dedo, lo corto queda pegado arriba y la
+  // barra se iba a media pantalla; al subir, pegado abajo, y volvía (el usuario, 2026-12-09)
+  const sonda = document.createElement('div');
+  sonda.setAttribute('aria-hidden', 'true');
+  sonda.style.cssText = 'position:fixed;top:0;bottom:0;left:0;width:1px;visibility:hidden;pointer-events:none;z-index:-1';
+  document.body.appendChild(sonda);
+
+  // Para entender estos errores del iPhone (no se pueden ver desde aquí): cuando las medidas salen raras se guardan las
+  // últimas y se mandan a la PC en diag/pantalla de la casa. Solo números de la pantalla, nada de la familia
+  const diag = { muestras: [], ultima: {}, enviado: 0, cambio: false };
+  function anotarDiag(motivo, datos) { // una muestra cada 2 s por motivo (si no, el scroll las llena en un momento)
+    if (Date.now() - (diag.ultima[motivo] || 0) < 2000) return;
+    diag.ultima[motivo] = Date.now();
+    diag.muestras.push({ t: Math.round(Date.now() / 1000), motivo, ...datos });
+    if (diag.muestras.length > 20) diag.muestras.shift();
+    diag.cambio = true;
+    mandarDiag();
+  }
+  function mandarDiag() {
+    if (!diag.cambio || Date.now() - diag.enviado < 20000 || !cliente || !cliente.connected || !prefs.codigo) return;
+    diag.cambio = false;
+    diag.enviado = Date.now();
+    try {
+      cliente.publish(base() + 'diag/pantalla', JSON.stringify({ version: VERSION, ua: navigator.userAgent, muestras: diag.muestras }),
+        { qos: 0, retain: true });
+    } catch (e) { /* sin conexión: va con la próxima */ }
+  }
 
   function escribiendo() {
     const a = document.activeElement;
@@ -4450,16 +4480,24 @@
       const ancho = window.innerWidth;
       maximo = Math.max(altoMaximo.get(ancho) || 0, window.innerHeight);
       altoMaximo.set(ancho, maximo);
-      // Medidas viejas: la página encogida, o visualViewport diciendo que se ve bastante menos que la página (sin
-      // teclado eso no pasa, y con esa medida la barra se subía a media pantalla)
+      // Medidas viejas: la página encogida, visualViewport diciendo que se ve bastante menos que la página (sin
+      // teclado eso no pasa, y con esa medida la barra se subía a media pantalla) o las cosas fijas con un alto corto
       const fondoVisto = vv ? vv.offsetTop + vv.height : window.innerHeight;
-      const viejas = window.innerHeight < maximo - 4 || fondoVisto < window.innerHeight - 40;
+      const encogida = window.innerHeight < maximo - 4 || fondoVisto < window.innerHeight - 40;
+      const fijas = sonda.getBoundingClientRect().height;
+      const fijasCortas = fijas > 0 && fijas < maximo - 4;
+      // Una cura frena el dedo y el deslizamiento que sigue al soltarlo: las de las cosas fijas esperan a que se quede quieta
+      const quieta = Date.now() - ultimoToque > 1500 && Date.now() - ultimoScroll > 600;
       const rapidas = curasSeguidas < CURAS_POR_VUELTA;
-      if (!viejas) {
+      if (encogida || fijasCortas) {
+        anotarDiag(encogida ? 'encogida' : 'fijas_cortas', { alto: window.innerHeight, maximo, fijas: Math.round(fijas),
+          vv: vv ? [Math.round(vv.offsetTop), Math.round(vv.height), Math.round(vv.pageTop)] : null, y: Math.round(window.scrollY) });
+      }
+      if (!encogida && !fijasCortas) {
         curasSeguidas = 0;
       } else if (curasSeguidas < CURAS_POR_VUELTA + CURAS_LENTAS &&
         Date.now() - ultimaCura > (rapidas ? 500 : 3000) &&
-        (rapidas || Date.now() - ultimoToque > 1500)) { // las lentas no cortan un deslizamiento con el dedo
+        (quieta || (rapidas && encogida))) {
         curasSeguidas++;
         ultimaCura = Date.now();
         curarPantalla();
@@ -4475,15 +4513,19 @@
     const rebotando = y < 0 || y + alto > document.documentElement.scrollHeight + 1;
     if (tecleando || !sinZoom) {
       desfaseAbajo = 0;
+    } else if (!rebotando && entera) {
+      // El borde de abajo de lo que se ve contra el de las cosas fijas (la sonda), los dos en las mismas coordenadas
+      // (el principio de la página sirve de referencia): da bien aunque el iPhone haya dejado corto el alto de las
+      // fijas y las corra al subir o bajar con el dedo. En el iPhone, sin teclado se ve la pantalla entera (el alto más
+      // grande visto), aunque visualViewport diga menos. Solo para abajo: subirla la dejaba a media pantalla
+      const origen = raiz.getBoundingClientRect().top;
+      const visto = esIPhone ? Math.max(vv.height, maximo) : Math.max(vv.height, alto);
+      const d = Math.round(vv.pageTop + visto + origen - sonda.getBoundingClientRect().bottom);
+      desfaseAbajo = d < 2 ? 0 : d;
+      if (d > 40) anotarDiag('corrida', { d, alto, maximo, vv: [Math.round(vv.offsetTop), Math.round(vv.height), Math.round(vv.pageTop)],
+        origen: Math.round(origen), y: Math.round(y), sonda: Math.round(sonda.getBoundingClientRect().bottom) });
     } else if (!rebotando) {
-      let fondo = vv.offsetTop + vv.height;
-      if (entera) {
-        // La barra va al borde de abajo de lo que se ve, pero nunca más arriba que el de la página: si visualViewport
-        // se quedó corto, manda la página. Y en el iPhone, si las dos se quedaron cortas, el alto de verdad
-        fondo = Math.max(fondo, alto);
-        if (esIPhone && fondo < maximo - 4) fondo = maximo;
-      }
-      const d = Math.round(fondo - alto);
+      const d = Math.round(vv.offsetTop + vv.height - alto);
       desfaseAbajo = Math.abs(d) < 2 ? 0 : d;
     }
     if (entera) {
@@ -4520,10 +4562,18 @@
   const tocando = () => { ultimoToque = Date.now(); };
   document.addEventListener('touchstart', tocando, { passive: true });
   document.addEventListener('touchmove', tocando, { passive: true });
+  // Al subir o bajar con el dedo el iPhone puede correr las cosas fijas: la barra se acomoda en cada cuadro del scroll
+  let ajustePedido = false;
+  window.addEventListener('scroll', () => {
+    ultimoScroll = Date.now();
+    if (ajustePedido || !instalada) return;
+    ajustePedido = true;
+    requestAnimationFrame(() => { ajustePedido = false; ajustarPantalla(); });
+  }, { passive: true });
   // El iPhone no siempre avisa al volver: saliendo rápido con el gesto de abajo y entrando de una vez, la barra se
   // quedaba a media pantalla (el usuario, 2026-12-08). Con la app instalada se mira también cada segundo mientras se
   // ve BloK: solo lee medidas, y el estilo no se toca si no cambiaron
-  if (instalada) setInterval(ajustarPantalla, 1000);
+  if (instalada) setInterval(() => { ajustarPantalla(); mandarDiag(); }, 1000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       volvioABlok();

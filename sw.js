@@ -2,9 +2,9 @@
   BloK · service worker
   Guarda la app en el teléfono para que abra al instante y aunque no haya
   internet. Los mensajes con la cámara (MQTT) nunca pasan por aquí.
-  Al cambiar cualquier archivo de la app, sube el número de CACHE.
+  Al cambiar cualquier archivo de la app, sube el número de CACHE (y el de VERSION en app.js, que es el mismo).
 */
-const CACHE = 'mi-alarma-v92';
+const CACHE = 'mi-alarma-v93';
 
 const ARCHIVOS = [
   './',
