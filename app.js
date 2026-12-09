@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '96'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '97'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -34,6 +34,7 @@
     escudo: ESCUDO,
     escudoCheck: ESCUDO + '<path d="m9 12 2 2 4-4"/>',
     escudoAlerta: ESCUDO + '<path d="M12 8v4"/><path d="M12 16h.01"/>',
+    huella: '<circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"/>',
     persona: '<circle cx="12" cy="5" r="1"/><path d="m9 20 3-6 3 6"/><path d="m6 8 6 2 6-2"/><path d="M12 10v4"/>',
     power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
     volumen: BOCINA + '<path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
@@ -3330,6 +3331,7 @@
     ], probar: { texto: 'Ver Inicio', href: '#inicio', ic: 'casa' } },
     { id: 'llega', ic: 'persona', titulo: 'Si llega alguien', sub: 'El pitido, la sirena y el aviso', pasos: [
       { ic: 'volumen', texto: 'Cuando la cámara ve a una persona, se oye <strong>un pitido corto</strong>.' },
+      { ic: 'huella', texto: 'Si pasa <strong>tu perro</strong> o <strong>un carro</strong>, BloK revisa que de verdad sea una persona y <strong>no suena</strong>. Aunque alguien pase corriendo, BloK lo ve.' },
       { ic: 'escanear', texto: () => `Si eres tú o alguien de tu familia, <strong>mira a la cámara</strong>. BloK te reconoce y no pasa nada más.${variasCamaras()
         ? ' <strong>Cada cámara</strong> tiene que verte la cara: si pasas por otra, mírala también.' : ''}` },
       { ic: 'campana', texto: () => `Si en <strong>${graciaSirena()} segundos</strong> no reconoce a nadie, suena la <strong>sirena</strong>${variasCamaras() ? ' <strong>en todas las cámaras</strong>' : ''} y te llega un <strong>aviso al celular</strong>.` },
