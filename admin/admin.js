@@ -247,13 +247,14 @@
   function textoAlta(c) {
     const a = c.alta || {};
     if (a.estado === 'vigilando') return '';
-    if (a.estado === 'falta_camara') return 'Falta preparar su cámara';
+    if (a.estado === 'falta_camara') return 'Falta su cámara';
     if (a.estado === 'esperando') return 'Esperando conexión';
     return 'La PC le asigna la conexión';
   }
 
   async function abrirAdmin() {
     admin.pila = [];
+    dejarDeEscucharCamaras();
     if (profundidad === null || profundidad < 0) pantallaCargando('Abriendo la administración…');  // navegando: la pantalla de ahora se queda hasta que llegan los datos
     try {
       await cargarCasas();
@@ -322,6 +323,7 @@
       admin.invitaciones = invs.docs.map((d) => ({ id: d.id, ...d.data() }))
         .filter((i) => !i.usada_por && i.vence && i.vence.toDate() > ahora());
       pantallaCasa();
+      escucharCamaras(id);
     } catch (e) {
       nota(mensajeError(e), 'error');
       await abrirAdmin();
@@ -364,16 +366,7 @@
         : '<p class="ayuda-lista">Todavía no hay pagos registrados.</p>'}
       </section>
 
-      <section class="grupo">
-        <h2 class="rotulo-seccion">Cámaras</h2>
-        ${admin.camaras.length ? `<div class="lista">${admin.camaras.map((k) => `<div class="fila">
-          <span class="fila-icono">${icono('camara')}</span>
-          <span class="fila-texto"><span class="fila-titulo">${esc(k.nombre || 'Cámara')}</span>
-          <span class="fila-sub">${esc([k.modelo, k.ip, k.nota].filter(Boolean).join(' · ') || 'Sin detalles')}</span></span>
-          <button type="button" class="cuentas-quitar" data-c="borrar-camara" data-id="${esc(k.id)}" aria-label="Quitar esta cámara">${icono('basura', 'ic--20')}</button></div>`).join('')}</div>`
-        : '<p class="ayuda-lista">Todavía no hay cámaras anotadas.</p>'}
-        ${btn('nueva-camara', 'Agregar cámara', 'suave', 'camara')}
-      </section>
+      <section class="grupo" id="grupoCamaras">${htmlCamaras()}</section>
 
       <section class="grupo">
         <h2 class="rotulo-seccion">En la app</h2>
@@ -480,33 +473,148 @@
     }
   }
 
-  function pantallaCamaraForm() {
+  /* ---------- Cámaras: se agregan aquí con su nombre y su IP, y la PC hace lo demás ---------- */
+  // El panel escribe nombre, ip, nota y editada (y quitar: true para quitarla). La PC (camaras_panel.py, cada minuto)
+  // prueba la cámara con la cuenta BloK guardada en la PC, la anota con su sirena y escribe estado, texto, slot,
+  // modelo y mac. Las claves nunca pasan por aquí. En la casa se marca camaras_cambio: así la PC sabe que tiene que
+  // leer sus cámaras (leerlas todas cada minuto costaría con muchas casas).
+  const ESTADOS_CAMARA = {
+    lista: { texto: 'Vigilando', tono: 'ok' },
+    esperando: { texto: 'Esperando', tono: 'aviso' },
+    error: { texto: 'Revisar', tono: 'peligro' },
+    quitando: { texto: 'Quitando', tono: 'nada' },
+  };
+  const numeroCamara = (k) => (k.slot ? Number(k.slot.slice(4)) || 1 : 999);
+  const msCreada = (k) => (k.creada && k.creada.toMillis ? k.creada.toMillis() : Date.now());
+  const camarasOrdenadas = () => admin.camaras.slice()
+    .sort((a, b) => numeroCamara(a) - numeroCamara(b) || msCreada(a) - msCreada(b));
+  const estadoCamara = (k) => ESTADOS_CAMARA[k.quitar ? 'quitando' : k.estado] || ESTADOS_CAMARA.esperando;
+  const enLaPc = () => admin.camaras.filter((k) => k.slot && !k.quitar).length;
+  // Lo que escribe la PC: la primera oración dice qué pasa (en la lista); lo demás, qué hacer (en su pantalla)
+  function partirTexto(texto) {
+    const s = String(texto || '');
+    const i = s.indexOf('. ');
+    return i < 0 ? [s, ''] : [s.slice(0, i + 1), s.slice(i + 2)];
+  }
+  const ipValida = (ip) => /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(ip);
+
+  function htmlCamaras() {
+    const lista = camarasOrdenadas();
+    const varias = enLaPc() > 1;
+    return `<h2 class="rotulo-seccion">Cámaras</h2>
+      ${lista.length ? `<div class="lista">${lista.map((k) => {
+        const e = estadoCamara(k);
+        const sub = [k.modelo, k.ip, varias && k.slot ? `Cámara ${numeroCamara(k)}` : '',
+                     k.estado !== 'lista' || k.quitar ? partirTexto(k.texto)[0] : ''].filter(Boolean).join(' · ');
+        return `<button type="button" class="fila" data-c="ver-camara" data-id="${esc(k.id)}">
+          <span class="fila-icono">${icono('camara')}</span>
+          <span class="fila-texto"><span class="fila-titulo">${esc(k.nombre || 'Cámara')}</span>
+            <span class="fila-sub">${esc(sub)}</span></span>
+          <span class="cuentas-pastilla cuentas-pastilla--${e.tono}">${e.texto}</span>
+          ${icono('derecha', 'ic--20 fila-flecha')}</button>`;
+      }).join('')}</div>`
+      : '<p class="ayuda-lista">Todavía no tiene cámaras. Agrégala con su nombre y su IP: la PC hace lo demás.</p>'}
+      ${btn('nueva-camara', 'Agregar cámara', 'suave', 'camara')}`;
+  }
+
+  function htmlEstadoCamara(k) {
+    const e = estadoCamara(k);
+    const datos = [k.modelo, k.firmware ? 'firmware ' + k.firmware : '', k.mac ? 'MAC ' + k.mac.toUpperCase() : '',
+                   k.slot ? (k.slot === 'tapo' ? 'Cámara 1 de la casa' : 'Cámara ' + numeroCamara(k)) : '']
+      .filter(Boolean).join(' · ');
+    const ic = e.tono === 'ok' ? 'check' : e.tono === 'peligro' ? 'info' : 'reloj';
+    const [titulo, resto] = partirTexto(k.texto || 'Esperando a la PC…');
+    const sub = [resto, datos].filter(Boolean).join(' · ');
+    return `<div class="lista"><div class="fila"><span class="fila-icono">${icono(ic)}</span>
+        <span class="fila-texto"><span class="fila-titulo">${esc(titulo)}</span>
+        ${sub ? `<span class="fila-sub">${esc(sub)}</span>` : ''}</span>
+        <span class="cuentas-pastilla cuentas-pastilla--${e.tono}">${e.texto}</span></div></div>`;
+  }
+
+  function pantallaCamaraForm(k) {
+    const nueva = !k;
+    k = k || {};
+    // La cámara 1 atiende lo de la casa (familia, avisos): con otras, la PC no la quita (camaras_panel.py)
+    const primeraConOtras = k.slot === 'tapo' && enLaPc() > 1;
     mostrar(`${volver('ver-casa-actual')}
-      ${titular('Agregar cámara', esc(admin.casa.nombre || ''))}
-      <form class="formulario" data-form="camara" novalidate>
-        ${campo('kNombre', 'Nombre', 'maxlength="40" required autofocus', 'Por ejemplo: Muro de afuera.')}
-        ${campo('kModelo', 'Modelo', 'maxlength="40" value="Tapo C100"')}
-        ${campo('kIp', 'IP en la casa', 'maxlength="40" autocapitalize="off" inputmode="decimal"', 'La que le dio el mini router (por ejemplo 192.168.10.199).')}
-        ${campo('kNota', 'Nota', 'maxlength="120"')}
+      ${titular(nueva ? 'Agregar cámara' : (k.nombre || 'Cámara'), esc(admin.casa.nombre || ''))}
+      ${nueva ? `<section class="aviso">
+          <span class="aviso-icono">${icono('info', 'ic--20')}</span>
+          <div class="aviso-cuerpo"><h2 class="aviso-titulo">Antes, con la app Tapo</h2>
+          <p class="aviso-texto">1. Conéctala al WiFi del mini router de esta casa.<br>2. En la cámara → Ajustes → Ajustes avanzados → Cuenta de la cámara, pon la cuenta BloK de siempre.<br>3. Copia su IP: Ajustes → Información del dispositivo.</p></div>
+        </section>` : `<section class="grupo" id="estadoCamara">${htmlEstadoCamara(k)}</section>`}
+      <form class="formulario" data-form="camara" data-id="${esc(k.id || '')}" novalidate>
+        ${campo('kNombre', 'Nombre', `maxlength="30" required value="${esc(k.nombre || '')}"${nueva ? ' autofocus' : ''}`, 'Como la va a ver la familia en BloK: Entrada, Sala, Patio…')}
+        ${campo('kIp', 'IP en la casa', `maxlength="15" required autocapitalize="off" autocomplete="off" spellcheck="false" inputmode="decimal" value="${esc(k.ip || '')}"`, 'Por ejemplo 192.168.10.120.')}
+        ${campo('kNota', 'Nota', `maxlength="120" value="${esc(k.nota || '')}"`, 'Solo para ti: dónde está, qué mira…')}
         ${error('errCamara')}
-        <div class="formulario-botones">${enviarBtn('Agregar', 'check')}</div>
-      </form>`, 2);
+        <div class="formulario-botones">${enviarBtn(nueva ? 'Agregar' : 'Guardar', 'check')}</div>
+      </form>
+      ${nueva || k.quitar ? '' : primeraConOtras
+        ? '<p class="ayuda-lista">Es la cámara 1 de la casa (atiende a la familia y los avisos): para quitarla, quita primero las otras. Para cambiarla por otra cámara, cámbiale la IP.</p>'
+        : btn('quitar-camara', 'Quitar la cámara', 'peligro', 'basura', ` data-id="${esc(k.id)}"`)}`, 2);
   }
 
   async function guardarCamara(form) {
-    const nombre = form.kNombre.value.trim();
+    const id = form.dataset.id;
+    const nombre = form.kNombre.value.trim().replace(/\s+/g, ' ');
+    const ip = form.kIp.value.trim();
     if (!nombre) { ponerError('errCamara', 'Escribe un nombre.'); return; }
+    if (!ipValida(ip)) { ponerError('errCamara', 'Escribe la IP como 192.168.10.120.'); return; }
+    const otra = admin.camaras.find((k) => k.id !== id && !k.quitar && k.ip === ip);
+    if (otra) { ponerError('errCamara', `Esa IP ya es de «${otra.nombre}».`); return; }
     ocupado(form, true);
     try {
-      await db.collection(`casas/${admin.casa.id}/camaras`).add({
-        nombre, modelo: form.kModelo.value.trim(), ip: form.kIp.value.trim(), nota: form.kNota.value.trim(),
-        creada: firebase.firestore.FieldValue.serverTimestamp(),
-      });
-      await abrirCasa(admin.casa.id);
+      const casa = admin.casa;
+      const col = db.collection(`casas/${casa.id}/camaras`);
+      const ref = id ? col.doc(id) : col.doc();
+      const ahoraTs = firebase.firestore.FieldValue.serverTimestamp();
+      const datos = { nombre, ip, nota: form.kNota.value.trim(), editada: ahoraTs };
+      const antes = id ? admin.camaras.find((k) => k.id === id) : null;
+      const lote = db.batch();
+      if (!id) lote.set(ref, { ...datos, creada: ahoraTs, estado: 'esperando', texto: 'Esperando a la PC (menos de un minuto)…' });
+      else if (antes && antes.ip !== ip) lote.update(ref, { ...datos, estado: 'esperando', texto: 'La PC revisa la IP nueva (menos de un minuto)…' });
+      else lote.update(ref, datos);
+      lote.update(db.doc('casas/' + casa.id), { camaras_cambio: ahoraTs });
+      await lote.commit();
+      nota(id ? 'Guardado: la PC lo toma en menos de un minuto.' : 'Cámara agregada: la PC la revisa en menos de un minuto.');
+      await abrirCasa(casa.id);
     } catch (e) {
       ponerError('errCamara', mensajeError(e));
       ocupado(form, false);
     }
+  }
+
+  async function quitarCamara(id) {
+    const k = admin.camaras.find((x) => x.id === id);
+    const casa = admin.casa;
+    if (!k || !confirm(`¿Quitar «${k.nombre || 'la cámara'}» de ${casa.nombre}? La PC deja de vigilarla y desaparece de la app de la familia.`)) return;
+    const ahoraTs = firebase.firestore.FieldValue.serverTimestamp();
+    const lote = db.batch();
+    lote.update(db.doc(`casas/${casa.id}/camaras/${id}`), { quitar: true, editada: ahoraTs, estado: 'esperando', texto: 'La PC la quita en menos de un minuto…' });
+    lote.update(db.doc('casas/' + casa.id), { camaras_cambio: ahoraTs });
+    await lote.commit();
+    nota('La PC la quita en menos de un minuto.');
+    await abrirCasa(casa.id);
+  }
+
+  // Mientras se ve la casa (o una cámara), lo que la PC va escribiendo aparece solo
+  let escuchaCamaras = null;
+  function dejarDeEscucharCamaras() {
+    if (escuchaCamaras) { escuchaCamaras(); escuchaCamaras = null; }
+  }
+  function escucharCamaras(id) {
+    dejarDeEscucharCamaras();
+    escuchaCamaras = db.collection(`casas/${id}/camaras`).onSnapshot((snap) => {
+      if (!admin.casa || admin.casa.id !== id) return;
+      admin.camaras = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const grupo = capa.querySelector('#grupoCamaras');
+      if (grupo) grupo.innerHTML = htmlCamaras();
+      const estado = capa.querySelector('#estadoCamara');
+      const form = capa.querySelector('form[data-form="camara"]');
+      const k = estado && form && admin.camaras.find((x) => x.id === form.dataset.id);
+      if (k) estado.innerHTML = htmlEstadoCamara(k);
+    }, () => { /* sin permiso (se cerró la sesión) o sin internet: se vuelve a escuchar al abrir la casa */ });
   }
 
   async function quitarMiembro(uid) {
@@ -566,24 +674,24 @@
   const acciones = {
     google: () => entrarConGoogle(),
     'con-correo': () => { conCorreo = true; pantallaEntrar(); },
-    salir: async () => { try { await auth.signOut(); } catch (e) { /* sin internet */ } },
+    salir: async () => { dejarDeEscucharCamaras(); try { await auth.signOut(); } catch (e) { /* sin internet */ } },
     'admin-inicio': () => abrirAdmin(),
     'nueva-casa': () => { admin.pila = ['inicio', 'nueva']; pantallaCasaForm(null); },
     'ver-casa': (b) => abrirCasa(b.dataset.id),
     'ver-casa-actual': () => abrirCasa(admin.casa.id),
     'editar-casa': () => { admin.pila = ['inicio', 'casa', 'editar']; pantallaCasaForm(admin.casa); },
     'nuevo-pago': () => pantallaPagoForm(),
-    'nueva-camara': () => pantallaCamaraForm(),
+    'nueva-camara': () => pantallaCamaraForm(null),
+    'ver-camara': (b) => {
+      const k = admin.camaras.find((x) => x.id === b.dataset.id);
+      if (k) pantallaCamaraForm(k);
+    },
+    'quitar-camara': (b) => quitarCamara(b.dataset.id),
     'borrar-pago': async (b) => {
       if (!confirm('¿Borrar este pago?')) return;
       await db.doc(`casas/${admin.casa.id}/pagos/${b.dataset.id}`).delete();
       const quedan = admin.pagos.filter((p) => p.id !== b.dataset.id).map((p) => p.periodo).filter(Boolean).sort();
       await db.doc('casas/' + admin.casa.id).update({ ultimoPeriodoPagado: quedan.length ? quedan[quedan.length - 1] : firebase.firestore.FieldValue.delete() });
-      await abrirCasa(admin.casa.id);
-    },
-    'borrar-camara': async (b) => {
-      if (!confirm('¿Quitar esta cámara de la lista?')) return;
-      await db.doc(`casas/${admin.casa.id}/camaras/${b.dataset.id}`).delete();
       await abrirCasa(admin.casa.id);
     },
     'quitar-miembro': (b) => quitarMiembro(b.dataset.id).catch((e) => nota(mensajeError(e), 'error')),
