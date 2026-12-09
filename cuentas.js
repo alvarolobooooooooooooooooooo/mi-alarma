@@ -13,7 +13,10 @@
                                miembros {uid: 'dueño'|'familia'}, miembrosInfo {uid: {nombre, correo}},
                                ultimoPeriodoPagado 'AAAA-MM'
     casas/{casa}/privado/mqtt  servidor, codigo, clave (solo miembros y admin)
-    casas/{casa}/camaras/{id}  nombre, modelo, ip, nota
+    casas/{casa}/camaras/{id}  nombre, modelo, ip, nota, slot (tapo, tapo2…: la cámara en la PC)
+
+  La familia (dueño o no) cambia el nombre de la casa y el de sus cámaras en Ajustes (nombrarCasa, nombrarCamaras): es
+  para todos, y la PC los toma en menos de un minuto para los avisos. Las reglas no la dejan tocar nada más.
     casas/{casa}/pagos/{id}    monto, fecha, metodo, periodo 'AAAA-MM', nota
     invitaciones/{código}      casa, casaNombre, rol, creada_por, vence, usada_por
 */
@@ -714,6 +717,49 @@
     });
   }
 
+  /* ---------- Nombres de la casa y de las cámaras (Ajustes) ---------- */
+
+  // Sin internet, Firestore se queda esperando sin avisar: a los 15 s se le dice a la persona
+  function conPlazo(promesa) {
+    return Promise.race([promesa, new Promise((_, no) => setTimeout(
+      () => no(new Error('No se pudo guardar. Revisa tu internet y vuelve a probar.')), 15000))]);
+  }
+
+  async function nombrarCasa(nombre) {
+    if (!db || !casaActual) throw new Error('Tu casa todavía no está abierta. Vuelve a probar en un momento.');
+    try {
+      await conPlazo(db.doc('casas/' + casaActual.id).update({ nombre }));
+    } catch (e) {
+      throw new Error(mensajeError(e));
+    }
+    casaActual.nombre = nombre;
+  }
+
+  // nombres: {cámara: nombre}, con la cámara como la llama la PC (tapo, tapo2…: el «slot» de su documento). En un
+  // solo envío, con la hora en la casa (camaras_cambio): así la PC las vuelve a leer ya (camaras_panel.py)
+  async function nombrarCamaras(nombres) {
+    if (!db || !casaActual) throw new Error('Tu casa todavía no está abierta. Vuelve a probar en un momento.');
+    const casa = db.doc('casas/' + casaActual.id);
+    try {
+      const docs = (await conPlazo(casa.collection('camaras').get())).docs;
+      const lote = db.batch();
+      let cambios = 0;
+      for (const [slot, nombre] of Object.entries(nombres)) {
+        const d = docs.find((x) => x.data().slot === slot);
+        if (!d) throw new Error('La PC de tu casa todavía no deja cambiar los nombres. Avísale a quien te instaló BloK.');
+        if (d.data().nombre !== nombre) {
+          lote.update(d.ref, { nombre });
+          cambios += 1;
+        }
+      }
+      if (!cambios) return;
+      lote.update(casa, { camaras_cambio: firebase.firestore.FieldValue.serverTimestamp() });
+      await conPlazo(lote.commit());
+    } catch (e) {
+      throw new Error(mensajeError(e));
+    }
+  }
+
   /* ---------- Lo que usa la app ---------- */
 
   window.BlokCuentas = {
@@ -729,6 +775,8 @@
     activarFaceId,
     desactivarFaceId,
     invitarFamilia: () => invitar('familia'),
+    nombrarCasa,
+    nombrarCamaras,
     elegirCasa: () => { localStorage.removeItem('blok:casa:' + (usuario && usuario.uid)); pantallaElegirCasa(); },
     cerrarSesion,
   };

@@ -391,7 +391,7 @@
     mostrar(`${volver(nueva ? 'admin-inicio' : 'ver-casa-actual')}
       ${titular(nueva ? 'Nueva casa' : 'Editar la casa', nueva ? 'Los datos del cliente y la mensualidad. La conexión la asigna la PC sola.' : esc(c.nombre || ''))}
       <form class="formulario" data-form="casa" novalidate>
-        ${campo('fNombre', 'Nombre de la casa', `maxlength="40" required value="${esc(c.nombre || '')}" autofocus`, 'Como la vas a reconocer: «Casa López, Col. Kennedy».')}
+        ${campo('fNombre', 'Nombre de la casa', `maxlength="40" required value="${esc(c.nombre || '')}" autofocus`, 'Como la ve la familia en BloK y en los avisos: «Casa López». Ellos también lo pueden cambiar (Ajustes de la app); el cliente se sigue viendo abajo.')}
         ${campo('fCliente', 'Nombre del cliente', `maxlength="60" value="${esc(cl.nombre || '')}"`)}
         ${campo('fTelefono', 'Teléfono', `type="tel" inputmode="tel" maxlength="20" value="${esc(cl.telefono || '')}"`)}
         ${campo('fDireccion', 'Dirección', `maxlength="120" value="${esc(cl.direccion || '')}"`)}
@@ -544,7 +544,7 @@
           <p class="aviso-texto">1. Conéctala al WiFi del mini router de esta casa.<br>2. En la cámara → Ajustes → Ajustes avanzados → Cuenta de la cámara, pon la cuenta BloK de siempre.<br>3. Copia su IP: Ajustes → Información del dispositivo.</p></div>
         </section>` : `<section class="grupo" id="estadoCamara">${htmlEstadoCamara(k)}</section>`}
       <form class="formulario" data-form="camara" data-id="${esc(k.id || '')}" novalidate>
-        ${campo('kNombre', 'Nombre', `maxlength="30" required value="${esc(k.nombre || '')}"${nueva ? ' autofocus' : ''}`, 'Como la va a ver la familia en BloK: Entrada, Sala, Patio…')}
+        ${campo('kNombre', 'Nombre', `maxlength="30" required value="${esc(k.nombre || '')}"${nueva ? ' autofocus' : ''}`, 'Como la va a ver la familia en BloK: Entrada, Sala, Patio… Ellos también lo pueden cambiar en la app.')}
         ${campo('kIp', 'IP en la casa', `maxlength="15" required autocapitalize="off" autocomplete="off" spellcheck="false" inputmode="decimal" value="${esc(k.ip || '')}"`, 'Por ejemplo 192.168.10.120.')}
         ${campo('kNota', 'Nota', `maxlength="120" value="${esc(k.nota || '')}"`, 'Solo para ti: dónde está, qué mira…')}
         ${error('errCamara')}

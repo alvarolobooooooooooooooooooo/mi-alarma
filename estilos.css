@@ -1114,6 +1114,37 @@ button.fila, label.fila { cursor: pointer; }
   color: var(--rojo-texto);
 }
 
+/* Nombres de las cámaras (Ajustes): junto a cada campo, lo que ve esa cámara ahora, para saber cuál es cuál */
+.campo-camara {
+  display: flex;
+  align-items: center;
+  gap: var(--e-3);
+}
+
+.campo .campo-camara input {
+  flex: 1;
+  min-width: 0;
+}
+
+.campo-camara-foto {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: calc(var(--boton) * 16 / 9);
+  height: var(--boton);
+  overflow: hidden;
+  border-radius: var(--c-16);
+  background: var(--superficie-2);
+  color: var(--tinta-3);
+}
+
+.campo-camara-foto img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .avanzado summary {
   min-height: var(--toque);
   display: flex;

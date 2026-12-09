@@ -44,6 +44,7 @@
     wifiOff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
     campana: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
     enviar: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
+    lapiz: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
     camara: '<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>',
     casa: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     historial: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
@@ -184,9 +185,19 @@
     return [cam, ...listaCamaras.filter((l) => l.id !== 'tapo' && otras[l.id]).map((l) => otras[l.id])];
   }
   const variasCamaras = () => camaras().length > 1;
+  // Los nombres que se acaban de cambiar en este teléfono (Ajustes), mientras la PC los toma (menos de un minuto): así
+  // no vuelve a salir el de antes, ni al cerrar y abrir la app. Se olvidan cuando llegan de la PC, o a los 10 minutos
+  const NOMBRE_NUEVO_MS = 10 * 60 * 1000;
+  let nombresNuevos = {};
+  try { nombresNuevos = JSON.parse(localStorage.getItem('blok:nombresCamaras') || '{}') || {}; } catch (e) { nombresNuevos = {}; }
+  const guardarNombresNuevos = () => localStorage.setItem('blok:nombresCamaras', JSON.stringify(nombresNuevos));
+  function nombreNuevo(id) {
+    const n = nombresNuevos[id];
+    return n && n.casa === prefs.codigo && Date.now() - n.t < NOMBRE_NUEVO_MS ? n.nombre : '';
+  }
   function nombreCamara(c) {
     const l = listaCamaras.find((x) => x.id === c.id);
-    return (l && l.nombre) || (c.id === 'tapo' ? 'Cámara 1' : `Cámara ${c.id.slice(4)}`);
+    return nombreNuevo(c.id) || (l && l.nombre) || (c.id === 'tapo' ? 'Cámara 1' : `Cámara ${c.id.slice(4)}`);
   }
   // Donde publica y escucha cada cámara
   const temaDe = (c) => base() + (c.id === 'tapo' ? 'camara/' : `camaras/${c.id}/`);
@@ -194,6 +205,9 @@
     listaCamaras = Array.isArray(l) ? l.filter((x) => x && /^tapo([2-9]|[1-9][0-9])?$/.test(x.id))
       .map((x) => ({ id: x.id, nombre: String(x.nombre || '').slice(0, 30) })) : [];
     listaCamaras.forEach((x) => { if (x.id !== 'tapo' && !otras[x.id]) otras[x.id] = camaraVacia(x.id); });
+    const llegaron = listaCamaras.filter((x) => nombresNuevos[x.id] && (!nombreNuevo(x.id) || nombreNuevo(x.id) === x.nombre));
+    llegaron.forEach((x) => delete nombresNuevos[x.id]);
+    if (llegaron.length) guardarNombresNuevos();
     if (!listaCamaras.some((x) => x.id === camId)) camId = 'tapo';
   }
   function vaciarCamaras() {
@@ -1236,6 +1250,7 @@
         cam.instantaneaBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
         cam.instantaneaPedida = 0;
         cam.instantaneaT = Date.now();
+        fotoEnHoja(cam);
         break;
       case 'historial': {
         const h = jsonDe(datos);
@@ -3348,6 +3363,15 @@
       { ic: 'info', texto: 'BloK <strong>no llama solo</strong>: así no hay llamadas por error.' },
       { ic: 'casa', texto: 'El número de la caseta se guarda en <strong>Ajustes → Emergencias</strong>.' },
     ], probar: { texto: 'Ver los números', accion: 'contactos', ic: 'telefono' } },
+    { id: 'nombres', ic: 'lapiz', titulo: 'Cambiar los nombres', sub: () => (variasCamaras() ? 'De tu casa y de tus cámaras' : 'El de tu casa'),
+      si: () => !!cuentas, pasos: [
+      { ic: 'casa', texto: () => `Tu casa${variasCamaras() ? ' y cada cámara tienen' : ' tiene'} un <strong>nombre</strong>. Así ${variasCamaras() ? 'salen' : 'sale'} en BloK y en los <strong>avisos</strong> que te llegan.` },
+      { ic: 'camara', texto: () => (variasCamaras()
+        ? 'A cada cámara ponle el nombre del lugar que mira, como <strong>«Entrada»</strong> o <strong>«Patio»</strong>. Así sabes <strong>dónde</strong> pasó algo.'
+        : 'Usa un nombre corto, como <strong>«Casa»</strong> o <strong>«Tienda»</strong>.') },
+      { ic: 'lapiz', texto: () => `Ve a <strong>Ajustes → Tu casa</strong> y toca <strong>«Nombre»</strong>${variasCamaras() ? ' o <strong>«Nombres de las cámaras»</strong>' : ''}. Escribe el nuevo y toca <strong>«Guardar»</strong>.` },
+      { ic: 'usuarios', texto: 'El nombre nuevo es para <strong>toda tu familia</strong>. Los avisos lo usan en <strong>menos de un minuto</strong>.' },
+    ], probar: { texto: 'Ir a Ajustes', href: '#ajustes', ic: 'casa' } },
     { id: 'historial', ic: 'historial', titulo: 'Ver lo que pasó', sub: 'Quién llegó y a qué hora', pasos: [
       { ic: 'historial', texto: 'Toca <strong>Historial</strong>, abajo en la pantalla, para ver lo que vio la cámara.' },
       { ic: 'casa', texto: 'Ahí sale <strong>quién llegó</strong> y <strong>a qué hora</strong>.' },
@@ -3355,7 +3379,9 @@
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
   ];
 
-  const temaAyuda = () => AYUDA.find((t) => t.id === st.ayudaTema) || null;
+  const temaVisible = (t) => !t.si || t.si();
+  const temaAyuda = () => AYUDA.find((t) => t.id === st.ayudaTema && temaVisible(t)) || null;
+  const subTema = (t) => (typeof t.sub === 'function' ? t.sub() : t.sub);
   const pasoAyuda = (t) => Math.max(0, Math.min(t.pasos.length - 1, st.ayudaPaso || 0));
   const textoPaso = (p) => (typeof p.texto === 'function' ? p.texto() : p.texto);
 
@@ -3370,9 +3396,9 @@
     const habla = 'speechSynthesis' in window;
     return `${volverInicio()}
       ${titular('¿Qué puede hacer BloK?', 'Toca un tema y te lo explicamos paso a paso.')}
-      <div class="lista guia-temas">${AYUDA.map((t) => `<a class="fila ayuda-fila" href="#ayuda=${t.id}">
+      <div class="lista guia-temas">${AYUDA.filter(temaVisible).map((t) => `<a class="fila ayuda-fila" href="#ayuda=${t.id}">
           <span class="fila-icono">${icono(t.ic)}</span>
-          <span class="fila-texto"><span class="fila-titulo">${esc(t.titulo)}</span><span class="fila-sub">${esc(t.sub)}</span></span>
+          <span class="fila-texto"><span class="fila-titulo">${esc(t.titulo)}</span><span class="fila-sub">${esc(subTema(t))}</span></span>
           ${icono('derecha', 'ic--20 fila-flecha')}
         </a>`).join('')}</div>
       <section class="grupo">
@@ -3538,6 +3564,11 @@
             <span class="fila-texto"><span class="fila-titulo">Nombre</span><span class="fila-sub">${esc(prefs.nombre)}</span></span>
             ${icono('derecha', 'ic--20 fila-flecha')}
           </button>
+          ${cuentas && variasCamaras() ? `<button type="button" class="fila" data-accion="nombres-camaras">
+            <span class="fila-icono">${icono('camara')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Nombres de las cámaras</span><span class="fila-sub">${esc(camaras().map(nombreCamara).join(' · '))}</span></span>
+            ${icono('derecha', 'ic--20 fila-flecha')}
+          </button>` : ''}
           ${cuentas ? '' : `<button type="button" class="fila" data-accion="conectar">
             <span class="fila-icono">${icono(real ? 'wifi' : 'escudo')}</span>
             <span class="fila-texto"><span class="fila-titulo">Conexión</span><span class="fila-sub">${real ? 'Código ' + esc(prefs.codigo) : 'Sin conectar'}</span></span>
@@ -3674,14 +3705,113 @@
     abrirHoja('Nombre de tu casa', `<form class="formulario" id="formNombre" novalidate>
       <div class="campo">
         <label for="inNombre">Nombre</label>
-        <input id="inNombre" name="nombre" maxlength="24" autocomplete="off" value="${esc(prefs.nombre)}" aria-describedby="ayNombre errNombre">
-        <p class="campo-ayuda" id="ayNombre">Por ejemplo: Casa, Tienda, Bodega.</p>
+        <input id="inNombre" name="nombre" maxlength="30" autocomplete="off" value="${esc(prefs.nombre)}" aria-describedby="ayNombre errNombre">
+        <p class="campo-ayuda" id="ayNombre">Por ejemplo: Casa, Tienda, Bodega.${cuentas ? ' Cambia para toda tu familia y en los avisos.' : ''}</p>
         <p class="campo-error" id="errNombre" hidden></p>
       </div>
       <div class="formulario-botones">
         <button type="submit" class="boton boton--fuerte"><span>Guardar nombre</span><span class="boton-circulo">${icono('adelante', 'ic--20')}</span></button>
       </div>
     </form>`);
+  }
+
+  // Los nombres de las cámaras (con cuentas: son de toda la familia y la PC los toma para los avisos). Cada campo lleva
+  // lo que ve esa cámara ahora, para saber cuál es cuál
+  function hojaNombresCamaras() {
+    const lista = camaras();
+    lista.forEach((c) => {
+      if (!enLinea(c) || c.instantaneaPedida || !cliente || !cliente.connected) return;
+      cliente.publish(temaDe(c) + 'cmd', 'instantanea', { qos: 1 });
+      c.instantaneaPedida = Date.now();
+      setTimeout(() => { if (c.instantaneaPedida && Date.now() - c.instantaneaPedida >= 8000) c.instantaneaPedida = 0; }, 8000);
+    });
+    abrirHoja('Nombres de las cámaras', `<form class="formulario" id="formCamaras" novalidate>
+      <p class="hoja-texto">Ponle a cada una el nombre del lugar que mira. Cambia para toda tu familia y en los avisos.</p>
+      ${lista.map((c, i) => `<div class="campo">
+        <label for="inCam${i}">Cámara ${i + 1}</label>
+        <div class="campo-camara">
+          <span class="campo-camara-foto" data-foto="${esc(c.id)}">${c.instantaneaUrl ? `<img src="${c.instantaneaUrl}" alt="">` : icono('camara')}</span>
+          <input id="inCam${i}" name="${esc(c.id)}" maxlength="30" autocomplete="off" value="${esc(nombreCamara(c))}" aria-describedby="ayCamaras errCam${i}">
+        </div>
+        <p class="campo-error" id="errCam${i}" hidden></p>
+      </div>`).join('')}
+      <p class="campo-ayuda" id="ayCamaras">Por ejemplo: Entrada, Patio, Portón.</p>
+      <p class="campo-error" id="errCamaras" hidden></p>
+      <div class="formulario-botones">
+        <button type="submit" class="boton boton--fuerte"><span>Guardar nombres</span><span class="boton-circulo">${icono('adelante', 'ic--20')}</span></button>
+      </div>
+    </form>`);
+  }
+
+  // La foto que acaba de llegar de una cámara, en la hoja de los nombres (si está abierta)
+  function fotoEnHoja(c) {
+    const marco = document.querySelector(`#hoja [data-foto="${c.id}"]`);
+    if (marco && c.instantaneaUrl) marco.innerHTML = `<img src="${c.instantaneaUrl}" alt="">`;
+  }
+
+  const limpiarNombre = (texto) => String(texto || '').replace(/\s+/g, ' ').trim();
+
+  // Con cuentas, los nombres son de toda la familia: van a Firebase (cuentas.js) y la PC los toma para los avisos
+  async function guardarNombreCasa(f, nombre) {
+    const enviar = f.querySelector('[type="submit"]');
+    enviar.disabled = true;
+    try {
+      await cuentas.nombrarCasa(nombre);
+    } catch (e) {
+      enviar.disabled = false;
+      marcarError(f.elements.nombre, 'errNombre', e.message);
+      return;
+    }
+    prefs.nombre = nombre;
+    guardarPrefs();
+    cerrarHoja();
+    render();
+    nota('Nombre guardado para toda tu familia.');
+  }
+
+  async function guardarNombresCamaras(f) {
+    const lista = camaras();
+    const nuevos = {};
+    const usados = new Map();
+    let malo = null;
+    lista.forEach((c, i) => {
+      const input = f.elements[c.id];
+      if (!input) return; // llegó otra cámara con la hoja abierta: se nombra la próxima vez
+      const nombre = limpiarNombre(input.value).slice(0, 30);
+      const igual = usados.get(nombre.toLowerCase());
+      let error = '';
+      if (!nombre) error = 'Escribe un nombre para esta cámara.';
+      else if (igual) error = `Ya se llama así la cámara ${igual}: ponle otro.`;
+      marcarError(input, `errCam${i}`, error);
+      if (error && !malo) malo = input;
+      usados.set(nombre.toLowerCase(), i + 1);
+      if (nombre !== nombreCamara(c)) nuevos[c.id] = nombre;
+    });
+    document.getElementById('errCamaras').hidden = true;
+    if (malo) {
+      malo.focus();
+      return;
+    }
+    if (!Object.keys(nuevos).length) {
+      cerrarHoja();
+      return;
+    }
+    const enviar = f.querySelector('[type="submit"]');
+    enviar.disabled = true;
+    try {
+      await cuentas.nombrarCamaras(nuevos);
+    } catch (e) {
+      enviar.disabled = false;
+      const err = document.getElementById('errCamaras');
+      err.textContent = e.message;
+      err.hidden = false;
+      return;
+    }
+    Object.entries(nuevos).forEach(([id, nombre]) => { nombresNuevos[id] = { nombre, casa: prefs.codigo, t: Date.now() }; });
+    guardarNombresNuevos();
+    cerrarHoja();
+    render();
+    nota('Nombres guardados para toda tu familia.');
   }
 
   function hojaConexion() {
@@ -3902,7 +4032,7 @@
     }
     if (v.startsWith('ayuda=')) { // un tema de la ayuda, paso a paso: #ayuda=<tema>
       const tema = decodeURIComponent(v.slice(6));
-      if (!AYUDA.some((t) => t.id === tema)) return 'ayuda';
+      if (!AYUDA.some((t) => t.id === tema && temaVisible(t))) return 'ayuda';
       if (st.ayudaTema !== tema) st.ayudaPaso = 0;
       st.ayudaTema = tema;
       return 'ayudaTema';
@@ -3994,6 +4124,9 @@
       }
       case 'nombre':
         hojaNombre();
+        break;
+      case 'nombres-camaras':
+        hojaNombresCamaras();
         break;
       case 'cerrar-hoja':
         cerrarHoja();
@@ -4418,10 +4551,15 @@
 
     if (f.id === 'formNombre') {
       const input = f.elements.nombre;
-      const nombre = input.value.trim();
+      const nombre = limpiarNombre(input.value);
       if (!nombre) {
         marcarError(input, 'errNombre', 'Escribe un nombre para tu casa.');
         input.focus();
+        return;
+      }
+      if (cuentas && cuentas.info().casa) { // de toda la familia
+        if (nombre === prefs.nombre) cerrarHoja();
+        else guardarNombreCasa(f, nombre);
         return;
       }
       prefs.nombre = nombre;
@@ -4430,6 +4568,8 @@
       render();
       nota('Nombre guardado.');
     }
+
+    if (f.id === 'formCamaras') guardarNombresCamaras(f);
 
     if (f.id === 'formConexion') {
       const inCodigo = f.elements.codigo;
