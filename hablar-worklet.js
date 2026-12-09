@@ -1,8 +1,9 @@
 /* «Mantener para hablar» (BloK): el micrófono del celular → A-law (G.711) de 8 kHz, lo que toca la bocina de la Tapo.
-   Corre en el hilo de audio del navegador (AudioWorklet). Junta trozos de 200 ms (1600 bytes) y los manda a app.js,
-   que los publica a la PC por MQTT. Al soltar el botón, app.js manda 'fin' y aquí se entrega lo que quedaba. */
+   Corre en el hilo de audio del navegador (AudioWorklet). Junta trozos de 80 ms (640 bytes) y los manda a app.js,
+   que los publica a la PC por MQTT. Al soltar el botón, app.js manda 'fin' y aquí se entrega lo que quedaba.
+   80 ms (antes 200): la voz sale antes del celular (2026-12-09) y son 2 trozos justos de la PC (bocina.CHUNK). */
 
-const TROZO = 1600; // 200 ms a 8 kHz
+const TROZO = 640; // 80 ms a 8 kHz
 const FINES = [0x1F, 0x3F, 0x7F, 0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF];
 
 // float -1..1 → A-law: el g711.c de Sun, igual que lin2alaw de la PC (bocina.py)

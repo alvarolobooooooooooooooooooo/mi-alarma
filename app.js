@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '93'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '94'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -622,10 +622,10 @@
       return partes.join('');
     }
     if (!enLinea(cam)) {
-      partes.push(aviso('wifiOff', 'La cámara no está conectada',
-        cam.conexion === 'desconectada'
-          ? 'La PC que mira la cámara se apagó o perdió internet. Enciéndela y abre «Vigilar_Casa».'
-          : 'Buscando la PC que mira la cámara…'));
+      // La PC está con BloK, no en la casa del cliente: no hay nada que la familia pueda hacer (el vigía del hub
+      // también les avisa al celular si dura más de 5 minutos)
+      partes.push(aviso('wifiOff', cam.conexion === 'desconectada' ? 'BloK no está vigilando' : 'Conectando con BloK…',
+        cam.conexion === 'desconectada' ? 'La vigilancia de BloK está caída en este momento. Ya estamos trabajando para arreglarlo lo antes posible.' : 'Buscando la vigilancia de esta cámara…'));
     }
     // La PC no controla la cámara: la sirena no sonaría (las alertas al celular sí llegan)
     const tapo = cam.estado && typeof cam.estado.tapo === 'string' ? cam.estado.tapo : '';
@@ -1169,7 +1169,7 @@
   function textoCamara(c = cam) {
     if (prefs.modo !== 'real') return 'Sin conectar';
     if (!conectadoAlServidor()) return 'Sin conexión';
-    if (c.conexion !== 'en_linea') return c.conexion ? 'Apagada' : 'Buscando…';
+    if (c.conexion !== 'en_linea') return c.conexion ? 'Vigilancia caída' : 'Buscando…';
     const s = sirenaCamara(c);
     if (s === 'alarma') return '¡Sirena sonando!';
     if (alertaDe(c)) return '¡Persona desconocida!';
@@ -1484,10 +1484,9 @@
       centro = 'wifiOff';
       texto = 'Este teléfono no llega al servidor. Se vuelve a conectar solo.';
     } else if (cam.conexion !== 'en_linea') {
-      titulo = cam.conexion ? 'Cámara apagada' : 'Buscando la cámara…';
+      titulo = cam.conexion ? 'Vigilancia caída' : 'Buscando la cámara…';
       centro = cam.conexion ? 'wifiOff' : 'camara';
-      texto = cam.conexion ? 'La PC que mira la cámara no está conectada. Enciéndela y abre «Vigilar_Casa».'
-        : 'Conectando con la PC de la casa…';
+      texto = cam.conexion ? 'La vigilancia de BloK está caída en este momento. Ya estamos trabajando para arreglarlo lo antes posible.' : 'Conectando con BloK…';
     } else if (sir === 'alarma') {
       clase = 'alarma';
       centro = 'volumen';
@@ -1817,8 +1816,10 @@
   });
 
   /* «Mantener para hablar» (pedido del usuario, 2026-12-07): mientras se mantiene apretado, el micrófono del celular
-     va a la bocina de la cámara. hablar-worklet.js lo pasa a A-law de 8 kHz en trozos de 200 ms; van a la PC por MQTT
-     ('hablar:{sesion, a}' en cmd) y la PC los toca con la bocina, como la voz de la alarma. Se oye ~1.5 s después.
+     va a la bocina de la cámara. hablar-worklet.js lo pasa a A-law de 8 kHz en trozos de 80 ms; van a la PC por MQTT
+     ('hablar:{sesion, a}' en cmd) y la PC los toca con la bocina, como la voz de la alarma. Al apretar se manda
+     'hablar:{sesion, abrir}' para que la PC abra la bocina mientras el micrófono arranca (abrirla por internet tarda
+     ~1.4 s y antes quedaba de atraso; «hay bastante delay», el usuario, 2026-12-09). Se oye ~1 s después.
      El micrófono solo está abierto MIENTRAS se aprieta (el usuario lo vio encendido en la Dynamic Island sin estar
      hablando, 2026-12-08): se apaga en cuanto se suelta, al salir de la pantalla o de BloK, y si el iPhone mostró su
      permiso (ese cuadro se queda con el «soltar» y la app creía que seguía apretado) no se habla hasta apretar de nuevo. */
@@ -1849,6 +1850,10 @@
     const h = { sesion: idSesion(), cam: c.id, suelto: false, ctx: null, mic: null, nodo: null, limite: 0 };
     vivo.habla = h;
     vivo.hablaEstado = 'abriendo';
+    // La bocina se abre ya, sin voz: cuando llegue la primera, la PC ya la tiene abierta. Si al final no se habla
+    // (soltó enseguida, el permiso del iPhone, un error), cerrarHabla manda el «fin» y la PC la cierra
+    cliente.publish(temaDe(c) + 'cmd', 'hablar:' + JSON.stringify({ sesion: h.sesion, abrir: true }), { qos: 1 });
+    h.abierto = true;
     // El audio se abre en el mismo toque (el iPhone no deja abrirlo después de esperar el permiso), a la frecuencia
     // del celular: hablar-worklet.js la baja a 8 kHz (abrirlo a 8 kHz falla en algunos navegadores con el micrófono)
     h.ctx = new Contexto();
@@ -1965,6 +1970,7 @@
   }
 
   function cerrarHabla(h) {
+    if (h.abierto) mandarFin(h); // la bocina que se abrió al apretar no queda abierta (si ya se mandó, no repite)
     if (h.mic) { h.mic.getTracks().forEach((t) => t.stop()); microfonos.delete(h.mic); }
     clearTimeout(h.vigia);
     if (h.cerrado) return;
@@ -3320,6 +3326,7 @@
       { ic: 'camara', texto: 'BloK mira tu casa con la cámara <strong>de día y de noche</strong>, sin parar.' },
       { ic: 'escudoCheck', texto: 'Si todo está bien, en <strong>Inicio</strong> tu cámara dice <strong>«Vigilando»</strong>.' },
       { ic: 'check', texto: 'No tienes que hacer nada: <strong>BloK trabaja solo</strong>.' },
+      { ic: 'campana', texto: 'Si algún día BloK <strong>deja de vigilar</strong>, te llega un <strong>aviso al celular</strong>. Nosotros lo arreglamos y te avisamos cuando vuelva.' },
     ], probar: { texto: 'Ver Inicio', href: '#inicio', ic: 'casa' } },
     { id: 'llega', ic: 'persona', titulo: 'Si llega alguien', sub: 'El pitido, la sirena y el aviso', pasos: [
       { ic: 'volumen', texto: 'Cuando la cámara ve a una persona, se oye <strong>un pitido corto</strong>.' },
