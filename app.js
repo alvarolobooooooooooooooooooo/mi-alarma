@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '101'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '102'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -2285,6 +2285,12 @@
   let videosCargados = false;
   let videosDb = null;
   let videoAbierto = null;         // {id, blob, url} el que se está viendo
+  // La foto de muestra de cada video en la galería (portada): la saca este celular del video, un poco después del
+  // pitido (el video empieza 5 s antes: ahí ya se ve lo que lo activó). Se guarda con el video (meta.portada, JPEG)
+  const PORTADA_S = 5.8;
+  const portadas = new Map();      // id → URL (blob:) de la portada, para la galería y el reproductor
+  const portadasFallidas = new Set(); // este celular no pudo sacarla: se queda la ventana oscura con el ▶
+  let portadaEnCurso = false;
 
   function baseVideos() {
     if (!videosDb) {
@@ -2314,6 +2320,7 @@
     videosCargados = true;
     render();
     bajarVideos();
+    setTimeout(hacerPortadas, 1500);
   }
 
   async function guardarVideoLocal(meta, mp4) {
@@ -2399,6 +2406,7 @@
     if (!b.partes[k]) {
       b.partes[k] = u8.slice(12);
       b.llegaron += 1;
+      pintarProgreso(b);
     }
     esperarTrozo(b);
     if (b.llegaron === b.total) terminarVideo(b);
@@ -2450,6 +2458,112 @@
     }
     render();
     setTimeout(bajarVideos, 0);
+    setTimeout(hacerPortadas, 0);
+  }
+
+  // Sin dibujar toda la pantalla por cada trozo: solo la barra y el texto de ese video en «En camino»
+  function pintarProgreso(b) {
+    const pct = b.total ? Math.round((100 * b.llegaron) / b.total) : 0;
+    const barra = document.querySelector(`[data-progreso="${CSS.escape(b.id)}"]`);
+    if (barra) barra.style.width = pct + '%';
+    const texto = document.querySelector(`[data-progreso-texto="${CSS.escape(b.id)}"]`);
+    if (texto) texto.textContent = `Llegando… ${pct} %`;
+  }
+
+  const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  function evento(el, nombre, ms) {
+    return new Promise((ok, mal) => {
+      const t = setTimeout(() => mal(new Error(nombre)), ms);
+      el.addEventListener(nombre, () => { clearTimeout(t); ok(); }, { once: true });
+    });
+  }
+
+  // Un cuadro del video como JPEG (ArrayBuffer). El <video> va fuera de la pantalla y sin sonido; en iPhone a veces no
+  // dibuja nada sin haber reproducido antes: se reproduce y se pausa. Si sale todo negro, no hay portada.
+  async function sacarPortada(id) {
+    const datos = await leerVideoLocal(id);
+    if (!datos) throw new Error('sin video');
+    const url = URL.createObjectURL(new Blob([datos], { type: 'video/mp4' }));
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    v.setAttribute('muted', '');
+    v.setAttribute('playsinline', '');
+    v.setAttribute('aria-hidden', 'true');
+    v.style.cssText = 'position:fixed;left:-10000px;top:0;width:4px;height:4px;opacity:0;pointer-events:none';
+    document.body.appendChild(v);
+    try {
+      const meta = evento(v, 'loadedmetadata', 8000);
+      v.src = url;
+      await meta;
+      await Promise.race([v.play().then(() => v.pause()), esperar(1500)]).catch(() => {});
+      v.pause();
+      if (v.readyState < 2) await evento(v, 'loadeddata', 4000).catch(() => {});
+      const d = Number.isFinite(v.duration) ? v.duration : 0;
+      const buscado = evento(v, 'seeked', 6000);
+      v.currentTime = Math.max(0, Math.min(PORTADA_S, d - 0.3));
+      await buscado;
+      await esperar(60);
+      const w = 480;
+      const h = Math.round((w * (v.videoHeight || 9)) / (v.videoWidth || 16));
+      const lienzo = document.createElement('canvas');
+      lienzo.width = w;
+      lienzo.height = h;
+      const g = lienzo.getContext('2d');
+      g.drawImage(v, 0, 0, w, h);
+      const px = g.getImageData(0, 0, w, h).data;
+      let suma = 0;
+      let n = 0;
+      for (let i = 0; i < px.length; i += 4 * 97) { suma += px[i] + px[i + 1] + px[i + 2]; n += 1; }
+      if (!n || suma / n < 6) throw new Error('negra');
+      const jpg = await new Promise((ok) => lienzo.toBlob(ok, 'image/jpeg', 0.75));
+      if (!jpg) throw new Error('sin jpg');
+      return await jpg.arrayBuffer();
+    } finally {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+      v.remove();
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // De a una, sin apuro: la primera que falte de esta casa (también las de videos que llegaron antes de v102)
+  async function hacerPortadas() {
+    if (portadaEnCurso || !videosCargados) return;
+    const m = videosDeLaCasa().find((x) => !x.portada && !portadasFallidas.has(x.id));
+    if (!m) return;
+    portadaEnCurso = true;
+    try {
+      m.portada = await sacarPortada(m.id);
+      const db = await baseVideos();
+      const tx = db.transaction('meta', 'readwrite');
+      tx.objectStore('meta').put(m);
+      await finIdb(tx);
+    } catch (e) {
+      delete m.portada;
+      portadasFallidas.add(m.id);
+    }
+    portadaEnCurso = false;
+    if (st.vista === 'videos') render();
+    setTimeout(hacerPortadas, 0);
+  }
+
+  function urlPortada(m) {
+    if (m && m.portada && !portadas.has(m.id)) {
+      portadas.set(m.id, URL.createObjectURL(new Blob([m.portada], { type: 'image/jpeg' })));
+    }
+    return (m && portadas.get(m.id)) || '';
+  }
+
+  // «Guardar en la galería» terminó (el celular lo guardó o lo descargó): la ventana dice «Ya lo guardaste»
+  function marcarGaleria(id) {
+    const m = videosLocales.get(id);
+    if (!m || m.galeria) return;
+    m.galeria = true;
+    baseVideos().then((db) => db.transaction('meta', 'readwrite').objectStore('meta').put(m)).catch(() => {});
+    render();
   }
 
   function infoVideo(ev) {
@@ -2480,9 +2594,11 @@
     videoAbierto = { id, blob, url: URL.createObjectURL(blob) };
     const c = camaras().find((x) => x.id === meta.cam);
     const donde = variasCamaras() && c ? nombreCamara(c) + ' · ' : '';
+    const portada = urlPortada(meta);
+    // Empieza solo al abrirlo (sin sonido: el video de la alarma no tiene audio, y así el celular deja que arranque)
     abrirHoja('Video de la alarma', `<div class="formulario">
-      <video class="camara-foto" src="${videoAbierto.url}" controls playsinline preload="metadata"></video>
-      <p class="hoja-texto">${esc(donde + cuando(meta.t) + ' · ' + largoVideo(meta.s))}. Está solo en este celular: la PC y el servidor no lo guardan.</p>
+      <video class="camara-foto" src="${videoAbierto.url}"${portada ? ` poster="${portada}"` : ''} controls playsinline autoplay muted preload="auto"></video>
+      <p class="hoja-texto">${esc(donde + cuando(meta.t) + ' · ' + largoVideo(meta.s))}.${meta.galeria ? ' Ya lo guardaste en la galería.' : ''} Está solo en este celular: la PC y el servidor no lo guardan.</p>
       <div class="formulario-botones">
         ${boton({ accion: 'guardar-video', texto: 'Guardar en la galería', tipo: 'fuerte', ic: 'descargar' })}
         <button type="button" class="boton boton--suave" data-accion="borrar-video">${icono('basura', 'ic--20')}<span>Borrar de este celular</span></button>
@@ -2497,7 +2613,41 @@
   /* Pestaña «Videos» (pedido del usuario, 2026-12-10: «una carpeta dentro de la app para que ahí queden
      automáticamente, y que él decida si lo pasa a galería o lo borra; en el menú la opción de galería»). Los videos
      de la alarma que ya están en este celular, por día; arriba, los que todavía vienen en camino. No depende del
-     Historial: ese solo guarda los últimos 30 eventos de cada cámara y un video viejo quedaría sin acceso. */
+     Historial: ese solo guarda los últimos 30 eventos de cada cámara y un video viejo quedaría sin acceso.
+     Como una galería (v102, el usuario: «que se viera como una ventana que va a mostrar video y cuando apreto ahí que
+     se abra, así se ven como videos de una galería y no solo notificaciones»): cada video es una ventana 16:9 con su
+     portada y el ▶ de la pantalla de vigilancia; debajo (encima del video, ningún texto) la hora, «Nuevo», la
+     cámara, cuánto dura y si ya se guardó en la galería. Los que vienen en camino: el escudo de BloK y cuánto falta. */
+  function ventanaVideo(m) {
+    const c = camaras().find((x) => x.id === m.cam);
+    const nombre = variasCamaras() && c ? nombreCamara(c) : '';
+    const hora = m.t ? fmtHora.format(m.t * 1000) : '';
+    const url = urlPortada(m);
+    const dice = ['Ver el video', nombre && `de ${nombre}`, hora && `de las ${hora}`, largoVideo(m.s), m.visto ? '' : 'nuevo',
+      m.galeria ? 'ya lo guardaste' : ''].filter(Boolean).join(', ');
+    return `<button type="button" class="video-tarjeta" data-accion="ver-video" data-video="${esc(m.id)}" aria-label="${esc(dice)}">
+      <span class="video-ventana${url ? '' : ' video-ventana--sin-portada'}">${url ? `<img class="video-portada" src="${url}" alt="">` : ''}<span class="video-play">${icono('play')}</span></span>
+      <span class="video-pie">
+        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}</span>
+        <span class="video-sub">${esc((nombre ? nombre + ' · ' : '') + largoVideo(m.s))}</span>
+        ${m.galeria ? `<span class="video-guardado">${icono('check')}Ya lo guardaste</span>` : ''}
+      </span>
+    </button>`;
+  }
+
+  function ventanaEnCamino(v, c) {
+    const b = videosBajando.get(v.id);
+    const pct = b && b.total ? Math.round((100 * b.llegaron) / b.total) : 0;
+    const nombre = variasCamaras() ? nombreCamara(c) : '';
+    return `<div class="video-tarjeta video-tarjeta--camino">
+      <span class="video-ventana video-ventana--camino">${escudoCargando()}${b ? `<span class="video-barra"><span class="progreso-barra" data-progreso="${esc(v.id)}" style="width: ${pct}%"></span></span>` : ''}</span>
+      <span class="video-pie">
+        <span class="video-titulo">${esc(v.t ? fmtHora.format(v.t * 1000) : 'Video')}</span>
+        <span class="video-sub" data-progreso-texto="${esc(v.id)}">${esc((nombre ? nombre + ' · ' : '') + (b ? `Llegando… ${pct} %` : 'Llega en un momento'))}</span>
+      </span>
+    </div>`;
+  }
+
   function vistaVideos() {
     const cabeza = titular('Videos', 'Los videos de la alarma. Están solo en este celular.');
     const borrados = videosBorrados();
@@ -2508,15 +2658,12 @@
       return cabeza + vacio('pelicula', 'Todavía no hay videos',
         'Cuando suene la sirena, el video de lo que pasó llega aquí solo. Se guarda solo en este celular.');
     }
+    setTimeout(hacerPortadas, 0);
     const partes = [cabeza];
     if (enCamino.length) {
       partes.push(`<section class="grupo">
         <h2 class="rotulo-seccion">En camino</h2>
-        <div class="lista">${enCamino.map(({ v, c }) => `<div class="fila">
-          <span class="fila-icono">${icono('descargar')}</span>
-          <span class="fila-texto"><span class="fila-titulo">${esc(variasCamaras() ? nombreCamara(c) : 'Video de la alarma')}</span><span class="fila-sub">${esc(largoVideo(v.s))} · ${videosBajando.has(v.id) ? 'Llegando a este celular…' : 'Llega solo en un momento'}</span></span>
-          <span class="fila-valor fila-valor--suave">${v.t ? fmtHora.format(v.t * 1000) : ''}</span>
-        </div>`).join('')}</div>
+        <div class="videos-grilla">${enCamino.map(({ v, c }) => ventanaEnCamino(v, c)).join('')}</div>
       </section>`);
     }
     const grupos = [];
@@ -2527,14 +2674,7 @@
     });
     grupos.forEach((g) => partes.push(`<section class="grupo">
         <h2 class="rotulo-seccion">${esc(g.dia)}</h2>
-        <div class="lista">${g.videos.map((m) => {
-          const c = camaras().find((x) => x.id === m.cam);
-          return `<button type="button" class="fila" data-accion="ver-video" data-video="${esc(m.id)}">
-            <span class="fila-icono fila-icono--peligro">${icono('pelicula')}</span>
-            <span class="fila-texto"><span class="fila-titulo">${esc(variasCamaras() && c ? nombreCamara(c) : 'Video de la alarma')}${m.visto ? '' : ' · Nuevo'}</span><span class="fila-sub">${esc(largoVideo(m.s))} · ${megas(m.bytes)}</span></span>
-            <span class="fila-valor fila-valor--suave">${m.t ? fmtHora.format(m.t * 1000) : ''}</span>
-          </button>`;
-        }).join('')}</div>
+        <div class="videos-grilla">${g.videos.map(ventanaVideo).join('')}</div>
       </section>`));
     if (locales.length) {
       partes.push(`<p class="pie">Ocupan ${megas(locales.reduce((n, m) => n + (m.bytes || 0), 0))} de este celular. Toca uno para verlo, guardarlo en la galería o borrarlo.</p>`);
@@ -3714,8 +3854,8 @@
       { ic: 'camara', texto: 'Cuando suena la sirena, la cámara <strong>graba un video</strong>: desde un poco antes del pitido hasta que ya no se mueve nada.' },
       { ic: 'escanear', texto: 'Si era <strong>alguien de tu familia</strong> y la cámara lo reconoce, el video <strong>se borra</strong> y no le llega a nadie.' },
       { ic: 'descargar', texto: 'El video <strong>llega solo a tu celular</strong> cuando BloK tiene internet. La PC no lo guarda: solo lo pasa, cifrado.' },
-      { ic: 'pelicula', texto: 'Se guarda <strong>solo</strong> en <strong>Videos</strong>, abajo en la pantalla. El número rojo dice cuántos <strong>no has visto</strong>.' },
-      { ic: 'descargar', texto: 'Toca un video para verlo. Ahí decides: <strong>«Guardar en la galería»</strong> lo pasa a las fotos de tu celular, y <strong>«Borrar de este celular»</strong> lo quita.' },
+      { ic: 'pelicula', texto: 'Se guarda <strong>solo</strong> en <strong>Videos</strong>, abajo en la pantalla, como en una galería: cada video con una <strong>foto de lo que pasó</strong>. El número rojo dice cuántos <strong>no has visto</strong>.' },
+      { ic: 'play', texto: 'Toca un video y empieza solo. Ahí decides: <strong>«Guardar en la galería»</strong> lo pasa a las fotos de tu celular, y <strong>«Borrar de este celular»</strong> lo quita. Los que ya guardaste dicen <strong>«Ya lo guardaste»</strong>.' },
     ], probar: { texto: 'Ver los videos', href: '#videos', ic: 'pelicula' } },
   ];
 
@@ -4596,9 +4736,10 @@
         break;
       case 'guardar-video':
         if (videoAbierto) {
-          const m = videosLocales.get(videoAbierto.id) || {};
+          const id = videoAbierto.id;
+          const m = videosLocales.get(id) || {};
           guardarArchivo(videoAbierto.blob, nombreVideo(camaras().find((x) => x.id === m.cam), (m.t || 0) * 1000, 'video/mp4'),
-            'video/mp4', 'Video descargado.');
+            'video/mp4', 'Video descargado.', () => marcarGaleria(id));
         }
         break;
       case 'borrar-video':
@@ -4609,6 +4750,7 @@
           const id = videoAbierto.id;
           borrarVideoLocal(id).catch(() => {});
           videosLocales.delete(id);
+          if (portadas.has(id)) { URL.revokeObjectURL(portadas.get(id)); portadas.delete(id); }
           prefs.videosBorrados = [id].concat(videosBorrados()).slice(0, 200); // que no se vuelva a bajar
           guardarPrefs();
           URL.revokeObjectURL(videoAbierto.url);
