@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '97'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '98'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -138,8 +138,10 @@
       clave: null,         // clave pública para cifrar el escaneo de caras
       avisos: null,        // {telefonos, ultimo, motivo}
       // gracia_s: tiempo para reconocer a la familia tras el pitido · pausa_s: pausa tras reconocerla · sirena_s: cuánto
-      // suena la sirena si nadie la apaga, 0 = sin límite (Ajustes)
-      ajustes: { familiares: false, sirena: true, saludo: true, gracia_s: 10, pausa_s: 30, sirena_s: 120, zona: null },
+      // suena la sirena si nadie la apaga, 0 = sin límite (Ajustes) · sirena_prueba: «Probar sin sonar» (todo igual,
+      // pero la sirena no suena: para probar de noche sin despertar a la familia, pedido del usuario 2026-12-10)
+      ajustes: { familiares: false, sirena: true, saludo: true, gracia_s: 10, pausa_s: 30, sirena_s: 120, sirena_prueba: false,
+                 zona: null },
       zonaEdicion: null,   // {puntos: [[x, y], ...]} mientras se marca la zona en la pantalla «Zona de vigilancia»
       perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
       dispositivo: null,   // estado y ajustes de la cámara que publica la PC (camara/dispositivo)
@@ -578,6 +580,7 @@
     };
     partes.push(`<section class="mosaico menu">${camaras().map(tarjeta).join('')}</section>`);
     partes.push(botonApagarSirena());
+    partes.push(avisoSinSonar());
     if (alertaActiva()) partes.push(botonesEmergencia());
     if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
     if (real && camaras().length) {
@@ -588,6 +591,13 @@
     partes.push(tarjetaAvisos());
     partes.push(ultimos());
     return partes.join('');
+  }
+
+  // «Probar sin sonar» activado (Ajustes): que no se olvide, en Inicio y en la cámara, porque la casa queda sin sirena
+  function avisoSinSonar() {
+    if (prefs.modo !== 'real' || !casa().ajustes.sirena || !casa().ajustes.sirena_prueba) return '';
+    return aviso('volumenX', 'Probando sin sonar',
+      'Pita y te avisa igual, pero la sirena no suena. Apágalo en Ajustes cuando termines de probar.');
   }
 
   // Si este teléfono no recibe los avisos de la cámara, se dice en Inicio (es lo principal de BloK). «Ahora no» la
@@ -630,6 +640,7 @@
     }
     // La PC no controla la cámara: la sirena no sonaría (las alertas al celular sí llegan)
     const tapo = cam.estado && typeof cam.estado.tapo === 'string' ? cam.estado.tapo : '';
+    partes.push(avisoSinSonar());
     if (enLinea(cam) && tapo && tapo !== 'conectada' && casa().ajustes.sirena) {
       partes.push(aviso('volumenX', 'La sirena no responde',
         `${esc(textoConexionDisp(tapo))}. Las alertas siguen llegando al celular. Más detalles en Ajustes de la cámara.`));
@@ -1172,7 +1183,7 @@
     if (!conectadoAlServidor()) return 'Sin conexión';
     if (c.conexion !== 'en_linea') return c.conexion ? 'Vigilancia caída' : 'Buscando…';
     const s = sirenaCamara(c);
-    if (s === 'alarma') return '¡Sirena sonando!';
+    if (s === 'alarma') return casa().ajustes.sirena_prueba ? 'Habría sonado: estás probando sin sonar' : '¡Sirena sonando!';
     if (alertaDe(c)) return '¡Persona desconocida!';
     if (c.estado && c.estado.senal === false) return 'Sin señal de la cámara';
     // Recién arrancada: hasta que se conecta el detector de personas de la cámara, no vigila (pedido del usuario, 2026-12-07)
@@ -1185,7 +1196,8 @@
       return c.estado && c.estado.reanuda ? 'En pausa: ya no hay nadie a la vista'
         : `En pausa: ${quien ? esc(quien) : 'familia'} a la vista`;
     }
-    return 'Vigilando' + (c.estado && c.estado.noche ? ' · de noche' : '');
+    return 'Vigilando' + (c.estado && c.estado.noche ? ' · de noche' : '')
+      + (casa().ajustes.sirena && casa().ajustes.sirena_prueba ? ' · sin sirena (probando)' : '');
   }
 
   function textoFamilia() {
@@ -1279,7 +1291,8 @@
         const a = jsonDe(datos);
         if (a) cam.ajustes = { familiares: !!a.familiares, gracia_s: GRACIAS.includes(a.gracia_s) ? a.gracia_s : 10,
                                pausa_s: PAUSAS.includes(a.pausa_s) ? a.pausa_s : 30, sirena_s: DURACIONES.includes(a.sirena_s) ? a.sirena_s : 120,
-                               sirena: a.sirena !== false, saludo: a.saludo !== false, zona: zonaValida(a.zona) };
+                               sirena: a.sirena !== false, saludo: a.saludo !== false, sirena_prueba: a.sirena_prueba === true,
+                               zona: zonaValida(a.zona) };
         break;
       }
       case 'registro': recibirRegistro(jsonDe(datos)); return;
@@ -1491,8 +1504,9 @@
     } else if (sir === 'alarma') {
       clase = 'alarma';
       centro = 'volumen';
-      titulo = '¡Sirena sonando!';
-      texto = 'No reconoció a nadie de la familia.';
+      titulo = casa().ajustes.sirena_prueba ? 'Habría sonado' : '¡Sirena sonando!';
+      texto = casa().ajustes.sirena_prueba ? 'No reconoció a nadie de la familia. Estás probando: la sirena no suena.'
+        : 'No reconoció a nadie de la familia.';
     } else if (alertaDe(cam)) {
       clase = 'alarma';
       centro = 'escudoAlerta';
@@ -1532,7 +1546,9 @@
       clase = 'vigilando';
       titulo = 'Vigilando';
       texto = sir && sir !== 'apagada' && casa().ajustes.sirena
-        ? `Si ve a alguien, pita y espera ${graciaSirena()} s a reconocer una cara de la familia.`
+        ? (casa().ajustes.sirena_prueba
+          ? `Si ve a alguien, pita y espera ${graciaSirena()} s a reconocer una cara. Estás probando: la sirena no suena.`
+          : `Si ve a alguien, pita y espera ${graciaSirena()} s a reconocer una cara de la familia.`)
         : 'Te avisa si ve a alguien que no es de la familia.';
     }
     // Pastilla: de noche, que está en visión nocturna; si no, cuándo vio a alguien por última vez
@@ -2260,7 +2276,8 @@
   function botonApagarSirena() {
     if (!sirenaSonando()) return '';
     const cuales = camaras().filter((c) => sirenaCamara(c) === 'alarma');
-    const texto = variasCamaras() ? `La sirena de «${esc(cuales.map(nombreCamara).join('» y «'))}» está sonando.` : 'La sirena de la cámara está sonando.';
+    const texto = casa().ajustes.sirena_prueba ? 'Estás probando sin sonar: la sirena habría sonado, pero no suena.'
+      : variasCamaras() ? `La sirena de «${esc(cuales.map(nombreCamara).join('» y «'))}» está sonando.` : 'La sirena de la cámara está sonando.';
     return `<div class="acciones">${boton({ accion: 'apagar-sirena', texto: 'Apagar sirena', tipo: 'peligro', ic: 'volumenX', deshabilitado: !cuales.some(enLinea) })}
       <p class="ayuda">${texto}</p></div>`;
   }
@@ -3178,7 +3195,9 @@
     if (tapo === 'contraseña incorrecta') return 'La PC no pudo entrar a la Tapo: revisa la contraseña de la app Tapo en Menu.bat → Configurar cámaras.';
     if (tapo.startsWith('bloqueada')) return 'La Tapo bloqueó el acceso un rato por intentos fallidos. La PC vuelve a intentar sola.';
     if (tapo !== 'conectada') return 'Conectando con la Tapo…';
-    if (sirenaSonando()) return '¡Está sonando! Se calla si reconoce a alguien de la familia o con «Apagar sirena».';
+    if (sirenaSonando()) return cam.ajustes.sirena_prueba ? 'Habría sonado, pero estás probando sin sonar.'
+      : '¡Está sonando! Se calla si reconoce a alguien de la familia o con «Apagar sirena».';
+    if (cam.ajustes.sirena_prueba) return 'Pita 1 s al ver a alguien. Mientras pruebas, no suena como alarma.';
     if (sirenaCamara() === 'familia') return 'En pausa: hay alguien de la familia a la vista.';
     return `Pita 1 s al ver a alguien. Si en ${graciaSirena()} s no reconoce una cara de la familia, suena como alarma.`;
   }
@@ -3212,6 +3231,13 @@
             <span class="fila-texto"><span class="fila-titulo">Sirena de la cámara</span><span class="fila-sub">${textoSirena()}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swSirenaCamara"${cam.ajustes.sirena ? ' checked' : ''}${deshabilitado}>
           </label>
+          ${cam.ajustes.sirena ? `<label class="fila" for="swSinSonar">
+            <span class="fila-icono">${icono('volumenX')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Probar sin sonar</span><span class="fila-sub">${cam.ajustes.sirena_prueba
+              ? 'Activado: pita y te avisa igual, pero la sirena no suena. Apágalo cuando termines.'
+              : 'Para probar de noche sin despertar a nadie: todo funciona igual, pero la sirena no suena.'}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swSinSonar"${cam.ajustes.sirena_prueba ? ' checked' : ''}${deshabilitado}>
+          </label>` : ''}
           <label class="fila" for="swSaludoCamara">
             <span class="fila-icono">${icono('casa')}</span>
             <span class="fila-texto"><span class="fila-titulo">Saludo al reconocer</span><span class="fila-sub">${cam.ajustes.saludo ? 'La bocina dice «Te he reconocido. Bienvenido.»' : 'Apagado: la cámara reconoce en silencio.'}</span></span>
@@ -3344,6 +3370,7 @@
       { ic: 'reloj', texto: () => (casa().ajustes.sirena_s
         ? `Si nadie la apaga, se calla sola a los <strong>${casa().ajustes.sirena_s / 60} minutos</strong>. Puedes cambiarlo en <strong>Ajustes</strong>.`
         : 'Si nadie la apaga, <strong>sigue sonando</strong>. Puedes cambiarlo en <strong>Ajustes</strong>.') },
+      { ic: 'volumenX', texto: 'Para <strong>probar de noche sin despertar a nadie</strong>: en <strong>Ajustes</strong>, activa <strong>«Probar sin sonar»</strong>. Pita y te avisa igual, pero la sirena no suena. <strong>Apágalo</strong> cuando termines.' },
     ] },
     { id: 'vivo', ic: 'camara', titulo: 'Ver tus cámaras', sub: 'Lo que pasa en tu casa, ahora mismo', pasos: [
       { ic: 'camara', texto: () => `En <strong>Inicio</strong>, toca el botón negro <strong>${variasCamaras() ? '«Ver las cámaras en vivo»' : '«Ver en vivo»'}</strong>.` },
@@ -4835,6 +4862,14 @@
       else nota(e.target.name === 'gracia'
         ? `Listo: después del pitido espera ${textoTiempo(s)} a reconocerte.`
         : `Listo: después de reconocerte, vuelve a vigilar tras ${textoTiempo(s)} sin nadie.`);
+      render();
+      return;
+    }
+
+    if (e.target.id === 'swSinSonar') {
+      cam.ajustes.sirena_prueba = e.target.checked;
+      if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
+      else nota(e.target.checked ? 'Listo: la sirena no va a sonar. Pita y te avisa igual.' : 'Listo: la sirena vuelve a sonar.');
       render();
       return;
     }
