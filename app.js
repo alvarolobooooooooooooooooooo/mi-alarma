@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '98'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '99'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -133,6 +133,7 @@
       instantaneaUrl: null,
       instantaneaPedida: 0,
       historial: [],
+      videos: [],          // [{id, t, s, n, partes}] videos de la alarma que esperan en la PC (grabacion.py)
       familia: null,       // [{id, nombre, color, nocturna, otras}] o null si todavía no llegó
       vapid: null,         // clave pública de los avisos push de la cámara
       clave: null,         // clave pública para cifrar el escaneo de caras
@@ -377,10 +378,12 @@
       c.on('message', (tema, datos) => {
         if (gen !== generacion || c !== cliente || !tema.startsWith(b)) return;
         const corto = tema.slice(b.length);
-        if (corto.startsWith('camara/')) recibirCamara(corto.slice(7), datos); // las fotos llegan en binario
+        if (corto.startsWith('camara/video/')) trozoVideo(corto.slice(13), datos); // un video de la alarma, en trozos
+        else if (corto.startsWith('camara/')) recibirCamara(corto.slice(7), datos); // las fotos llegan en binario
         else if (corto.startsWith('camaras/')) { // las demás cámaras: camaras/<id>/<tema>
           const partes = corto.split('/');
           if (partes.length === 3) recibirCamara(partes[2], datos, partes[1]);
+          else if (partes.length === 4 && partes[2] === 'video') trozoVideo(partes[3], datos);
         }
         else if (corto === 'contactos') recibirContactos(datos.toString());
       });
@@ -503,6 +506,7 @@
       case 'manipulada': return { titulo: 'Taparon o movieron la cámara', icono: 'escudoAlerta', tono: 'peligro' };
       // Pitó por el sensor de la cámara y la IA no vio a nadie: ya no pasa (desde el 2026-12-08 suena la sirena igual,
       // decisión del usuario); queda para los eventos de antes
+      case 'video': return infoVideo(ev);
       case 'descartado': return { titulo: 'Pitó, pero no era una persona', sub: 'BloK revisó y no vio a nadie: no sonó la sirena', icono: 'volumen', tono: '' };
       default: return { titulo: ev.e, icono: 'camara', tono: '' };
     }
@@ -512,11 +516,13 @@
     const info = infoEventoCamara(ev);
     const hora = !ev.t ? 'Hora desconocida' : conDia ? cuando(ev.t) : fmtHora.format(ev.t * 1000);
     const sub = [ev.camara, info.sub].filter(Boolean).join(' · ');
-    return `<div class="fila">
+    // El video de la alarma que ya está en este celular: se toca para verlo
+    const abre = ev.e === 'video' && videosLocales.has(ev.v);
+    return `<${abre ? `button type="button" class="fila" data-accion="ver-video" data-video="${esc(ev.v)}"` : 'div class="fila"'}>
       <span class="fila-icono${info.tono ? ' fila-icono--' + info.tono : ''}">${icono(info.icono)}</span>
       <span class="fila-texto"><span class="fila-titulo">${esc(info.titulo)}</span>${sub ? `<span class="fila-sub">${esc(sub)}</span>` : ''}</span>
       <span class="fila-valor fila-valor--suave">${hora}</span>
-    </div>`;
+    </${abre ? 'button' : 'div'}>`;
   }
 
   // Lo que ha visto la cámara, de lo más nuevo a lo más viejo
@@ -1265,6 +1271,13 @@
         cam.instantaneaT = Date.now();
         fotoEnHoja(cam);
         break;
+      case 'videos': { // los videos de la alarma que esperan en la PC: se bajan solos
+        const l = jsonDe(datos);
+        cam.videos = Array.isArray(l) ? l.filter((v) => v && typeof v.id === 'string' && /^[a-z0-9-]{1,60}$/.test(v.id)
+          && Number.isInteger(v.partes) && v.partes > 0) : [];
+        setTimeout(bajarVideos, 0);
+        break;
+      }
       case 'historial': {
         const h = jsonDe(datos);
         cam.historial = Array.isArray(h) ? h.filter((ev) => ev && typeof ev.e === 'string') : [];
@@ -2254,6 +2267,232 @@
       }).join('')}</div>
       <p class="vivo-nota">Se pierden si cierras BloK sin guardarlas. En el iPhone: Guardar → «Guardar video» (queda en Fotos).</p>
     </section>`;
+  }
+
+  /* ---------- Videos de la alarma (grabacion.py en la PC) ----------
+     Cuando suena la sirena, la PC graba el video ligero de esa cámara desde unos segundos antes del pitido (lo que lo
+     activó) hasta que ya no se mueve nada. Si la cámara reconoce a alguien de la familia, lo borra sin mandarlo
+     (pedido del usuario, 2026-12-10). Ningún video queda en la PC ni en el servidor: la PC lo tiene cifrado en su
+     memoria (la clave sale de la contraseña de la casa, como los perfiles) y lo anuncia en «videos»; la app lo pide
+     ('video:{id}'), lo recibe en trozos por <cámara>/video/<id>, lo descifra y lo guarda en este celular (IndexedDB:
+     los datos en «meta», el video en «mp4»). Ya guardado, 'video-ok:{id, tel}': la PC lo borra de su memoria cuando lo
+     tienen todos los teléfonos con avisos (o a las 24 h). Se ve en el Historial. */
+  const VIDEO_ESPERA_MS = 30000;   // sin trozos nuevos en este tiempo: se vuelve a intentar en un minuto
+  const videosLocales = new Map(); // id → {id, cam, casa, t, s, bytes}: los que ya están en este celular (sin el video)
+  const videosBajando = new Map(); // id → {id, cam, t, s, tema, partes, total, llegaron, timer}
+  const videosFallidos = new Map(); // id → cuándo falló
+  let videosCargados = false;
+  let videosDb = null;
+  let videoAbierto = null;         // {id, blob, url} el que se está viendo
+
+  function baseVideos() {
+    if (!videosDb) {
+      videosDb = new Promise((ok, mal) => {
+        const r = indexedDB.open('blok-videos', 1);
+        r.onupgradeneeded = () => {
+          r.result.createObjectStore('meta', { keyPath: 'id' });
+          r.result.createObjectStore('mp4');
+        };
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => mal(r.error);
+      });
+      videosDb.catch(() => { videosDb = null; });
+    }
+    return videosDb;
+  }
+
+  const hechoIdb = (r) => new Promise((ok, mal) => { r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error); });
+  const finIdb = (tx) => new Promise((ok, mal) => { tx.oncomplete = ok; tx.onerror = () => mal(tx.error); tx.onabort = () => mal(tx.error); });
+
+  async function cargarVideosLocales() {
+    try {
+      const db = await baseVideos();
+      const todos = await hechoIdb(db.transaction('meta').objectStore('meta').getAll());
+      todos.forEach((m) => videosLocales.set(m.id, m));
+    } catch (e) { /* sin IndexedDB (modo privado): los videos no se pueden guardar en este celular */ }
+    videosCargados = true;
+    render();
+    bajarVideos();
+  }
+
+  async function guardarVideoLocal(meta, mp4) {
+    const db = await baseVideos();
+    const tx = db.transaction(['meta', 'mp4'], 'readwrite');
+    tx.objectStore('mp4').put(mp4, meta.id);
+    tx.objectStore('meta').put(meta);
+    await finIdb(tx);
+    // Que el teléfono no lo borre solo cuando le falta espacio (si lo permite)
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  }
+
+  async function leerVideoLocal(id) {
+    const db = await baseVideos();
+    return hechoIdb(db.transaction('mp4').objectStore('mp4').get(id));
+  }
+
+  async function borrarVideoLocal(id) {
+    const db = await baseVideos();
+    const tx = db.transaction(['meta', 'mp4'], 'readwrite');
+    tx.objectStore('mp4').delete(id);
+    tx.objectStore('meta').delete(id);
+    await finIdb(tx);
+  }
+
+  const videosBorrados = () => (Array.isArray(prefs.videosBorrados) ? prefs.videosBorrados : []);
+  const largoVideo = (s) => { const n = Math.max(0, Math.round(s || 0)); return n < 60 ? `${n} s` : `${Math.floor(n / 60)} min ${String(n % 60).padStart(2, '0')} s`; };
+  const videoEnLaPc = (id) => camaras().some((c) => (c.videos || []).some((v) => v.id === id));
+
+  // De a uno (cuida los datos del celular): el primero que falte de cualquier cámara
+  function bajarVideos() {
+    if (!videosCargados || !cliente || !cliente.connected || videosBajando.size) return;
+    const borrados = videosBorrados();
+    for (const c of camaras()) {
+      for (const v of c.videos || []) {
+        if (videosLocales.has(v.id) || borrados.includes(v.id) || Date.now() - (videosFallidos.get(v.id) || 0) < 60000) continue;
+        pedirVideo(c, v);
+        return;
+      }
+    }
+  }
+
+  function pedirVideo(c, v) {
+    const tema = temaDe(c) + 'video/' + v.id;
+    const b = { id: v.id, cam: c.id, t: v.t, s: v.s, tema, partes: [], total: v.partes, llegaron: 0, timer: 0 };
+    videosBajando.set(v.id, b);
+    const cli = cliente;
+    cli.subscribe(tema, { qos: 1 }, (err) => {
+      if (err) falloVideo(v.id);
+      else cli.publish(temaDe(c) + 'cmd', 'video:' + JSON.stringify({ id: v.id }), { qos: 1 });
+    });
+    esperarTrozo(b);
+    render();
+  }
+
+  function esperarTrozo(b) {
+    clearTimeout(b.timer);
+    b.timer = setTimeout(() => falloVideo(b.id), VIDEO_ESPERA_MS);
+  }
+
+  function falloVideo(id) {
+    const b = videosBajando.get(id);
+    if (!b) return;
+    clearTimeout(b.timer);
+    try { if (cliente) cliente.unsubscribe(b.tema); } catch (e) { /* ya no estaba */ }
+    videosBajando.delete(id);
+    videosFallidos.set(id, Date.now());
+    render();
+    setTimeout(bajarVideos, 61000);
+  }
+
+  // Un trozo: «BKV1» + n.º (u32) + total (u32) + datos
+  function trozoVideo(id, datos) {
+    const b = videosBajando.get(id);
+    if (!b || !datos || datos.length < 12) return;
+    const u8 = new Uint8Array(datos.buffer, datos.byteOffset, datos.byteLength);
+    if (u8[0] !== 66 || u8[1] !== 75 || u8[2] !== 86 || u8[3] !== 49) return;
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const k = dv.getUint32(4);
+    const total = dv.getUint32(8);
+    if (!total || k >= total) return;
+    b.total = total;
+    if (!b.partes[k]) {
+      b.partes[k] = u8.slice(12);
+      b.llegaron += 1;
+    }
+    esperarTrozo(b);
+    if (b.llegaron === b.total) terminarVideo(b);
+  }
+
+  async function claveVideos() {
+    const tx = new TextEncoder();
+    const material = await crypto.subtle.importKey('raw', tx.encode('blok:' + (prefs.clave || '')), 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      { name: 'HKDF', hash: 'SHA-256', salt: tx.encode('blok-videos:' + prefs.codigo), info: tx.encode('v1') },
+      material, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  }
+
+  // Cómo se llama este teléfono para la PC: los primeros 8 bytes del SHA-256 de su suscripción a los avisos (la PC
+  // borra el video cuando lo tienen todos los teléfonos con avisos). Sin avisos, '' (no cuenta).
+  async function idTelefono() {
+    try {
+      const ep = prefs.camSuscripcion ? JSON.parse(prefs.camSuscripcion).endpoint : '';
+      if (!ep) return '';
+      const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ep)));
+      return Array.from(h.slice(0, 8), (x) => x.toString(16).padStart(2, '0')).join('');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  async function terminarVideo(b) {
+    clearTimeout(b.timer);
+    try { if (cliente) cliente.unsubscribe(b.tema); } catch (e) { /* nada */ }
+    try {
+      const todo = new Uint8Array(b.partes.reduce((n, p) => n + p.length, 0));
+      let o = 0;
+      b.partes.forEach((p) => { todo.set(p, o); o += p.length; });
+      const mp4 = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: todo.slice(0, 12), additionalData: new TextEncoder().encode(b.id) },
+        await claveVideos(), todo.slice(12));
+      const meta = { id: b.id, cam: b.cam, casa: prefs.codigo, t: b.t, s: b.s, bytes: mp4.byteLength };
+      await guardarVideoLocal(meta, mp4);
+      videosLocales.set(b.id, meta);
+      videosBajando.delete(b.id);
+      const c = camDe(b.cam);
+      if (c && cliente && cliente.connected) {
+        cliente.publish(temaDe(c) + 'cmd', 'video-ok:' + JSON.stringify({ id: b.id, tel: await idTelefono() }), { qos: 1 });
+      }
+    } catch (e) {
+      videosBajando.delete(b.id);
+      videosFallidos.set(b.id, Date.now());
+      setTimeout(bajarVideos, 61000);
+    }
+    render();
+    setTimeout(bajarVideos, 0);
+  }
+
+  function infoVideo(ev) {
+    const estado = videosLocales.has(ev.v) ? 'Toca para verlo'
+      : videosBajando.has(ev.v) ? 'Llegando a este celular…'
+        : videosBorrados().includes(ev.v) ? 'Lo borraste de este celular'
+          : videoEnLaPc(ev.v) ? 'Llega solo cuando BloK tenga internet'
+            : 'No llegó a este celular';
+    return { titulo: 'Video de la alarma', sub: `${largoVideo(ev.s)} · ${estado}`, icono: 'camara', tono: 'peligro' };
+  }
+
+  async function abrirVideo(id) {
+    const meta = videosLocales.get(id);
+    if (!meta) return;
+    let datos = null;
+    try { datos = await leerVideoLocal(id); } catch (e) { /* abajo */ }
+    if (!datos) {
+      nota('No se pudo abrir el video.', 'error');
+      return;
+    }
+    if (videoAbierto) URL.revokeObjectURL(videoAbierto.url);
+    const blob = new Blob([datos], { type: 'video/mp4' });
+    videoAbierto = { id, blob, url: URL.createObjectURL(blob) };
+    const c = camaras().find((x) => x.id === meta.cam);
+    const donde = variasCamaras() && c ? nombreCamara(c) + ' · ' : '';
+    abrirHoja('Video de la alarma', `<div class="formulario">
+      <video class="camara-foto" src="${videoAbierto.url}" controls playsinline preload="metadata"></video>
+      <p class="hoja-texto">${esc(donde + cuando(meta.t) + ' · ' + largoVideo(meta.s))}. Está solo en este celular: la PC y el servidor no lo guardan.</p>
+      <div class="formulario-botones">
+        ${boton({ accion: 'guardar-video', texto: 'Guardar en la galería', tipo: 'fuerte', ic: 'descargar' })}
+        <button type="button" class="boton boton--suave" data-accion="borrar-video">${icono('basura', 'ic--20')}<span>Borrar de este celular</span></button>
+      </div>
+    </div>`);
+  }
+
+  function hojaBorrarVideo() {
+    if (!videoAbierto) return;
+    abrirHoja('¿Borrar este video?', `<div class="formulario">
+      <p class="hoja-texto">Se borra de este celular y no se puede recuperar. Si lo guardaste en la galería, ahí sigue.</p>
+      <div class="formulario-botones">
+        <button type="button" class="boton boton--peligro" data-accion="confirmar-borrar-video"><span>Borrar el video</span><span class="boton-circulo">${icono('basura', 'ic--20')}</span></button>
+        <button type="button" class="boton boton--suave" data-accion="ver-video" data-video="${esc(videoAbierto.id)}">No, dejarlo</button>
+      </div>
+    </div>`);
   }
 
   function pedirFoto() {
@@ -3413,6 +3652,12 @@
       { ic: 'casa', texto: 'Ahí sale <strong>quién llegó</strong> y <strong>a qué hora</strong>.' },
       { ic: 'escudoAlerta', texto: 'Lo que sale en <strong>rojo</strong> es importante: un desconocido, o que <strong>taparon o movieron</strong> la cámara.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
+    { id: 'videos', ic: 'camara', titulo: 'El video de la alarma', sub: 'Lo que pasó, en tu celular', pasos: [
+      { ic: 'camara', texto: 'Cuando suena la sirena, la cámara <strong>graba un video</strong>: desde un poco antes del pitido hasta que ya no se mueve nada.' },
+      { ic: 'escanear', texto: 'Si era <strong>alguien de tu familia</strong> y la cámara lo reconoce, el video <strong>se borra</strong> y no le llega a nadie.' },
+      { ic: 'descargar', texto: 'El video <strong>llega solo a tu celular</strong> cuando BloK tiene internet. La PC no lo guarda: solo lo pasa, cifrado.' },
+      { ic: 'historial', texto: 'Para verlo, toca <strong>«Video de la alarma»</strong> en el <strong>Historial</strong>. Ahí lo puedes <strong>guardar en la galería</strong> o borrar.' },
+    ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
   ];
 
   const temaVisible = (t) => !t.si || t.si();
@@ -4280,6 +4525,33 @@
         nota('Grabación borrada.');
         render();
         break;
+      case 'ver-video':
+        abrirVideo(el.dataset.video);
+        break;
+      case 'guardar-video':
+        if (videoAbierto) {
+          const m = videosLocales.get(videoAbierto.id) || {};
+          guardarArchivo(videoAbierto.blob, nombreVideo(camaras().find((x) => x.id === m.cam), (m.t || 0) * 1000, 'video/mp4'),
+            'video/mp4', 'Video descargado.');
+        }
+        break;
+      case 'borrar-video':
+        hojaBorrarVideo();
+        break;
+      case 'confirmar-borrar-video':
+        if (videoAbierto) {
+          const id = videoAbierto.id;
+          borrarVideoLocal(id).catch(() => {});
+          videosLocales.delete(id);
+          prefs.videosBorrados = [id].concat(videosBorrados()).slice(0, 200); // que no se vuelva a bajar
+          guardarPrefs();
+          URL.revokeObjectURL(videoAbierto.url);
+          videoAbierto = null;
+          cerrarHoja();
+          nota('Video borrado de este celular.');
+          render();
+        }
+        break;
       case 'guardar-foto-alerta': {
         const c = camAlerta();
         guardarFoto(c.fotoBlob, nombreFoto('alerta', c.alerta && c.alerta.t));
@@ -4962,6 +5234,7 @@
     });
   }, 500);
 
+  cargarVideosLocales(); // los videos de la alarma que ya están en este celular
   const origenSeguro = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if ('serviceWorker' in navigator && origenSeguro) {
     // Si se instala una versión nueva con la app abierta, se recarga una vez para usarla ya (si no, hacía falta
