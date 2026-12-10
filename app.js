@@ -12,13 +12,13 @@
 'use strict';
 
 (function () {
-  const VERSION = '99'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '100'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
   const SERVIDOR_PUBLICO = 'wss://broker.hivemq.com:8884/mqtt'; // el de las primeras pruebas, sin contraseña
   const CLAVE_PREFS = 'mi-alarma:prefs';
-  const VISTAS = ['inicio', 'historial', 'ajustes'];
+  const VISTAS = ['inicio', 'historial', 'videos', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
   const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'muestras', 'perfil', 'dispositivo', 'zona', 'envivo', 'ayuda', 'ayudaTema'];
 
@@ -69,6 +69,7 @@
     detener: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
     play: '<path d="M7 5.2a1.5 1.5 0 0 1 2.26-1.3l10.5 6.3a2 2 0 0 1 0 3.43L9.26 19.9A1.5 1.5 0 0 1 7 18.6z" fill="currentColor" stroke="none"/>',
     videoApagado: '<path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.06A.5.5 0 0 1 22 7.87v8.2"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/>',
+    pelicula: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>',
     salir: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
     ayuda: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
   };
@@ -2469,6 +2470,11 @@
       nota('No se pudo abrir el video.', 'error');
       return;
     }
+    if (!meta.visto) { // ya no es «nuevo»: se quita de la cuenta de la pestaña Videos
+      meta.visto = true;
+      baseVideos().then((db) => db.transaction('meta', 'readwrite').objectStore('meta').put(meta)).catch(() => {});
+      render();
+    }
     if (videoAbierto) URL.revokeObjectURL(videoAbierto.url);
     const blob = new Blob([datos], { type: 'video/mp4' });
     videoAbierto = { id, blob, url: URL.createObjectURL(blob) };
@@ -2482,6 +2488,58 @@
         <button type="button" class="boton boton--suave" data-accion="borrar-video">${icono('basura', 'ic--20')}<span>Borrar de este celular</span></button>
       </div>
     </div>`);
+  }
+
+  // Los de esta casa (un teléfono puede estar en varias), del más nuevo al más viejo
+  const videosDeLaCasa = () => [...videosLocales.values()].filter((m) => !m.casa || m.casa === prefs.codigo).sort((a, b) => (b.t || 0) - (a.t || 0));
+  const megas = (n) => `${Math.max(0.1, (n || 0) / 1e6).toFixed(1)} MB`;
+
+  /* Pestaña «Videos» (pedido del usuario, 2026-12-10: «una carpeta dentro de la app para que ahí queden
+     automáticamente, y que él decida si lo pasa a galería o lo borra; en el menú la opción de galería»). Los videos
+     de la alarma que ya están en este celular, por día; arriba, los que todavía vienen en camino. No depende del
+     Historial: ese solo guarda los últimos 30 eventos de cada cámara y un video viejo quedaría sin acceso. */
+  function vistaVideos() {
+    const cabeza = titular('Videos', 'Los videos de la alarma. Están solo en este celular.');
+    const borrados = videosBorrados();
+    const enCamino = camaras().flatMap((c) => (c.videos || []).filter((v) => !videosLocales.has(v.id) && !borrados.includes(v.id))
+      .map((v) => ({ v, c })));
+    const locales = videosDeLaCasa();
+    if (!locales.length && !enCamino.length) {
+      return cabeza + vacio('pelicula', 'Todavía no hay videos',
+        'Cuando suene la sirena, el video de lo que pasó llega aquí solo. Se guarda solo en este celular.');
+    }
+    const partes = [cabeza];
+    if (enCamino.length) {
+      partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">En camino</h2>
+        <div class="lista">${enCamino.map(({ v, c }) => `<div class="fila">
+          <span class="fila-icono">${icono('descargar')}</span>
+          <span class="fila-texto"><span class="fila-titulo">${esc(variasCamaras() ? nombreCamara(c) : 'Video de la alarma')}</span><span class="fila-sub">${esc(largoVideo(v.s))} · ${videosBajando.has(v.id) ? 'Llegando a este celular…' : 'Llega solo en un momento'}</span></span>
+          <span class="fila-valor fila-valor--suave">${v.t ? fmtHora.format(v.t * 1000) : ''}</span>
+        </div>`).join('')}</div>
+      </section>`);
+    }
+    const grupos = [];
+    locales.forEach((m) => {
+      const dia = m.t ? etiquetaDia(m.t * 1000) : 'Sin fecha';
+      if (!grupos.length || grupos[grupos.length - 1].dia !== dia) grupos.push({ dia, videos: [] });
+      grupos[grupos.length - 1].videos.push(m);
+    });
+    grupos.forEach((g) => partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">${esc(g.dia)}</h2>
+        <div class="lista">${g.videos.map((m) => {
+          const c = camaras().find((x) => x.id === m.cam);
+          return `<button type="button" class="fila" data-accion="ver-video" data-video="${esc(m.id)}">
+            <span class="fila-icono fila-icono--peligro">${icono('pelicula')}</span>
+            <span class="fila-texto"><span class="fila-titulo">${esc(variasCamaras() && c ? nombreCamara(c) : 'Video de la alarma')}${m.visto ? '' : ' · Nuevo'}</span><span class="fila-sub">${esc(largoVideo(m.s))} · ${megas(m.bytes)}</span></span>
+            <span class="fila-valor fila-valor--suave">${m.t ? fmtHora.format(m.t * 1000) : ''}</span>
+          </button>`;
+        }).join('')}</div>
+      </section>`));
+    if (locales.length) {
+      partes.push(`<p class="pie">Ocupan ${megas(locales.reduce((n, m) => n + (m.bytes || 0), 0))} de este celular. Toca uno para verlo, guardarlo en la galería o borrarlo.</p>`);
+    }
+    return partes.join('');
   }
 
   function hojaBorrarVideo() {
@@ -3652,12 +3710,13 @@
       { ic: 'casa', texto: 'Ahí sale <strong>quién llegó</strong> y <strong>a qué hora</strong>.' },
       { ic: 'escudoAlerta', texto: 'Lo que sale en <strong>rojo</strong> es importante: un desconocido, o que <strong>taparon o movieron</strong> la cámara.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
-    { id: 'videos', ic: 'camara', titulo: 'El video de la alarma', sub: 'Lo que pasó, en tu celular', pasos: [
+    { id: 'videos', ic: 'pelicula', titulo: 'El video de la alarma', sub: 'Lo que pasó, en tu celular', pasos: [
       { ic: 'camara', texto: 'Cuando suena la sirena, la cámara <strong>graba un video</strong>: desde un poco antes del pitido hasta que ya no se mueve nada.' },
       { ic: 'escanear', texto: 'Si era <strong>alguien de tu familia</strong> y la cámara lo reconoce, el video <strong>se borra</strong> y no le llega a nadie.' },
       { ic: 'descargar', texto: 'El video <strong>llega solo a tu celular</strong> cuando BloK tiene internet. La PC no lo guarda: solo lo pasa, cifrado.' },
-      { ic: 'historial', texto: 'Para verlo, toca <strong>«Video de la alarma»</strong> en el <strong>Historial</strong>. Ahí lo puedes <strong>guardar en la galería</strong> o borrar.' },
-    ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
+      { ic: 'pelicula', texto: 'Se guarda <strong>solo</strong> en <strong>Videos</strong>, abajo en la pantalla. El número rojo dice cuántos <strong>no has visto</strong>.' },
+      { ic: 'descargar', texto: 'Toca un video para verlo. Ahí decides: <strong>«Guardar en la galería»</strong> lo pasa a las fotos de tu celular, y <strong>«Borrar de este celular»</strong> lo quita.' },
+    ], probar: { texto: 'Ver los videos', href: '#videos', ic: 'pelicula' } },
   ];
 
   const temaVisible = (t) => !t.si || t.si();
@@ -4202,6 +4261,12 @@
     if (mirando !== camaraMirada) { camaraMirada = mirando; miradaDesde = Date.now(); }
     document.title = alertaActiva() ? '¡Desconocido! · BloK' : 'BloK';
     $('#insigniaInicio').hidden = !alertaActiva();
+    const insigniaVideos = $('#insigniaVideos'); // (una página vieja guardada sin la pestaña: no se rompe)
+    if (insigniaVideos) {
+      const nuevos = videosDeLaCasa().filter((m) => !m.visto).length; // videos de la alarma sin abrir
+      insigniaVideos.hidden = !nuevos;
+      insigniaVideos.querySelector('[data-n]').textContent = nuevos > 9 ? '9+' : String(nuevos);
+    }
     // La zona se marca desde Ajustes (apartado de la cámara): esa pestaña queda encendida
     const pestana = st.vista === 'zona' ? 'ajustes' : HIJAS.includes(st.vista) ? 'inicio' : st.vista;
     document.querySelectorAll('.pestana').forEach((p) => {
@@ -4212,6 +4277,7 @@
 
     const html =
       st.vista === 'historial' ? vistaHistorial() :
+      st.vista === 'videos' ? vistaVideos() :
       st.vista === 'ajustes' ? vistaAjustes() :
       st.vista === 'camara' ? vistaCamara() :
       st.vista === 'alerta' ? vistaAlerta() :
