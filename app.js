@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '102'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '103'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -92,7 +92,7 @@
     { nombre: 'Casa', modo: 'demo', codigo: '', clave: '', servidor: SERVIDOR_POR_DEFECTO, letraGrande: false,
       // Teléfonos de emergencia: se comparten con la familia por el servidor (tema «contactos») y quedan aquí también
       contactos: { casetaNombre: 'Caseta de seguridad', caseta: '', emergencias: '911' },
-      avisosCamara: false },
+      avisosCamara: false, videosHd: false },
     leerPrefs()
   );
   // BloK ya no tiene alarma (2026-12-03): lo que quedó de ella en este teléfono se olvida (la suscripción de sus
@@ -2056,6 +2056,18 @@
     const trozos = [];
     const c = camDe(id);
     const desde = Date.now();
+    // Con 1080p elegido, la PC graba además el video completo de la cámara (grabacion_hd.py) y llega a «Videos» solo
+    // a este celular. Lo de aquí sigue igual, por si algo falla. «sigue» cada 10 s: si se sale de la app, la PC para
+    let conHd = false;
+    if (c && prefs.videosHd && prefs.avisosCamara && hayVideoHd() && miTel && cliente && cliente.connected) {
+      const sesion = Math.random().toString(36).slice(2, 12);
+      const mandar = (accion) => {
+        if (cliente && cliente.connected) cliente.publish(temaDe(c) + 'cmd', 'grabar:' + JSON.stringify({ sesion, accion, tel: miTel }), { qos: 1 });
+      };
+      mandar('empezar');
+      vivo.recHd = { mandar, reloj: setInterval(() => mandar('sigue'), 10000) };
+      conHd = true;
+    }
     rec.ondataavailable = (e) => { if (e.data && e.data.size) trozos.push(e.data); };
     let fallo = '';
     rec.onerror = (e) => { fallo = (e && e.error && e.error.name) || 'error'; };
@@ -2067,7 +2079,7 @@
       const ms = Date.now() - desde;
       if (blob.size) {
         vivo.grabaciones.unshift({ blob, tipo: t, ms, t: desde, cam: c ? c.id : '', nombre: nombreVideo(c, desde, t) });
-        nota('Grabación lista: guárdala en el celular.');
+        nota(conHd ? 'Grabación lista: guárdala en el celular. La de 1080p llega a «Videos» en un momento.' : 'Grabación lista: guárdala en el celular.');
       } else {
         nota(`La grabación quedó vacía${fallo ? ` (${fallo})` : ''}. Inténtalo otra vez.`, 'error');
       }
@@ -2089,6 +2101,11 @@
     const rec = vivo.rec;
     if (!rec) return;
     vivo.rec = null;
+    if (vivo.recHd) {
+      clearInterval(vivo.recHd.reloj);
+      vivo.recHd.mandar('parar');
+      vivo.recHd = null;
+    }
     clearInterval(vivo.recReloj);
     clearTimeout(vivo.recFin);
     try { if (rec.state !== 'inactive') rec.stop(); } catch (e) { /* nada */ }
@@ -2277,11 +2294,33 @@
      memoria (la clave sale de la contraseña de la casa, como los perfiles) y lo anuncia en «videos»; la app lo pide
      ('video:{id}'), lo recibe en trozos por <cámara>/video/<id>, lo descifra y lo guarda en este celular (IndexedDB:
      los datos en «meta», el video en «mp4»). Ya guardado, 'video-ok:{id, tel}': la PC lo borra de su memoria cuando lo
-     tienen todos los teléfonos con avisos (o a las 24 h). Se ve en el Historial. */
+     tienen todos los teléfonos con avisos (o a las 24 h). Se ve en el Historial.
+     Si la PC anuncia un hub (v.hub, Oracle: hub/videos.py en la PC), se baja de ahí: este celular inventa un pase, se lo
+     manda a la PC ('video:{id, pase}') y lo baja de v.hub/v/<pase> por HTTPS; el hub lo pasa de la PC sin guardarlo y
+     no puede verlo (va cifrado). Si falla, ese video otra vez por MQTT. Por qué: el plan gratis del servidor MQTT trae
+     1 GB al mes para todas las casas y, pasado eso, se detiene todo BloK (2026-12-10). */
   const VIDEO_ESPERA_MS = 30000;   // sin trozos nuevos en este tiempo: se vuelve a intentar en un minuto
   const videosLocales = new Map(); // id → {id, cam, casa, t, s, bytes}: los que ya están en este celular (sin el video)
   const videosBajando = new Map(); // id → {id, cam, t, s, tema, partes, total, llegaron, timer}
   const videosFallidos = new Map(); // id → cuándo falló
+  const hubFallos = new Map();      // id → cuántas veces falló por el hub (con una, ese video va por MQTT)
+  const HUB_ESPERA_MS = 60000;      // sin datos nuevos del hub (que espera a la PC hasta 45 s): se corta
+  let miTel = '';                   // cómo se llama este teléfono para la PC (idTelefono): los de «Grabar» son solo suyos
+  let miTelDe = null;               // de qué suscripción a los avisos se sacó
+
+  /* Videos en 1080p (grabacion_hd.py en la PC; pedido del usuario, 2026-12-10: «que la familia pueda elegir si recibe
+     640p o 1080p»). Cada teléfono elige en Ajustes (prefs.videosHd, se lo dice a la PC con su suscripción a los avisos).
+     El normal llega siempre y primero (tiene los 5 s de antes del pitido); el de 1080p (v.hd, se llama como el normal +
+     «-hd», v.de) llega después, solo por el hub (pesa ~10 veces más) y va en la misma ventana de la galería. Los de
+     «Grabar» en el video en vivo (v.para) son solo del teléfono que grabó. */
+  const hayVideoHd = () => !!(casa().avisos && casa().avisos.video_hd); // la PC lo ofrece
+  function quiereVideo(v) {
+    if (v.para) return !!miTel && v.para.includes(miTel);
+    if (v.hd) return !!prefs.videosHd && !!v.hub;
+    return true;
+  }
+  const hdDe = (id) => videosLocales.get(id + '-hd') || null;
+  const esParteDe = (m) => !!(m.hd && m.de && videosLocales.has(m.de)); // va en la ventana de su video normal
   let videosCargados = false;
   let videosDb = null;
   let videoAbierto = null;         // {id, blob, url} el que se está viendo
@@ -2353,17 +2392,30 @@
   // De a uno (cuida los datos del celular): el primero que falte de cualquier cámara
   function bajarVideos() {
     if (!videosCargados || !cliente || !cliente.connected || videosBajando.size) return;
+    if (miTelDe !== (prefs.camSuscripcion || '')) { // (una vez por suscripción)
+      const de = prefs.camSuscripcion || '';
+      idTelefono().then((t) => { miTel = t; miTelDe = de; bajarVideos(); });
+      return;
+    }
     const borrados = videosBorrados();
-    for (const c of camaras()) {
-      for (const v of c.videos || []) {
-        if (videosLocales.has(v.id) || borrados.includes(v.id) || Date.now() - (videosFallidos.get(v.id) || 0) < 60000) continue;
-        pedirVideo(c, v);
-        return;
+    for (const hd of [false, true]) { // primero los normales (rápidos, con lo de antes del pitido), después los 1080p
+      for (const c of camaras()) {
+        for (const v of c.videos || []) {
+          if (!!v.hd !== hd || !quiereVideo(v)) continue;
+          if (videosLocales.has(v.id) || borrados.includes(v.id) || Date.now() - (videosFallidos.get(v.id) || 0) < 60000) continue;
+          pedirVideo(c, v);
+          return;
+        }
       }
     }
   }
 
   function pedirVideo(c, v) {
+    if (v.hub && (v.hd || !hubFallos.get(v.id))) {
+      pedirPorHub(c, v);
+      return;
+    }
+    if (v.hd) return; // el de 1080p nunca por MQTT
     const tema = temaDe(c) + 'video/' + v.id;
     const b = { id: v.id, cam: c.id, t: v.t, s: v.s, tema, partes: [], total: v.partes, llegaron: 0, timer: 0 };
     videosBajando.set(v.id, b);
@@ -2374,6 +2426,47 @@
     });
     esperarTrozo(b);
     render();
+  }
+
+  function pedirPorHub(c, v) {
+    const pase = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
+    const ctrl = new AbortController();
+    const b = { id: v.id, cam: c.id, t: v.t, s: v.s, total: v.n, llegaron: 0, hub: true, timer: 0,
+      hd: !!v.hd, de: v.de || '', manual: !!v.manual };
+    const vigilar = () => {
+      clearTimeout(b.timer);
+      b.timer = setTimeout(() => ctrl.abort(), HUB_ESPERA_MS);
+    };
+    videosBajando.set(v.id, b);
+    vigilar();
+    cliente.publish(temaDe(c) + 'cmd', 'video:' + JSON.stringify({ id: v.id, pase }), { qos: 1 });
+    render();
+    (async () => {
+      const r = await fetch(v.hub + '/v/' + pase, { signal: ctrl.signal, cache: 'no-store', credentials: 'omit' });
+      if (!r.ok || !r.body) throw new Error('hub ' + r.status);
+      const todo = new Uint8Array(v.n);
+      const lector = r.body.getReader();
+      for (;;) {
+        const { done, value } = await lector.read();
+        if (done) break;
+        if (b.llegaron + value.length > v.n) throw new Error('más largo de lo anunciado');
+        todo.set(value, b.llegaron);
+        b.llegaron += value.length;
+        vigilar();
+        pintarProgreso(b);
+      }
+      if (b.llegaron !== v.n) throw new Error('incompleto');
+      clearTimeout(b.timer);
+      await guardarVideoCifrado(b, todo);
+    })().catch(() => {
+      clearTimeout(b.timer);
+      if (videosBajando.get(v.id) !== b) return;
+      videosBajando.delete(v.id);
+      if (v.hd) videosFallidos.set(v.id, Date.now()); // el de 1080p: otra vez por el hub en un minuto
+      else hubFallos.set(v.id, (hubFallos.get(v.id) || 0) + 1); // el normal: ahora por MQTT
+      render();
+      setTimeout(bajarVideos, v.hd ? 61000 : 0);
+    });
   }
 
   function esperarTrozo(b) {
@@ -2436,14 +2529,20 @@
   async function terminarVideo(b) {
     clearTimeout(b.timer);
     try { if (cliente) cliente.unsubscribe(b.tema); } catch (e) { /* nada */ }
+    const todo = new Uint8Array(b.partes.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    b.partes.forEach((p) => { todo.set(p, o); o += p.length; });
+    await guardarVideoCifrado(b, todo);
+  }
+
+  // Ya llegó entero (por MQTT o por el hub): se descifra, se guarda en este celular y se le avisa a la PC
+  async function guardarVideoCifrado(b, todo) {
     try {
-      const todo = new Uint8Array(b.partes.reduce((n, p) => n + p.length, 0));
-      let o = 0;
-      b.partes.forEach((p) => { todo.set(p, o); o += p.length; });
       const mp4 = await crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: todo.slice(0, 12), additionalData: new TextEncoder().encode(b.id) },
         await claveVideos(), todo.slice(12));
       const meta = { id: b.id, cam: b.cam, casa: prefs.codigo, t: b.t, s: b.s, bytes: mp4.byteLength };
+      if (b.hd) Object.assign(meta, { hd: true, de: b.de || '', manual: !!b.manual });
       await guardarVideoLocal(meta, mp4);
       videosLocales.set(b.id, meta);
       videosBajando.delete(b.id);
@@ -2467,7 +2566,7 @@
     const barra = document.querySelector(`[data-progreso="${CSS.escape(b.id)}"]`);
     if (barra) barra.style.width = pct + '%';
     const texto = document.querySelector(`[data-progreso-texto="${CSS.escape(b.id)}"]`);
-    if (texto) texto.textContent = `Llegando… ${pct} %`;
+    if (texto) texto.textContent = `${b.hd ? '1080p: llegando' : 'Llegando'}… ${pct} %`;
   }
 
   const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -2575,11 +2674,14 @@
     return { titulo: 'Video de la alarma', sub: `${largoVideo(ev.s)} · ${estado}`, icono: 'camara', tono: 'peligro' };
   }
 
-  async function abrirVideo(id) {
+  async function abrirVideo(id, version) {
     const meta = videosLocales.get(id);
     if (!meta) return;
+    const hd = meta.hd ? null : hdDe(id);           // su 1080p, si ya llegó: se ve ese (el normal, con un toque)
+    const verHd = !!hd && version !== '640';
+    const mostrar = verHd ? hd : meta;
     let datos = null;
-    try { datos = await leerVideoLocal(id); } catch (e) { /* abajo */ }
+    try { datos = await leerVideoLocal(mostrar.id); } catch (e) { /* abajo */ }
     if (!datos) {
       nota('No se pudo abrir el video.', 'error');
       return;
@@ -2591,14 +2693,19 @@
     }
     if (videoAbierto) URL.revokeObjectURL(videoAbierto.url);
     const blob = new Blob([datos], { type: 'video/mp4' });
-    videoAbierto = { id, blob, url: URL.createObjectURL(blob) };
+    videoAbierto = { id, blob, url: URL.createObjectURL(blob), hd: !!(verHd || meta.hd) };
     const c = camaras().find((x) => x.id === meta.cam);
     const donde = variasCamaras() && c ? nombreCamara(c) + ' · ' : '';
     const portada = urlPortada(meta);
+    const selectorVersion = hd ? segmentos('versionVideo', [{ valor: '1080', texto: '1080p' }, { valor: '640', texto: 'Desde antes del pitido' }],
+      verHd ? '1080' : '640', '', 'Qué versión ver') : '';
+    const sobre = hd ? (verHd ? ' En 1080p, más nítido: empieza unos segundos después del pitido.' : ' Normal: empieza 5 segundos antes del pitido.')
+      : meta.manual ? ' La grabaste tú, en 1080p.' : meta.hd ? ' En 1080p.' : '';
     // Empieza solo al abrirlo (sin sonido: el video de la alarma no tiene audio, y así el celular deja que arranque)
-    abrirHoja('Video de la alarma', `<div class="formulario">
+    abrirHoja(meta.manual ? 'Tu grabación' : 'Video de la alarma', `<div class="formulario">
       <video class="camara-foto" src="${videoAbierto.url}"${portada ? ` poster="${portada}"` : ''} controls playsinline autoplay muted preload="auto"></video>
-      <p class="hoja-texto">${esc(donde + cuando(meta.t) + ' · ' + largoVideo(meta.s))}.${meta.galeria ? ' Ya lo guardaste en la galería.' : ''} Está solo en este celular: la PC y el servidor no lo guardan.</p>
+      ${selectorVersion}
+      <p class="hoja-texto">${esc(donde + cuando(meta.t) + ' · ' + largoVideo(mostrar.s))}.${sobre}${meta.galeria ? ' Ya lo guardaste en la galería.' : ''} Está solo en este celular: la PC y el servidor no lo guardan.</p>
       <div class="formulario-botones">
         ${boton({ accion: 'guardar-video', texto: 'Guardar en la galería', tipo: 'fuerte', ic: 'descargar' })}
         <button type="button" class="boton boton--suave" data-accion="borrar-video">${icono('basura', 'ic--20')}<span>Borrar de este celular</span></button>
@@ -2607,7 +2714,8 @@
   }
 
   // Los de esta casa (un teléfono puede estar en varias), del más nuevo al más viejo
-  const videosDeLaCasa = () => [...videosLocales.values()].filter((m) => !m.casa || m.casa === prefs.codigo).sort((a, b) => (b.t || 0) - (a.t || 0));
+  const videosDeLaCasa = () => [...videosLocales.values()].filter((m) => (!m.casa || m.casa === prefs.codigo) && !esParteDe(m))
+    .sort((a, b) => (b.t || 0) - (a.t || 0));
   const megas = (n) => `${Math.max(0.1, (n || 0) / 1e6).toFixed(1)} MB`;
 
   /* Pestaña «Videos» (pedido del usuario, 2026-12-10: «una carpeta dentro de la app para que ahí queden
@@ -2623,13 +2731,17 @@
     const nombre = variasCamaras() && c ? nombreCamara(c) : '';
     const hora = m.t ? fmtHora.format(m.t * 1000) : '';
     const url = urlPortada(m);
-    const dice = ['Ver el video', nombre && `de ${nombre}`, hora && `de las ${hora}`, largoVideo(m.s), m.visto ? '' : 'nuevo',
-      m.galeria ? 'ya lo guardaste' : ''].filter(Boolean).join(', ');
+    const hd = hdDe(m.id);
+    const hdBajando = !hd && videosBajando.get(m.id + '-hd');
+    const enHd = !!(hd || m.hd);
+    const dice = ['Ver el video', m.manual && 'que grabaste', nombre && `de ${nombre}`, hora && `de las ${hora}`, largoVideo(m.s),
+      enHd && 'también en 1080p', m.visto ? '' : 'nuevo', m.galeria ? 'ya lo guardaste' : ''].filter(Boolean).join(', ');
     return `<button type="button" class="video-tarjeta" data-accion="ver-video" data-video="${esc(m.id)}" aria-label="${esc(dice)}">
       <span class="video-ventana${url ? '' : ' video-ventana--sin-portada'}">${url ? `<img class="video-portada" src="${url}" alt="">` : ''}<span class="video-play">${icono('play')}</span></span>
       <span class="video-pie">
-        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}</span>
-        <span class="video-sub">${esc((nombre ? nombre + ' · ' : '') + largoVideo(m.s))}</span>
+        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}${enHd ? '<span class="video-hd">1080p</span>' : ''}</span>
+        <span class="video-sub">${esc((m.manual ? 'Tu grabación · ' : '') + (nombre ? nombre + ' · ' : '') + largoVideo(m.s))}</span>
+        ${hdBajando ? `<span class="video-sub" data-progreso-texto="${esc(m.id + '-hd')}">1080p: llegando… ${hdBajando.total ? Math.round((100 * hdBajando.llegaron) / hdBajando.total) : 0} %</span>` : ''}
         ${m.galeria ? `<span class="video-guardado">${icono('check')}Ya lo guardaste</span>` : ''}
       </span>
     </button>`;
@@ -2643,7 +2755,7 @@
       <span class="video-ventana video-ventana--camino">${escudoCargando()}${b ? `<span class="video-barra"><span class="progreso-barra" data-progreso="${esc(v.id)}" style="width: ${pct}%"></span></span>` : ''}</span>
       <span class="video-pie">
         <span class="video-titulo">${esc(v.t ? fmtHora.format(v.t * 1000) : 'Video')}</span>
-        <span class="video-sub" data-progreso-texto="${esc(v.id)}">${esc((nombre ? nombre + ' · ' : '') + (b ? `Llegando… ${pct} %` : 'Llega en un momento'))}</span>
+        <span class="video-sub" data-progreso-texto="${esc(v.id)}">${esc((nombre ? nombre + ' · ' : '') + (v.hd ? '1080p: ' : '') + (b ? `llegando… ${pct} %` : 'llega en un momento').replace(/^./, (x) => (v.hd || nombre ? x : x.toUpperCase())))}</span>
       </span>
     </div>`;
   }
@@ -2651,7 +2763,9 @@
   function vistaVideos() {
     const cabeza = titular('Videos', 'Los videos de la alarma. Están solo en este celular.');
     const borrados = videosBorrados();
-    const enCamino = camaras().flatMap((c) => (c.videos || []).filter((v) => !videosLocales.has(v.id) && !borrados.includes(v.id))
+    // (un 1080p cuyo normal ya está aquí o también viene en camino va en esa misma ventana)
+    const enCamino = camaras().flatMap((c) => (c.videos || []).filter((v) => !videosLocales.has(v.id) && !borrados.includes(v.id)
+      && quiereVideo(v) && !(v.hd && v.de && (videosLocales.has(v.de) || (c.videos || []).some((x) => x.id === v.de))))
       .map((v) => ({ v, c })));
     const locales = videosDeLaCasa();
     if (!locales.length && !enCamino.length) {
@@ -2677,7 +2791,8 @@
         <div class="videos-grilla">${g.videos.map(ventanaVideo).join('')}</div>
       </section>`));
     if (locales.length) {
-      partes.push(`<p class="pie">Ocupan ${megas(locales.reduce((n, m) => n + (m.bytes || 0), 0))} de este celular. Toca uno para verlo, guardarlo en la galería o borrarlo.</p>`);
+      const todos = [...videosLocales.values()].filter((m) => !m.casa || m.casa === prefs.codigo); // (con los 1080p)
+      partes.push(`<p class="pie">Ocupan ${megas(todos.reduce((n, m) => n + (m.bytes || 0), 0))} de este celular. Toca uno para verlo, guardarlo en la galería o borrarlo.</p>`);
     }
     return partes.join('');
   }
@@ -3570,7 +3685,7 @@
         render();
       }, 20000),
     };
-    cliente.publish(base() + 'camara/cmd', 'aviso-prueba:' + prefs.camSuscripcion, { qos: 1 });
+    cliente.publish(base() + 'camara/cmd', 'aviso-prueba:' + suscripcionParaPc(), { qos: 1 });
     nota('Pedido enviado. Si cierras la app, el aviso te llega en unos segundos.');
     render();
   }
@@ -3584,10 +3699,22 @@
     else nota(`El aviso no se entregó (código ${r.codigo}${r.motivo ? ' · ' + r.motivo : ''}). Apaga y vuelve a encender «Avisos de la cámara».`, 'error');
   }
 
-  // En cada conexión: si la PC lo olvidó (o es otra PC), lo vuelve a anotar
+  // La suscripción a los avisos tal como la anota la PC: con «hd» si este teléfono eligió los videos en 1080p (la PC
+  // graba el 1080p solo si algún teléfono de la casa lo eligió, y lo borra de su memoria cuando lo bajan ellos)
+  function suscripcionParaPc() {
+    try {
+      const s = JSON.parse(prefs.camSuscripcion);
+      if (prefs.videosHd) s.hd = true;
+      return JSON.stringify(s);
+    } catch (e) {
+      return prefs.camSuscripcion;
+    }
+  }
+
+  // En cada conexión (y al cambiar la calidad de los videos): si la PC lo olvidó (o es otra PC), lo vuelve a anotar
   function registrarTelefonoCamara(c) {
     if (prefs.modo !== 'real' || !prefs.avisosCamara || !prefs.camSuscripcion || !c || !c.connected) return;
-    c.publish(base() + 'camara/push/alta', prefs.camSuscripcion, { qos: 1 });
+    c.publish(base() + 'camara/push/alta', suscripcionParaPc(), { qos: 1 });
   }
 
   function publicarAjustesCamara() {
@@ -3694,7 +3821,23 @@
         </div>
         ${prefs.avisosCamara ? boton({ accion: 'aviso-prueba-camara', texto: pruebaAviso ? 'Mandando el aviso de prueba…' : 'Mandarme un aviso de prueba', tipo: 'suave', ic: 'campana', deshabilitado: !camaraEnLinea() || !!pruebaAviso }) : ''}
         <p class="ayuda-lista">${ayuda}</p>
-      </section>${haySirena() ? seccionTiempos(deshabilitado) : ''}`;
+      </section>${haySirena() ? seccionTiempos(deshabilitado) : ''}${seccionVideos()}`;
+  }
+
+  // Calidad de los videos de la alarma en ESTE celular (solo si la PC lo ofrece): ver hayVideoHd
+  function seccionVideos() {
+    if (prefs.modo !== 'real' || !hayVideoHd()) return '';
+    const sinAvisos = !prefs.avisosCamara;
+    return `<section class="grupo">
+        <h2 class="rotulo-seccion">Videos de la alarma</h2>
+        <div class="lista">
+          <div class="fila fila--columna">
+            <span class="fila-texto"><span class="fila-titulo">Calidad en este celular</span><span class="fila-sub">Con 1080p te llega también el mismo video, más nítido. Gasta unas 10 veces más datos: un video de 30 segundos son unos 7 MB.</span></span>
+            ${segmentos('calidadVideos', [{ valor: '640', texto: 'Normal' }, { valor: '1080', texto: '1080p' }], prefs.videosHd && !sinAvisos ? '1080' : '640', sinAvisos ? ' disabled' : '', 'Calidad de los videos')}
+          </div>
+        </div>
+        <p class="ayuda-lista">${sinAvisos ? 'Para elegir 1080p, prende los avisos de la cámara.' : 'El normal siempre llega primero, con lo que pasó antes del pitido. Con 1080p, «Grabar» en el video en vivo también graba en 1080p.'}</p>
+      </section>`;
   }
 
   // Pocas opciones en una fila, como el selector de iOS: la elegida lleva una pastilla que se desliza hasta ella
@@ -3851,11 +3994,14 @@
       { ic: 'escudoAlerta', texto: 'Lo que sale en <strong>rojo</strong> es importante: un desconocido, o que <strong>taparon o movieron</strong> la cámara.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
     { id: 'videos', ic: 'pelicula', titulo: 'El video de la alarma', sub: 'Lo que pasó, en tu celular', pasos: [
-      { ic: 'camara', texto: 'Cuando suena la sirena, la cámara <strong>graba un video</strong>: desde un poco antes del pitido hasta que ya no se mueve nada.' },
+      { ic: 'camara', texto: 'Cuando suena la sirena, la cámara <strong>graba un video</strong>: desde un poco antes del pitido hasta que ya no ve a nadie.' },
       { ic: 'escanear', texto: 'Si era <strong>alguien de tu familia</strong> y la cámara lo reconoce, el video <strong>se borra</strong> y no le llega a nadie.' },
       { ic: 'descargar', texto: 'El video <strong>llega solo a tu celular</strong> cuando BloK tiene internet. La PC no lo guarda: solo lo pasa, cifrado.' },
       { ic: 'pelicula', texto: 'Se guarda <strong>solo</strong> en <strong>Videos</strong>, abajo en la pantalla, como en una galería: cada video con una <strong>foto de lo que pasó</strong>. El número rojo dice cuántos <strong>no has visto</strong>.' },
       { ic: 'play', texto: 'Toca un video y empieza solo. Ahí decides: <strong>«Guardar en la galería»</strong> lo pasa a las fotos de tu celular, y <strong>«Borrar de este celular»</strong> lo quita. Los que ya guardaste dicen <strong>«Ya lo guardaste»</strong>.' },
+      { ic: 'imagen', texto: () => (hayVideoHd()
+        ? 'En <strong>Ajustes</strong>, en «Videos de la alarma», puedes elegir <strong>1080p</strong>: te llega también el mismo video <strong>más nítido</strong>, un momento después. Gasta unas 10 veces más datos. Al verlo, toca <strong>«Desde antes del pitido»</strong> para ver lo que pasó antes.'
+        : 'Los videos ocupan poco: más o menos <strong>1 MB por minuto</strong>. Los que ya no quieras, bórralos y listo.') },
     ], probar: { texto: 'Ver los videos', href: '#videos', ic: 'pelicula' } },
   ];
 
@@ -4738,7 +4884,8 @@
         if (videoAbierto) {
           const id = videoAbierto.id;
           const m = videosLocales.get(id) || {};
-          guardarArchivo(videoAbierto.blob, nombreVideo(camaras().find((x) => x.id === m.cam), (m.t || 0) * 1000, 'video/mp4'),
+          const archivo = nombreVideo(camaras().find((x) => x.id === m.cam), (m.t || 0) * 1000, 'video/mp4');
+          guardarArchivo(videoAbierto.blob, videoAbierto.hd ? archivo.replace(/\.mp4$/, '-1080p.mp4') : archivo,
             'video/mp4', 'Video descargado.', () => marcarGaleria(id));
         }
         break;
@@ -4748,10 +4895,13 @@
       case 'confirmar-borrar-video':
         if (videoAbierto) {
           const id = videoAbierto.id;
-          borrarVideoLocal(id).catch(() => {});
-          videosLocales.delete(id);
-          if (portadas.has(id)) { URL.revokeObjectURL(portadas.get(id)); portadas.delete(id); }
-          prefs.videosBorrados = [id].concat(videosBorrados()).slice(0, 200); // que no se vuelva a bajar
+          const ids = [id, id + '-hd']; // con su 1080p (si llegó, o para que no llegue después)
+          ids.forEach((x) => {
+            if (videosLocales.has(x)) borrarVideoLocal(x).catch(() => {});
+            videosLocales.delete(x);
+            if (portadas.has(x)) { URL.revokeObjectURL(portadas.get(x)); portadas.delete(x); }
+          });
+          prefs.videosBorrados = ids.concat(videosBorrados()).slice(0, 200); // que no se vuelvan a bajar
           guardarPrefs();
           URL.revokeObjectURL(videoAbierto.url);
           videoAbierto = null;
@@ -5321,6 +5471,20 @@
     }
     if (e.target.name === 'pitido') {
       enviarAjusteCamara('pitido', e.target.value);
+      return;
+    }
+
+    if (e.target.name === 'calidadVideos') {
+      prefs.videosHd = e.target.value === '1080';
+      guardarPrefs();
+      registrarTelefonoCamara(cliente); // la PC lo anota (si no hay conexión, al conectarse)
+      nota(prefs.videosHd ? 'Listo: los videos de la alarma también te llegan en 1080p.' : 'Listo: los videos te llegan en calidad normal.');
+      render();
+      setTimeout(bajarVideos, 0);
+      return;
+    }
+    if (e.target.name === 'versionVideo' && videoAbierto) {
+      abrirVideo(videoAbierto.id, e.target.value);
       return;
     }
 

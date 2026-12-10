@@ -771,6 +771,15 @@ button.video-tarjeta:active .video-ventana { transform: scale(.97); }
   font-size: var(--t-14);
   font-weight: 600;
 }
+/* El video también en 1080p (v103): la misma píldora, en el verde de la marca */
+.video-hd {
+  padding: 1px 8px;
+  border-radius: var(--pildora);
+  background: var(--verde-suave);
+  color: var(--verde-texto);
+  font-size: var(--t-14);
+  font-weight: 600;
+}
 .video-sub {
   overflow: hidden;
   font-size: var(--t-14);
