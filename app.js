@@ -12,13 +12,13 @@
 'use strict';
 
 (function () {
-  const VERSION = '100'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '101'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
   const SERVIDOR_PUBLICO = 'wss://broker.hivemq.com:8884/mqtt'; // el de las primeras pruebas, sin contraseña
   const CLAVE_PREFS = 'mi-alarma:prefs';
-  const VISTAS = ['inicio', 'historial', 'videos', 'ajustes'];
+  const VISTAS = ['inicio', 'videos', 'historial', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
   const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'muestras', 'perfil', 'dispositivo', 'zona', 'envivo', 'ayuda', 'ayudaTema'];
 
