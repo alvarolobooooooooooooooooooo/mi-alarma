@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '108'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '109'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -5603,10 +5603,17 @@
       // grande visto), aunque visualViewport diga menos. Solo para abajo: subirla la dejaba a media pantalla
       const origen = raiz.getBoundingClientRect().top;
       const visto = esIPhone ? Math.max(vv.height, maximo) : Math.max(vv.height, alto);
-      const d = Math.round(vv.pageTop + visto + origen - sonda.getBoundingClientRect().bottom);
-      desfaseAbajo = d < 2 ? 0 : d;
-      if (d > 40) anotarDiag('corrida', { d, alto, maximo, vv: [Math.round(vv.offsetTop), Math.round(vv.height), Math.round(vv.pageTop)],
-        origen: Math.round(origen), y: Math.round(y), sonda: Math.round(sonda.getBoundingClientRect().bottom) });
+      const caja = sonda.getBoundingClientRect();
+      const d = Math.round(vv.pageTop + visto + origen - caja.bottom);
+      // Solo se corre si las cosas fijas quedaron CORTAS (lo de v93: la barra a media pantalla). Si tienen su alto
+      // entero y lo que está viejo es visualViewport (después del teclado se queda en ~550 px), el iPhone ya pone la
+      // barra abajo él solo aunque las medidas digan que está más arriba: correrla la sacaba de la pantalla al bajar
+      // con el dedo, tanto como se bajaba (el usuario, 2026-12-11: «a veces desaparece el menú»)
+      const cortas = caja.height > 0 && caja.height < maximo - 4;
+      desfaseAbajo = cortas && d >= 2 ? d : 0;
+      if (d > 40) anotarDiag(cortas ? 'corrida' : 'corrida_sin_mover', { d, alto, maximo, fijas: Math.round(caja.height),
+        vv: [Math.round(vv.offsetTop), Math.round(vv.height), Math.round(vv.pageTop)],
+        origen: Math.round(origen), y: Math.round(y), sonda: Math.round(caja.bottom) });
     } else if (!rebotando) {
       const d = Math.round(vv.offsetTop + vv.height - alto);
       desfaseAbajo = Math.abs(d) < 2 ? 0 : d;
