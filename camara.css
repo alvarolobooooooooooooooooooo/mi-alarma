@@ -60,6 +60,23 @@
   border-radius: var(--c-24);
 }
 
+/* Con varias personas (v108): la imagen trae la cara de cada una, una al lado de la otra. Va a lo ancho, arriba de su
+   texto, y sin el marco de 7/8 (con 2 o 3 caras es más ancha que alta: en el marco quedarían chiquitas) */
+.cara-fila--varias {
+  flex-direction: column;
+  align-items: stretch;
+}
+.cara-fila--varias .cara-fila-foto { flex: none; width: 100%; }
+.cara-fila--varias .cara-fila-texto { text-align: center; }
+.cara-de-cerca--varias {
+  width: 100%;
+  aspect-ratio: auto;
+}
+.cara-grande--varias {
+  max-width: 100%;
+  aspect-ratio: auto;
+}
+
 /* Zona de vigilancia: la foto de la cámara y encima la zona que se va marcando con toques */
 .zona-lienzo {
   position: relative;
