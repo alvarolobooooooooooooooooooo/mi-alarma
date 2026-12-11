@@ -823,8 +823,81 @@ button.video-tarjeta:active .video-ventana { transform: scale(.97); }
   border-radius: var(--pildora);
   background: rgba(255, 255, 255, .16);
 }
+/* Elegir varios (v106, el usuario: «que en video esté la opción de seleccionar, así puedo borrar o guardar varios
+   videos de una vez»). «Seleccionar» arriba a la derecha; al elegir, un círculo en la esquina de cada ventana (como la
+   galería del celular: un ícono, no texto sobre el video) que se llena de verde; abajo, en lugar de las pestañas,
+   «Guardar» y «Borrar» con cuántos van. */
+.videos-acciones {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--e-2);
+  margin-top: calc(-1 * var(--e-2));
+}
+.videos-boton {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--e-4);
+  border: 0;
+  border-radius: var(--pildora);
+  background: var(--superficie);
+  color: var(--tinta);
+  font: inherit;
+  font-size: var(--t-16);
+  font-weight: 600;
+  box-shadow: var(--sombra);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.videos-boton:active { transform: scale(.97); }
+.video-check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--blanco);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .35);
+  color: transparent;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
+}
+.video-check .ic { width: 18px; height: 18px; }
+.video-tarjeta--elegida .video-check { border-color: var(--verde); background: var(--verde); color: var(--negro); }
+.video-tarjeta--elegida .video-ventana { box-shadow: 0 0 0 3px var(--verde), var(--sombra); transform: scale(.96); }
+html.modo-seleccion .pestanas { display: none; }
+.videos-barra {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  padding: 0 max(16px, env(safe-area-inset-right, 0px)) calc(var(--e-3) + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  transform: translateY(var(--desfase-abajo, 0px));
+}
+.videos-barra-dentro {
+  max-width: 400px;
+  margin: 0 auto;
+  padding: var(--e-1);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--e-1);
+  border-radius: var(--pildora);
+  background: var(--material);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: var(--sombra-alta);
+}
+.videos-barra .boton { justify-content: center; gap: var(--e-2); padding: 0 var(--e-3); }
+.videos-barra .boton:disabled { opacity: .45; }
+.videos-preparando { display: grid; justify-items: center; gap: var(--e-3); padding: var(--e-4) 0; }
+.videos-preparando .vivo-escudo { width: 56px; height: 56px; border-radius: 16px; }
 @media (prefers-reduced-motion: no-preference) {
   .video-portada { animation: aparecer 300ms var(--ease-out) both; }
+  .video-check, .video-tarjeta .video-ventana { transition: transform 160ms var(--ease-out), background-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out); }
 }
 @media (prefers-reduced-motion: reduce) {
   .video-ventana { transition: none; }

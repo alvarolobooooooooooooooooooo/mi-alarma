@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '105'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '106'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -2346,6 +2346,10 @@
   let videosCargados = false;
   let videosDb = null;
   let videoAbierto = null;         // {id, blob, url} el que se está viendo
+  // Elegir varios (v106, el usuario: «que en video esté la opción de seleccionar, así puedo borrar o guardar varios
+  // videos de una vez»): null = como siempre (tocar abre el video); un Set = los elegidos (tocar elige o quita)
+  let seleccion = null;
+  let guardandoVarios = null;      // {ids, archivos}: ya leídos, para compartirlos en el mismo toque
   // La foto de muestra de cada video en la galería (portada): la saca este celular del video, un poco después del
   // pitido (el video empieza 5 s antes: ahí ya se ve lo que lo activó). Se guarda con el video (meta.portada, JPEG)
   const PORTADA_S = 5.8;
@@ -2843,6 +2847,17 @@
     const enHd = !!(hd || m.hd);
     const dice = ['Ver el video', m.manual && 'que grabaste', nombre && `de ${nombre}`, hora && `de las ${hora}`, largoVideo(m.s),
       enHd && 'también en 1080p', m.fotos && 'con la foto del intruso', m.visto ? '' : 'nuevo', m.galeria ? 'ya lo guardaste' : ''].filter(Boolean).join(', ');
+    if (seleccion) {
+      const elegido = seleccion.has(m.id);
+      return `<button type="button" class="video-tarjeta${elegido ? ' video-tarjeta--elegida' : ''}" data-accion="elegir-video" data-video="${esc(m.id)}" aria-pressed="${elegido}" aria-label="${esc(dice.replace(/^Ver el video/, 'Elegir el video'))}">
+      <span class="video-ventana${url ? '' : ' video-ventana--sin-portada'}">${url ? `<img class="video-portada" src="${url}" alt="">` : ''}<span class="video-check">${icono('check')}</span></span>
+      <span class="video-pie">
+        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}${enHd ? '<span class="video-hd">1080p</span>' : ''}</span>
+        <span class="video-sub">${esc((m.manual ? 'Tu grabación · ' : '') + (nombre ? nombre + ' · ' : '') + largoVideo(m.s))}</span>
+        ${m.galeria ? `<span class="video-guardado">${icono('check')}Ya lo guardaste</span>` : ''}
+      </span>
+    </button>`;
+    }
     return `<button type="button" class="video-tarjeta" data-accion="ver-video" data-video="${esc(m.id)}" aria-label="${esc(dice)}">
       <span class="video-ventana${url ? '' : ' video-ventana--sin-portada'}">${url ? `<img class="video-portada" src="${url}" alt="">` : ''}<span class="video-play">${icono('play')}</span></span>
       <span class="video-pie">
@@ -2868,19 +2883,30 @@
   }
 
   function vistaVideos() {
-    const cabeza = titular('Videos', 'Los videos de la alarma. Están solo en este celular.');
+    const locales = videosDeLaCasa();
+    if (seleccion) seleccion = new Set([...seleccion].filter((id) => locales.some((m) => m.id === id)));
+    if (seleccion && !locales.length) seleccion = null;
+    const n = seleccion ? seleccion.size : 0;
+    const cabeza = titular('Videos', !seleccion ? 'Los videos de la alarma. Están solo en este celular.'
+      : !n ? 'Toca los videos que quieras guardar o borrar.' : `${n} ${n === 1 ? 'video elegido' : 'videos elegidos'}.`);
     const borrados = videosBorrados();
     // (un 1080p cuyo normal ya está aquí o también viene en camino va en esa misma ventana)
     const enCamino = camaras().flatMap((c) => (c.videos || []).filter((v) => !videosLocales.has(v.id) && !borrados.includes(v.id)
       && quiereVideo(v) && !(v.hd && v.de && (videosLocales.has(v.de) || (c.videos || []).some((x) => x.id === v.de))))
       .map((v) => ({ v, c })));
-    const locales = videosDeLaCasa();
     if (!locales.length && !enCamino.length) {
       return cabeza + vacio('pelicula', 'Todavía no hay videos',
         'Cuando suene la sirena, el video de lo que pasó llega aquí solo. Se guarda solo en este celular.');
     }
     setTimeout(hacerPortadas, 0);
     const partes = [cabeza];
+    if (locales.length) { // «Seleccionar»: para guardar o borrar varios de una vez
+      const todos = n === locales.length;
+      partes.push(`<div class="videos-acciones">${seleccion
+        ? `<button type="button" class="videos-boton" data-accion="elegir-todos">${todos ? 'Quitar todos' : 'Elegir todos'}</button>
+          <button type="button" class="videos-boton" data-accion="videos-cancelar">Cancelar</button>`
+        : `<button type="button" class="videos-boton" data-accion="videos-seleccionar">${icono('check', 'ic--20')}<span>Seleccionar</span></button>`}</div>`);
+    }
     if (enCamino.length) {
       partes.push(`<section class="grupo">
         <h2 class="rotulo-seccion">En camino</h2>
@@ -2899,9 +2925,88 @@
       </section>`));
     if (locales.length) {
       const todos = [...videosLocales.values()].filter((m) => !m.casa || m.casa === prefs.codigo); // (con los 1080p)
-      partes.push(`<p class="pie">Ocupan ${megas(todos.reduce((n, m) => n + (m.bytes || 0), 0))} de este celular. Toca uno para verlo, guardarlo en la galería o borrarlo.</p>`);
+      partes.push(`<p class="pie">Ocupan ${megas(todos.reduce((s, m) => s + (m.bytes || 0), 0))} de este celular. Toca uno para verlo, guardarlo en la galería o borrarlo. Para varios a la vez, toca «Seleccionar».</p>`);
+    }
+    if (seleccion) { // abajo, en lugar de las pestañas: qué hacer con los elegidos
+      partes.push(`<div class="videos-barra"><div class="videos-barra-dentro">
+        <button type="button" class="boton boton--fuerte" data-accion="videos-guardar-varios"${n ? '' : ' disabled'}>${icono('descargar', 'ic--20')}<span>Guardar${n ? ` (${n})` : ''}</span></button>
+        <button type="button" class="boton boton--peligro" data-accion="videos-borrar-varios"${n ? '' : ' disabled'}>${icono('basura', 'ic--20')}<span>Borrar${n ? ` (${n})` : ''}</span></button>
+      </div></div>`);
     }
     return partes.join('');
+  }
+
+  // Borra videos de este celular, con su 1080p (si llegó, o para que no llegue después) y sus fotos
+  function borrarVideos(ids) {
+    const todos = ids.flatMap((id) => [id, id + '-hd']);
+    todos.forEach((x) => {
+      if (videosLocales.has(x)) borrarVideoLocal(x).catch(() => {});
+      videosLocales.delete(x);
+      if (portadas.has(x)) { URL.revokeObjectURL(portadas.get(x)); portadas.delete(x); }
+    });
+    prefs.videosBorrados = todos.concat(videosBorrados()).slice(0, Math.max(200, todos.length)); // que no se vuelvan a bajar
+    guardarPrefs();
+  }
+
+  // Guardar varios: primero se leen (el celular solo deja compartir en el mismo toque, sin esperas antes), después
+  // un botón los manda todos juntos a la hoja de Compartir, cada video con la foto del intruso y su cara de cerca
+  async function prepararGuardarVarios() {
+    const ids = [...(seleccion || [])].filter((id) => videosLocales.has(id));
+    if (!ids.length) return;
+    const cuantos = ids.length === 1 ? 'el video' : `${ids.length} videos`;
+    const marca = {};
+    guardandoVarios = marca;
+    abrirHoja(`Guardar ${cuantos}`, `<div class="formulario">
+      <div class="videos-preparando">${escudoCargando()}<p class="hoja-texto">Preparando ${cuantos}…</p></div>
+    </div>`);
+    const archivos = [];
+    const usados = new Set();
+    const unico = (nombre) => {
+      let x = nombre;
+      for (let k = 2; usados.has(x); k += 1) x = nombre.replace(/(\.\w+)$/, `-${k}$1`);
+      usados.add(x);
+      return x;
+    };
+    let fotos = 0;
+    for (const id of ids) {
+      const meta = videosLocales.get(id);
+      const hd = hdDe(id);
+      let datos = null;
+      try { datos = await leerVideoLocal((hd || meta).id); } catch (e) { /* ese no */ }
+      if (!datos) continue;
+      const archivo = unico(nombreVideo(camaras().find((x) => x.id === meta.cam), (meta.t || 0) * 1000, 'video/mp4'));
+      archivos.push(new File([datos], hd ? archivo.replace(/\.mp4$/, '-1080p.mp4') : archivo, { type: 'video/mp4' }));
+      if (meta.fotos) {
+        let f = null;
+        try { f = await leerFotosVideo(id); } catch (e) { /* sin foto */ }
+        if (f && f.foto) { archivos.push(new File([f.foto], archivo.replace(/\.mp4$/, '-foto.jpg'), { type: 'image/jpeg' })); fotos += 1; }
+        if (f && f.cara) { archivos.push(new File([f.cara], archivo.replace(/\.mp4$/, '-cara.jpg'), { type: 'image/jpeg' })); fotos += 1; }
+      }
+    }
+    if (guardandoVarios !== marca) return; // cerró la hoja o empezó otra cosa
+    if (!archivos.length) { cerrarHoja(); nota('No se pudieron leer los videos.', 'error'); return; }
+    guardandoVarios = { ids, archivos };
+    const videos = archivos.length - fotos;
+    const mb = archivos.reduce((s, f) => s + f.size, 0);
+    abrirHoja(`Guardar ${cuantos}`, `<div class="formulario">
+      <p class="hoja-texto">Listo: ${videos === 1 ? '1 video' : `${videos} videos`}${fotos ? ` y ${fotos === 1 ? '1 foto' : `${fotos} fotos`}` : ''} (${megas(mb)}). En el iPhone, toca «Guardar» y quedan en Fotos.</p>
+      <div class="formulario-botones">
+        ${boton({ accion: 'confirmar-guardar-varios', texto: 'Guardar en la galería', tipo: 'fuerte', ic: 'descargar' })}
+        <button type="button" class="boton boton--suave" data-accion="cerrar-hoja">No, volver</button>
+      </div>
+    </div>`);
+  }
+
+  function hojaBorrarVarios() {
+    const n = seleccion ? seleccion.size : 0;
+    if (!n) return;
+    abrirHoja(n === 1 ? '¿Borrar este video?' : `¿Borrar ${n} videos?`, `<div class="formulario">
+      <p class="hoja-texto">Se ${n === 1 ? 'borra' : 'borran'} de este celular y no se ${n === 1 ? 'puede' : 'pueden'} recuperar, con ${n === 1 ? 'su foto' : 'sus fotos'}. Lo que guardaste en la galería ahí sigue.</p>
+      <div class="formulario-botones">
+        <button type="button" class="boton boton--peligro" data-accion="confirmar-borrar-varios"><span>${n === 1 ? 'Borrar el video' : `Borrar ${n} videos`}</span><span class="boton-circulo">${icono('basura', 'ic--20')}</span></button>
+        <button type="button" class="boton boton--suave" data-accion="cerrar-hoja">No, dejarlos</button>
+      </div>
+    </div>`);
   }
 
   function hojaBorrarVideo() {
@@ -4121,6 +4226,7 @@
       { ic: 'descargar', texto: 'El video <strong>llega solo a tu celular</strong> cuando BloK tiene internet. La PC no lo guarda: solo lo pasa, cifrado.' },
       { ic: 'pelicula', texto: 'Se guarda <strong>solo</strong> en <strong>Videos</strong>, abajo en la pantalla, como en una galería: cada video con una <strong>foto de lo que pasó</strong>. El número rojo dice cuántos <strong>no has visto</strong>.' },
       { ic: 'play', texto: 'Toca un video y empieza solo. Ahí decides: <strong>«Guardar en la galería»</strong> lo pasa a las fotos de tu celular, y <strong>«Borrar de este celular»</strong> lo quita. Los que ya guardaste dicen <strong>«Ya lo guardaste»</strong>.' },
+      { ic: 'check', texto: 'Para <strong>varios a la vez</strong>, toca <strong>«Seleccionar»</strong> arriba, toca los videos que quieras y después <strong>«Guardar»</strong> o <strong>«Borrar»</strong> abajo.' },
       { ic: 'persona', texto: 'Debajo del video está <strong>la foto del intruso</strong> y <strong>su cara de cerca</strong>. Toca <strong>«Guardar video y fotos en la galería»</strong> y se guarda todo junto.' },
       { ic: 'imagen', texto: () => (hayVideoHd()
         ? 'En <strong>Ajustes</strong>, en «Videos de la alarma», puedes elegir <strong>1080p</strong>: te llega también el mismo video <strong>más nítido</strong>, un momento después. Gasta unas 10 veces más datos. Al verlo, toca <strong>«Desde antes del pitido»</strong> para ver lo que pasó antes.'
@@ -4666,6 +4772,7 @@
   let miradaDesde = 0;
 
   function render() {
+    if (seleccion && st.vista !== 'videos') seleccion = null; // salió de Videos: se deja de elegir
     const mirando = st.vista === 'camara' ? camVista().id : '';
     if (mirando !== camaraMirada) { camaraMirada = mirando; miradaDesde = Date.now(); }
     document.title = alertaActiva() ? '¡Desconocido! · BloK' : 'BloK';
@@ -4723,6 +4830,7 @@
     // La pantalla de vigilancia va a oscuras y sin las barras; el video en vivo solo vive ahí: al salir se cierra
     document.documentElement.classList.toggle('modo-vigilancia', st.vista === 'envivo');
     document.documentElement.classList.toggle('modo-guia', st.vista === 'ayudaTema'); // los pasos de la ayuda, sin la barra de abajo
+    document.documentElement.classList.toggle('modo-seleccion', st.vista === 'videos' && !!seleccion); // Guardar / Borrar en su lugar
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { // la barra de estado del celular, también oscura
       if (!m.dataset.normal) m.dataset.normal = m.content;
       m.content = st.vista === 'envivo' ? '#050505' : m.dataset.normal;
@@ -4885,6 +4993,7 @@
         hojaNombresCamaras();
         break;
       case 'cerrar-hoja':
+        guardandoVarios = null; // («No, volver»: lo que se había leído para guardar ya no hace falta)
         cerrarHoja();
         break;
       case 'usar-demo':
@@ -5019,17 +5128,60 @@
       case 'borrar-video':
         hojaBorrarVideo();
         break;
+      case 'videos-seleccionar':
+        seleccion = new Set();
+        render();
+        break;
+      case 'videos-cancelar':
+        seleccion = null;
+        render();
+        break;
+      case 'elegir-video':
+        if (seleccion) {
+          const id = el.dataset.video;
+          if (seleccion.has(id)) seleccion.delete(id); else seleccion.add(id);
+          render();
+        }
+        break;
+      case 'elegir-todos':
+        if (seleccion) {
+          const ids = videosDeLaCasa().map((m) => m.id);
+          seleccion = new Set(seleccion.size === ids.length ? [] : ids);
+          render();
+        }
+        break;
+      case 'videos-guardar-varios':
+        prepararGuardarVarios();
+        break;
+      case 'confirmar-guardar-varios':
+        if (guardandoVarios && guardandoVarios.archivos) { // en el mismo toque: así el celular deja compartir
+          const { ids, archivos } = guardandoVarios;
+          guardandoVarios = null;
+          guardarArchivos(archivos, archivos.length > 1 ? 'Videos descargados.' : 'Video descargado.', () => {
+            ids.forEach(marcarGaleria);
+            seleccion = null;
+            cerrarHoja();
+            nota(ids.length === 1 ? 'Video guardado.' : `${ids.length} videos guardados.`);
+            render();
+          });
+        }
+        break;
+      case 'videos-borrar-varios':
+        hojaBorrarVarios();
+        break;
+      case 'confirmar-borrar-varios':
+        if (seleccion && seleccion.size) {
+          const n = seleccion.size;
+          borrarVideos([...seleccion]);
+          seleccion = null;
+          cerrarHoja();
+          nota(n === 1 ? 'Video borrado de este celular.' : `${n} videos borrados de este celular.`);
+          render();
+        }
+        break;
       case 'confirmar-borrar-video':
         if (videoAbierto) {
-          const id = videoAbierto.id;
-          const ids = [id, id + '-hd']; // con su 1080p (si llegó, o para que no llegue después)
-          ids.forEach((x) => {
-            if (videosLocales.has(x)) borrarVideoLocal(x).catch(() => {});
-            videosLocales.delete(x);
-            if (portadas.has(x)) { URL.revokeObjectURL(portadas.get(x)); portadas.delete(x); }
-          });
-          prefs.videosBorrados = ids.concat(videosBorrados()).slice(0, 200); // que no se vuelvan a bajar
-          guardarPrefs();
+          borrarVideos([videoAbierto.id]);
           soltarVideoAbierto();
           cerrarHoja();
           nota('Video borrado de este celular.');
