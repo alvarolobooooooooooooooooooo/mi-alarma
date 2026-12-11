@@ -10,6 +10,18 @@
   border-radius: var(--c-24);
 }
 
+/* La foto del intruso: su cara de cerca (la PC la recorta de la foto donde mejor se vio), centrada. 260 px: en el
+   iPhone ya son más puntos que los de la foto, y los botones de llamar no bajan tanto */
+.cara-de-cerca {
+  display: block;
+  width: min(70%, 260px);
+  margin: 0 auto;
+  aspect-ratio: 7 / 8;
+  object-fit: contain;
+  background: var(--negro);
+  border-radius: var(--c-24);
+}
+
 /* Zona de vigilancia: la foto de la cámara y encima la zona que se va marcando con toques */
 .zona-lienzo {
   position: relative;

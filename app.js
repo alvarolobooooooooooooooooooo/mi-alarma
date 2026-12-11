@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '103'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '104'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -131,6 +131,7 @@
       estado: null,        // {camara, senal, noche}
       alerta: null,        // {id, t, personas, estado: activa|vista|familia, nombres, via, aviso}
       fotoUrl: null,       // foto de la última alerta (blob:)
+      caraUrl: null,       // la cara del intruso de cerca, de la foto donde mejor se vio (mejor_cara.py en la PC)
       instantaneaUrl: null,
       instantaneaPedida: 0,
       historial: [],
@@ -1259,6 +1260,10 @@
         cam.fotoUrl = urlDeImagen(cam.fotoUrl, datos);
         cam.fotoBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
         break;
+      case 'cara': // la cara del intruso, de cerca: llega con la alerta y se cambia sola si después se vio mejor
+        cam.caraUrl = urlDeImagen(cam.caraUrl, datos);
+        cam.caraBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
+        break;
       case 'vivo':
         recibirVivo(cam, jsonDe(datos));
         return;
@@ -1611,23 +1616,40 @@
     guardarArchivo(blob, nombre, 'image/jpeg', 'Foto descargada.');
   }
 
+  // La foto de la alerta y, si la hay, la cara del intruso de cerca: las dos en la misma hoja de Compartir
+  function guardarFotoAlerta(c) {
+    if (!c.fotoBlob) { nota('Todavía no hay foto para guardar.', 'error'); return; }
+    const nombre = nombreFoto('alerta', c.alerta && c.alerta.t);
+    if (!caraDeCerca(c)) { guardarFoto(c.fotoBlob, nombre); return; }
+    guardarArchivos([new File([c.fotoBlob], nombre, { type: 'image/jpeg' }),
+      new File([c.caraBlob], nombre.replace('alerta-', 'alerta-cara-'), { type: 'image/jpeg' })], 'Fotos descargadas.');
+  }
+
+  // La cara de cerca se muestra (y se guarda) mientras la alerta no resultó ser de la familia
+  const caraDeCerca = (c) => !!(c.caraUrl && c.caraBlob && !(c.alerta && c.alerta.estado === 'familia'));
+
   // Al celular: en el iPhone, la hoja de Compartir (Guardar imagen / Guardar video, a Fotos); si no se puede, se
   // descarga. hecho(): ya se guardó (o se descargó)
   function guardarArchivo(blob, nombre, tipo, textoDescarga, hecho) {
+    guardarArchivos([new File([blob], nombre, { type: tipo })], textoDescarga, hecho);
+  }
+
+  function guardarArchivos(archivos, textoDescarga, hecho) {
     const descargar = () => {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = nombre;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      archivos.forEach((f) => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(f);
+        a.download = f.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      });
       nota(textoDescarga);
       if (hecho) hecho();
     };
-    const archivo = new File([blob], nombre, { type: tipo });
-    if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
-      navigator.share({ files: [archivo] })
+    if (navigator.canShare && navigator.canShare({ files: archivos })) {
+      navigator.share({ files: archivos })
         .then(() => { if (hecho) hecho(); })
         .catch((e) => { if (!e || e.name !== 'AbortError') descargar(); });
     } else {
@@ -2902,7 +2924,14 @@
     partes.push(botonFaceID());
     if (cam.fotoUrl) {
       partes.push(`<img class="camara-foto" src="${cam.fotoUrl}" alt="Foto de la cámara en el momento de la alerta, con la persona marcada en rojo">`);
-      partes.push(boton({ accion: 'guardar-foto-alerta', texto: 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' }));
+      // La foto del intruso: la PC se queda con la foto donde mejor se vio su cara y la recorta de la imagen original
+      if (caraDeCerca(cam)) {
+        partes.push(`<section class="grupo">
+          <h2 class="rotulo-seccion">Su cara, de cerca</h2>
+          <img class="cara-de-cerca" src="${cam.caraUrl}" alt="La cara de la persona, de cerca, de la foto donde mejor se vio">
+        </section>`);
+      }
+      partes.push(boton({ accion: 'guardar-foto-alerta', texto: caraDeCerca(cam) ? 'Guardar las fotos en la galería' : 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' }));
     }
     if (a.estado !== 'familia') partes.push(botonesEmergencia());
     const mas = [];
@@ -3943,6 +3972,13 @@
       { ic: 'campana', texto: () => `Si en <strong>${graciaSirena()} segundos</strong> no reconoce a nadie, suena la <strong>sirena</strong>${variasCamaras() ? ' <strong>en todas las cámaras</strong>' : ''} y te llega un <strong>aviso al celular</strong>.` },
       { ic: 'escudoAlerta', texto: 'Aunque la persona salga corriendo, la sirena <strong>suena igual</strong>. La calla reconocer tu cara o tocar <strong>«Apagar sirena»</strong> en BloK.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
+    { id: 'cara', ic: 'imagen', titulo: 'La foto del intruso', sub: 'Su cara, lo más clara posible', pasos: [
+      { ic: 'camara', texto: 'Si la cámara ve a alguien que <strong>no es de tu familia</strong>, mira su cara en <strong>muchas fotos</strong> y se queda con la foto donde <strong>mejor se ve</strong>.' },
+      { ic: 'imagen', texto: 'En la alerta vas a ver esa foto y, abajo, <strong>«Su cara, de cerca»</strong>.' },
+      { ic: 'reloj', texto: 'Si después la cámara <strong>ve mejor su cara</strong>, las fotos <strong>se cambian solas</strong> por las mejores.' },
+      { ic: 'descargar', texto: 'Toca <strong>«Guardar las fotos en la galería»</strong> y quedan en tu celular. Te sirven si tienes que mostrarlas, por ejemplo a la <strong>policía</strong>.' },
+      { ic: 'escanear', texto: 'BloK solo busca la cara de quien <strong>no reconoce</strong>. Si al final era alguien de tu familia, su cara de cerca no se muestra.' },
+    ] },
     { id: 'sirena', ic: 'volumenX', titulo: 'Apagar la sirena', sub: 'Si suena y no hay peligro', pasos: [
       { ic: 'volumen', texto: 'Si la sirena suena y no hay peligro, <strong>abre BloK</strong>.' },
       { ic: 'volumenX', texto: () => `En <strong>Inicio</strong> aparece un botón rojo: <strong>«Apagar sirena»</strong>. Tócalo${variasCamaras() ? ' y se callan <strong>todas las cámaras</strong>' : ''}.` },
@@ -4910,11 +4946,9 @@
           render();
         }
         break;
-      case 'guardar-foto-alerta': {
-        const c = camAlerta();
-        guardarFoto(c.fotoBlob, nombreFoto('alerta', c.alerta && c.alerta.t));
+      case 'guardar-foto-alerta':
+        guardarFotoAlerta(camAlerta());
         break;
-      }
       case 'guardar-foto-ahora':
         guardarFoto(camVista().instantaneaBlob, nombreFoto('camara'));
         break;
