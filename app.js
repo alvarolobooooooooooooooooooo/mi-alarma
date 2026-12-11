@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '110'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '111'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -133,6 +133,7 @@
       fotoUrl: null,       // foto de la última alerta (blob:)
       caraUrl: null,       // la cara del intruso de cerca, de la foto donde mejor se vio (mejor_cara.py en la PC)
       caraN: 1,            // cuántas caras trae esa imagen: con varias personas, una al lado de la otra (v108)
+      caraAlerta: '',      // el id de la alerta de esa cara (v111): solo se muestra con esa alerta ('' = PC de antes)
       instantaneaUrl: null,
       instantaneaPedida: 0,
       historial: [],
@@ -1178,8 +1179,10 @@
 
   /* Con varias personas, la imagen «cara» trae la de cada una, una al lado de la otra, y la PC anota cuántas son en un
      comentario del JPEG («BloK caras=2», blok.jpeg_caras). Sin comentario (una sola, o una PC de antes): 1. */
-  function carasEnJpeg(datos) {
-    if (!datos) return 1;
+  // El comentario que la PC pone en la imagen «cara» (blok.jpeg_caras): «BloK caras=2 alerta=3f9c…». {n, alerta}
+  function marcaDeCaras(datos) {
+    const sin = { n: 1, alerta: '' };
+    if (!datos) return sin;
     const u8 = datos instanceof Uint8Array ? datos : new Uint8Array(datos);
     let i = 2;
     for (let vueltas = 0; vueltas < 16 && i + 4 <= u8.length && u8[i] === 0xFF; vueltas++) {
@@ -1187,13 +1190,14 @@
       if (marca === 0xDA || marca === 0xD9) break; // empieza la imagen: ya no hay comentarios
       const largo = (u8[i + 2] << 8) | u8[i + 3];
       if (marca === 0xFE && largo > 2 && i + 2 + largo <= u8.length) {
-        const m = /^BloK caras=(\d+)/.exec(String.fromCharCode(...u8.subarray(i + 4, i + 2 + largo)));
-        if (m) return Math.max(1, Math.min(9, parseInt(m[1], 10)));
+        const m = /^BloK caras=(\d+)(?: alerta=([0-9A-Za-z]+))?/.exec(String.fromCharCode(...u8.subarray(i + 4, i + 2 + largo)));
+        if (m) return { n: Math.max(1, Math.min(9, parseInt(m[1], 10))), alerta: m[2] || '' };
       }
       i += 2 + largo;
     }
-    return 1;
+    return sin;
   }
+  const carasEnJpeg = (datos) => marcaDeCaras(datos).n;
 
   function urlDeImagen(anterior, datos) {
     if (anterior) URL.revokeObjectURL(anterior);
@@ -1275,6 +1279,8 @@
         const a = jsonDe(datos);
         cam.alerta = a && typeof a.id === 'string' ? Object.assign({ nombres: [], personas: 1 }, a) : null;
         if (cam.alerta) avisarCamara(cam.alerta, cam);
+        // Su cara grande abierta, pero esa cara era de otra alerta (ver caraDeCerca): se cierra
+        if (document.querySelector('#hoja .cara-grande') && cam === camAlerta() && !caraDeCerca(cam)) cerrarHoja();
         break;
       }
       case 'foto':
@@ -1284,7 +1290,7 @@
       case 'cara': // la cara del intruso, de cerca: llega con la alerta y se cambia sola si después se vio mejor
         cam.caraUrl = urlDeImagen(cam.caraUrl, datos);
         cam.caraBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
-        cam.caraN = carasEnJpeg(datos);
+        ({ n: cam.caraN, alerta: cam.caraAlerta } = marcaDeCaras(datos));
         { // la hoja con su cara grande, si está abierta: la nueva (la vieja ya se soltó); si cambió cuántas son, otra vez
           const grande = document.querySelector('#hoja .cara-grande');
           if (grande && cam === camAlerta()) {
@@ -1660,8 +1666,11 @@
       new File([c.caraBlob], nombre.replace('alerta-', 'alerta-cara-'), { type: 'image/jpeg' })], 'Fotos descargadas.');
   }
 
-  // La cara de cerca se muestra (y se guarda) mientras la alerta no resultó ser de la familia
-  const caraDeCerca = (c) => !!(c.caraUrl && c.caraBlob && !(c.alerta && c.alerta.estado === 'familia'));
+  // La cara de cerca se muestra (y se guarda) mientras la alerta no resultó ser de la familia, y solo si es de ESTA
+  // alerta (v111): el 2026-12-11 una alerta sin cara salió con la cara de la anterior. La PC borra la cara retenida,
+  // pero un celular que no estaba conectado no recibe nada al volver y se quedaba con la vieja en la memoria
+  const caraDeCerca = (c) => !!(c.caraUrl && c.caraBlob && !(c.alerta && c.alerta.estado === 'familia')
+    && (!c.caraAlerta || !c.alerta || c.caraAlerta === c.alerta.id));
 
   // Al celular: en el iPhone, la hoja de Compartir (Guardar imagen / Guardar video, a Fotos); si no se puede, se
   // descarga. hecho(): ya se guardó (o se descargó)
