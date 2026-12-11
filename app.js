@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '104'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '105'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -2356,12 +2356,18 @@
   function baseVideos() {
     if (!videosDb) {
       videosDb = new Promise((ok, mal) => {
-        const r = indexedDB.open('blok-videos', 1);
+        const r = indexedDB.open('blok-videos', 2);
         r.onupgradeneeded = () => {
-          r.result.createObjectStore('meta', { keyPath: 'id' });
-          r.result.createObjectStore('mp4');
+          const db = r.result;
+          if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
+          if (!db.objectStoreNames.contains('mp4')) db.createObjectStore('mp4');
+          // v105: la foto del intruso de cada video ({foto, cara}), aparte de «meta» (que se carga entera al abrir)
+          if (!db.objectStoreNames.contains('fotos')) db.createObjectStore('fotos');
         };
-        r.onsuccess = () => ok(r.result);
+        r.onsuccess = () => {
+          r.result.onversionchange = () => { r.result.close(); videosDb = null; }; // que una versión nueva pueda abrirla
+          ok(r.result);
+        };
         r.onerror = () => mal(r.error);
       });
       videosDb.catch(() => { videosDb = null; });
@@ -2384,10 +2390,11 @@
     setTimeout(hacerPortadas, 1500);
   }
 
-  async function guardarVideoLocal(meta, mp4) {
+  async function guardarVideoLocal(meta, mp4, fotos) {
     const db = await baseVideos();
-    const tx = db.transaction(['meta', 'mp4'], 'readwrite');
+    const tx = db.transaction(['meta', 'mp4', 'fotos'], 'readwrite');
     tx.objectStore('mp4').put(mp4, meta.id);
+    if (fotos) tx.objectStore('fotos').put(fotos, meta.id);
     tx.objectStore('meta').put(meta);
     await finIdb(tx);
     // Que el teléfono no lo borre solo cuando le falta espacio (si lo permite)
@@ -2399,9 +2406,46 @@
     return hechoIdb(db.transaction('mp4').objectStore('mp4').get(id));
   }
 
+  async function leerFotosVideo(id) {
+    const db = await baseVideos();
+    return hechoIdb(db.transaction('fotos').objectStore('fotos').get(id));
+  }
+
+  /* La foto del intruso viene DENTRO del video (grabacion.con_fotos en la PC): una caja «uuid» al final del MP4 que los
+     reproductores saltan. Aquí se separa: el video queda como siempre y la foto (y su cara de cerca) se guarda con él.
+     Pedido del usuario (2026-12-11): «que cuando presione el video se abra el video y abajo la foto del sujeto, así se
+     pueden guardar ambas cosas de un solo y así el video y la foto se guardan en un mismo lugar». */
+  const FOTOS_UUID = 'BloK-fotos-v1\0\0\0';
+  function separarFotos(buf) {
+    const u8 = new Uint8Array(buf);
+    const dv = new DataView(buf);
+    let i = 0;
+    while (i + 8 <= u8.length) {
+      let tam = dv.getUint32(i);
+      if (tam === 1 && i + 16 <= u8.length) tam = dv.getUint32(i + 8) * 4294967296 + dv.getUint32(i + 12);
+      else if (tam === 0) tam = u8.length - i;
+      if (tam < 8 || i + tam > u8.length) break;
+      const tipo = String.fromCharCode(u8[i + 4], u8[i + 5], u8[i + 6], u8[i + 7]);
+      if (tipo === 'uuid' && tam >= 32 && String.fromCharCode(...u8.subarray(i + 8, i + 24)) === FOTOS_UUID) {
+        const j = i + 24;
+        const n = dv.getUint32(j);
+        if (j + 8 + n > i + tam) break;
+        const m = dv.getUint32(j + 4 + n);
+        if (j + 8 + n + m > i + tam) break;
+        const mp4 = new Uint8Array(u8.length - tam);
+        mp4.set(u8.subarray(0, i));
+        mp4.set(u8.subarray(i + tam), i);
+        return { mp4: mp4.buffer, foto: n ? buf.slice(j + 4, j + 4 + n) : null, cara: m ? buf.slice(j + 8 + n, j + 8 + n + m) : null };
+      }
+      i += tam;
+    }
+    return { mp4: buf, foto: null, cara: null };
+  }
+
   async function borrarVideoLocal(id) {
     const db = await baseVideos();
-    const tx = db.transaction(['meta', 'mp4'], 'readwrite');
+    const tx = db.transaction(['meta', 'mp4', 'fotos'], 'readwrite');
+    tx.objectStore('fotos').delete(id);
     tx.objectStore('mp4').delete(id);
     tx.objectStore('meta').delete(id);
     await finIdb(tx);
@@ -2560,12 +2604,14 @@
   // Ya llegó entero (por MQTT o por el hub): se descifra, se guarda en este celular y se le avisa a la PC
   async function guardarVideoCifrado(b, todo) {
     try {
-      const mp4 = await crypto.subtle.decrypt(
+      const descifrado = await crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: todo.slice(0, 12), additionalData: new TextEncoder().encode(b.id) },
         await claveVideos(), todo.slice(12));
+      const { mp4, foto, cara } = b.hd ? { mp4: descifrado } : separarFotos(descifrado);
       const meta = { id: b.id, cam: b.cam, casa: prefs.codigo, t: b.t, s: b.s, bytes: mp4.byteLength };
       if (b.hd) Object.assign(meta, { hd: true, de: b.de || '', manual: !!b.manual });
-      await guardarVideoLocal(meta, mp4);
+      else Object.assign(meta, { fotos: !!foto, cara: !!cara });
+      await guardarVideoLocal(meta, mp4, foto ? { foto, cara } : null);
       videosLocales.set(b.id, meta);
       videosBajando.delete(b.id);
       const c = camDe(b.cam);
@@ -2708,14 +2754,38 @@
       nota('No se pudo abrir el video.', 'error');
       return;
     }
+    if (!meta.hd && meta.fotos === undefined && mostrar === meta) { // bajado por una app de antes de la v105: la foto puede venir adentro
+      const sep = separarFotos(datos instanceof ArrayBuffer ? datos : await new Blob([datos]).arrayBuffer());
+      Object.assign(meta, { fotos: !!sep.foto, cara: !!sep.cara });
+      if (sep.foto) {
+        datos = sep.mp4;
+        meta.bytes = sep.mp4.byteLength;
+        await guardarVideoLocal(meta, sep.mp4, { foto: sep.foto, cara: sep.cara }).catch(() => {});
+      } else {
+        baseVideos().then((db) => db.transaction('meta', 'readwrite').objectStore('meta').put(meta)).catch(() => {});
+      }
+    }
     if (!meta.visto) { // ya no es «nuevo»: se quita de la cuenta de la pestaña Videos
       meta.visto = true;
       baseVideos().then((db) => db.transaction('meta', 'readwrite').objectStore('meta').put(meta)).catch(() => {});
       render();
     }
-    if (videoAbierto) URL.revokeObjectURL(videoAbierto.url);
+    let fotos = null;
+    if (meta.fotos) {
+      try { fotos = await leerFotosVideo(id); } catch (e) { /* sin foto: solo el video */ }
+    }
+    soltarVideoAbierto();
     const blob = new Blob([datos], { type: 'video/mp4' });
     videoAbierto = { id, blob, url: URL.createObjectURL(blob), hd: !!(verHd || meta.hd) };
+    if (fotos && fotos.foto) {
+      videoAbierto.fotoBlob = new Blob([fotos.foto], { type: 'image/jpeg' });
+      videoAbierto.fotoUrl = URL.createObjectURL(videoAbierto.fotoBlob);
+      if (fotos.cara) {
+        videoAbierto.caraBlob = new Blob([fotos.cara], { type: 'image/jpeg' });
+        videoAbierto.caraUrl = URL.createObjectURL(videoAbierto.caraBlob);
+      }
+    }
+    const conFotos = !!videoAbierto.fotoUrl;
     const c = camaras().find((x) => x.id === meta.cam);
     const donde = variasCamaras() && c ? nombreCamara(c) + ' · ' : '';
     const portada = urlPortada(meta);
@@ -2727,12 +2797,27 @@
     abrirHoja(meta.manual ? 'Tu grabación' : 'Video de la alarma', `<div class="formulario">
       <video class="camara-foto" src="${videoAbierto.url}"${portada ? ` poster="${portada}"` : ''} controls playsinline autoplay muted preload="auto"></video>
       ${selectorVersion}
-      <p class="hoja-texto">${esc(donde + cuando(meta.t) + ' · ' + largoVideo(mostrar.s))}.${sobre}${meta.galeria ? ' Ya lo guardaste en la galería.' : ''} Está solo en este celular: la PC y el servidor no lo guardan.</p>
+      ${conFotos ? `<section class="grupo">
+        <h2 class="rotulo-seccion">La foto del intruso</h2>
+        <img class="camara-foto" src="${videoAbierto.fotoUrl}" alt="La foto del intruso, con la persona marcada en rojo">
+      </section>` : ''}
+      ${videoAbierto.caraUrl ? `<section class="grupo">
+        <h2 class="rotulo-seccion">Su cara, de cerca</h2>
+        <img class="cara-de-cerca" src="${videoAbierto.caraUrl}" alt="La cara de la persona, de cerca, de la foto donde mejor se vio">
+      </section>` : ''}
+      <p class="hoja-texto">${esc(donde + cuando(meta.t) + ' · ' + largoVideo(mostrar.s))}.${sobre}${meta.galeria ? (conFotos ? ' Ya lo guardaste en la galería, con las fotos.' : ' Ya lo guardaste en la galería.') : ''} ${conFotos ? 'Están solo en este celular: la PC y el servidor no los guardan.' : 'Está solo en este celular: la PC y el servidor no lo guardan.'}</p>
       <div class="formulario-botones">
-        ${boton({ accion: 'guardar-video', texto: 'Guardar en la galería', tipo: 'fuerte', ic: 'descargar' })}
+        ${boton({ accion: 'guardar-video', texto: conFotos ? 'Guardar video y fotos en la galería' : 'Guardar en la galería', tipo: 'fuerte', ic: 'descargar' })}
         <button type="button" class="boton boton--suave" data-accion="borrar-video">${icono('basura', 'ic--20')}<span>Borrar de este celular</span></button>
       </div>
     </div>`);
+  }
+
+  // El que se estaba viendo ya no: se sueltan sus URL (video y fotos)
+  function soltarVideoAbierto() {
+    if (!videoAbierto) return;
+    ['url', 'fotoUrl', 'caraUrl'].forEach((k) => { if (videoAbierto[k]) URL.revokeObjectURL(videoAbierto[k]); });
+    videoAbierto = null;
   }
 
   // Los de esta casa (un teléfono puede estar en varias), del más nuevo al más viejo
@@ -2757,7 +2842,7 @@
     const hdBajando = !hd && videosBajando.get(m.id + '-hd');
     const enHd = !!(hd || m.hd);
     const dice = ['Ver el video', m.manual && 'que grabaste', nombre && `de ${nombre}`, hora && `de las ${hora}`, largoVideo(m.s),
-      enHd && 'también en 1080p', m.visto ? '' : 'nuevo', m.galeria ? 'ya lo guardaste' : ''].filter(Boolean).join(', ');
+      enHd && 'también en 1080p', m.fotos && 'con la foto del intruso', m.visto ? '' : 'nuevo', m.galeria ? 'ya lo guardaste' : ''].filter(Boolean).join(', ');
     return `<button type="button" class="video-tarjeta" data-accion="ver-video" data-video="${esc(m.id)}" aria-label="${esc(dice)}">
       <span class="video-ventana${url ? '' : ' video-ventana--sin-portada'}">${url ? `<img class="video-portada" src="${url}" alt="">` : ''}<span class="video-play">${icono('play')}</span></span>
       <span class="video-pie">
@@ -3977,6 +4062,7 @@
       { ic: 'imagen', texto: 'En la alerta vas a ver esa foto y, abajo, <strong>«Su cara, de cerca»</strong>.' },
       { ic: 'reloj', texto: 'Si después la cámara <strong>ve mejor su cara</strong>, las fotos <strong>se cambian solas</strong> por las mejores.' },
       { ic: 'descargar', texto: 'Toca <strong>«Guardar las fotos en la galería»</strong> y quedan en tu celular. Te sirven si tienes que mostrarlas, por ejemplo a la <strong>policía</strong>.' },
+      { ic: 'pelicula', texto: 'Si sonó la sirena, las fotos también quedan en <strong>Videos</strong>, debajo del video de lo que pasó. Se guardan juntos.' },
       { ic: 'escanear', texto: 'BloK solo busca la cara de quien <strong>no reconoce</strong>. Si al final era alguien de tu familia, su cara de cerca no se muestra.' },
     ] },
     { id: 'sirena', ic: 'volumenX', titulo: 'Apagar la sirena', sub: 'Si suena y no hay peligro', pasos: [
@@ -4035,6 +4121,7 @@
       { ic: 'descargar', texto: 'El video <strong>llega solo a tu celular</strong> cuando BloK tiene internet. La PC no lo guarda: solo lo pasa, cifrado.' },
       { ic: 'pelicula', texto: 'Se guarda <strong>solo</strong> en <strong>Videos</strong>, abajo en la pantalla, como en una galería: cada video con una <strong>foto de lo que pasó</strong>. El número rojo dice cuántos <strong>no has visto</strong>.' },
       { ic: 'play', texto: 'Toca un video y empieza solo. Ahí decides: <strong>«Guardar en la galería»</strong> lo pasa a las fotos de tu celular, y <strong>«Borrar de este celular»</strong> lo quita. Los que ya guardaste dicen <strong>«Ya lo guardaste»</strong>.' },
+      { ic: 'persona', texto: 'Debajo del video está <strong>la foto del intruso</strong> y <strong>su cara de cerca</strong>. Toca <strong>«Guardar video y fotos en la galería»</strong> y se guarda todo junto.' },
       { ic: 'imagen', texto: () => (hayVideoHd()
         ? 'En <strong>Ajustes</strong>, en «Videos de la alarma», puedes elegir <strong>1080p</strong>: te llega también el mismo video <strong>más nítido</strong>, un momento después. Gasta unas 10 veces más datos. Al verlo, toca <strong>«Desde antes del pitido»</strong> para ver lo que pasó antes.'
         : 'Los videos ocupan poco: más o menos <strong>1 MB por minuto</strong>. Los que ya no quieras, bórralos y listo.') },
@@ -4921,8 +5008,12 @@
           const id = videoAbierto.id;
           const m = videosLocales.get(id) || {};
           const archivo = nombreVideo(camaras().find((x) => x.id === m.cam), (m.t || 0) * 1000, 'video/mp4');
-          guardarArchivo(videoAbierto.blob, videoAbierto.hd ? archivo.replace(/\.mp4$/, '-1080p.mp4') : archivo,
-            'video/mp4', 'Video descargado.', () => marcarGaleria(id));
+          const nombre = videoAbierto.hd ? archivo.replace(/\.mp4$/, '-1080p.mp4') : archivo;
+          // El video y la foto del intruso (con su cara de cerca) de un solo toque, en la misma hoja de Compartir
+          const archivos = [new File([videoAbierto.blob], nombre, { type: 'video/mp4' })];
+          if (videoAbierto.fotoBlob) archivos.push(new File([videoAbierto.fotoBlob], archivo.replace(/\.mp4$/, '-foto.jpg'), { type: 'image/jpeg' }));
+          if (videoAbierto.caraBlob) archivos.push(new File([videoAbierto.caraBlob], archivo.replace(/\.mp4$/, '-cara.jpg'), { type: 'image/jpeg' }));
+          guardarArchivos(archivos, archivos.length > 1 ? 'Video y fotos descargados.' : 'Video descargado.', () => marcarGaleria(id));
         }
         break;
       case 'borrar-video':
@@ -4939,8 +5030,7 @@
           });
           prefs.videosBorrados = ids.concat(videosBorrados()).slice(0, 200); // que no se vuelvan a bajar
           guardarPrefs();
-          URL.revokeObjectURL(videoAbierto.url);
-          videoAbierto = null;
+          soltarVideoAbierto();
           cerrarHoja();
           nota('Video borrado de este celular.');
           render();
