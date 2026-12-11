@@ -290,6 +290,14 @@
           ${icono('derecha', 'ic--20 fila-flecha')}</button>`).join('')}</div>`
         : '<p class="ayuda-lista">Todavía no hay casas. Crea la primera con «Nueva casa».</p>'}
       </section>
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Guías</h2>
+        <div class="lista guia-temas"><button type="button" class="fila" data-c="guia-camara" data-desde="admin-inicio">
+          <span class="fila-icono">${icono('camara')}</span>
+          <span class="fila-texto"><span class="fila-titulo">Cómo agregar una cámara</span>
+            <span class="fila-sub">Tapo C310 · paso a paso</span></span>
+          ${icono('derecha', 'ic--20 fila-flecha')}</button></div>
+      </section>
       ${btn('salir', 'Cerrar sesión', 'suave')}`, 0);
   }
 
@@ -514,7 +522,66 @@
           ${icono('derecha', 'ic--20 fila-flecha')}</button>`;
       }).join('')}</div>`
       : '<p class="ayuda-lista">Todavía no tiene cámaras. Agrégala con su nombre y su IP: la PC hace lo demás.</p>'}
-      ${btn('nueva-camara', 'Agregar cámara', 'suave', 'camara')}`;
+      ${btn('nueva-camara', 'Agregar cámara', 'suave', 'camara')}
+      ${enlaceGuia('ver-casa-actual', 'Cómo agregar una cámara, paso a paso')}`;
+  }
+
+  /* ---------- Guía: cómo agregar una cámara (pedido del usuario 2026-12-11: «la guía fácil, en mi panel») ---------- */
+
+  const enlaceGuia = (desde, texto) => `<button type="button" class="enlace" data-c="guia-camara" data-desde="${desde}">${texto}</button>`;
+  const PROF_GUIA = { 'admin-inicio': 1, 'ver-casa-actual': 2, 'nueva-camara': 3 };
+
+  // Una fila de la guía: el círculo lleva el número del paso o un ícono
+  const filaGuia = (marca, titulo, texto) => `<div class="fila">
+      <span class="fila-icono">${typeof marca === 'number' ? `<span class="guia-num">${marca}</span>` : icono(marca)}</span>
+      <span class="fila-texto"><span class="fila-titulo">${titulo}</span><span class="fila-sub">${texto}</span></span></div>`;
+
+  function pantallaGuiaCamara(desde) {
+    if (!PROF_GUIA[desde] || (desde !== 'admin-inicio' && !admin.casa)) desde = 'admin-inicio';
+    const casa = desde === 'admin-inicio' ? null : admin.casa;
+    mostrar(`${volver(desde)}
+      ${titular('Cómo agregar una cámara', 'Tapo C310 · unos 10 minutos')}
+      <section class="aviso">
+        <span class="aviso-icono">${icono('info', 'ic--20')}</span>
+        <div class="aviso-cuerpo"><h2 class="aviso-titulo">No tienes que estar en la PC</h2>
+        <p class="aviso-texto">Se hace desde cualquier casa con el celular. La PC solo tiene que estar encendida y vigilando: ella prueba la cámara sola y aquí te dice si quedó.</p></div>
+      </section>
+
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Antes, ten a mano</h2>
+        <div class="lista guia-pasos">
+          ${filaGuia('camara', 'La cámara y su cargador', 'Conectada a la corriente donde va a quedar.')}
+          ${filaGuia('usuarios', 'Tu celular con la app Tapo', 'Con <strong>tu</strong> cuenta Tapo, la misma de las otras cámaras: la sirena usa la contraseña de esa cuenta.')}
+          ${filaGuia('wifi', 'El mini router (Cudy) de esa casa', 'Encendido y con internet. Si la casa es nueva y aún no tiene Cudy, primero se configura el Cudy.')}
+          ${filaGuia('escudo', 'La cuenta BloK de las cámaras', 'El usuario y la contraseña de siempre. Ya están guardados en la PC.')}
+        </div>
+      </section>
+
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Paso a paso</h2>
+        <div class="lista guia-pasos guia-pasos--numeros">
+          ${filaGuia(1, 'Agrégala en la app Tapo', 'Toca <strong>«+»</strong> → Tapo C310 y sigue los pasos. Cuando pida WiFi, elige la del <strong>mini router de esa casa</strong>, no la del cliente.')}
+          ${filaGuia(2, 'Apaga la actualización automática', 'En la cámara → Ajustes → <strong>Actualización de firmware</strong>: apaga «Actualización automática». BloK está probado con la versión 1.9.2.')}
+          ${filaGuia(3, 'Ponle la cuenta BloK', 'Ajustes → Ajustes avanzados → <strong>Cuenta de la cámara</strong>: el usuario y la contraseña BloK de siempre.')}
+          ${filaGuia(4, 'Copia su IP', 'Ajustes → <strong>Información del dispositivo</strong> → Dirección IP. Se ve así: 192.168.10.120.')}
+          ${filaGuia(5, 'Déjale esa IP fija en el Cudy', 'Recomendado. Desde el celular, en la WiFi del Cudy y con los datos móviles apagados, abre <strong>http://</strong> y la IP del Cudy (por ejemplo http://192.168.10.1). En <strong>«IP/MAC Binding»</strong>, ata esa IP a la cámara. Si un día cambia, la PC la busca sola por su MAC.')}
+          ${filaGuia(6, 'Agrégala aquí, en el panel', 'Abre la casa → <strong>«Agregar cámara»</strong>. Escribe un nombre (Entrada, Sala, Patio…) y la IP. Nada más: la PC hace lo demás.')}
+          ${filaGuia(7, 'Espera «Vigilando»', 'En menos de un minuto la PC la prueba. Cuando diga <strong>Vigilando</strong>, ya aparece en la app de la familia con su nombre.')}
+        </div>
+      </section>
+
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Si dice «Revisar»</h2>
+        <div class="lista guia-pasos">
+          ${filaGuia('wifi', '«No contesta en…»', 'Que esté prendida y en la WiFi del Cudy de esa casa, y que la IP sea la de «Información del dispositivo». La PC vuelve a probar cada minuto.')}
+          ${filaGuia('escudo', '«…no acepta la cuenta BloK»', 'Repite el paso 3 y vuelve a guardarla aquí.')}
+          ${filaGuia('reloj', '«Falta guardar en la PC la cuenta de las cámaras»', 'Solo la primera vez, en la PC: Menú → Casas → «Cuenta de las cámaras BloK». Después se agrega sola.')}
+          ${filaGuia('casa', '«Esa cámara ya está en otra casa»', 'Ya estaba agregada. Para pasarla a esta casa, quítala primero de la otra.')}
+          ${filaGuia('info', 'Aviso «Firmware de la cámara sin probar»', 'Trae otra versión: la sirena podría no sonar. Pruébala antes de dejarla en la casa.')}
+        </div>
+      </section>
+      ${casa ? btn('nueva-camara', `Agregar la cámara en ${esc(casa.nombre || 'esta casa')}`, 'fuerte', 'adelante') : ''}`,
+    PROF_GUIA[desde]);
   }
 
   function htmlEstadoCamara(k) {
@@ -541,7 +608,8 @@
       ${nueva ? `<section class="aviso">
           <span class="aviso-icono">${icono('info', 'ic--20')}</span>
           <div class="aviso-cuerpo"><h2 class="aviso-titulo">Antes, con la app Tapo</h2>
-          <p class="aviso-texto">1. Conéctala al WiFi del mini router de esta casa.<br>2. En la cámara → Ajustes → Ajustes avanzados → Cuenta de la cámara, pon la cuenta BloK de siempre.<br>3. Copia su IP: Ajustes → Información del dispositivo.</p></div>
+          <p class="aviso-texto">1. Conéctala al WiFi del mini router de esta casa.<br>2. En la cámara → Ajustes → Ajustes avanzados → Cuenta de la cámara, pon la cuenta BloK de siempre.<br>3. Copia su IP: Ajustes → Información del dispositivo.</p>
+          ${enlaceGuia('nueva-camara', 'Ver la guía completa')}</div>
         </section>` : `<section class="grupo" id="estadoCamara">${htmlEstadoCamara(k)}</section>`}
       <form class="formulario" data-form="camara" data-id="${esc(k.id || '')}" novalidate>
         ${campo('kNombre', 'Nombre', `maxlength="30" required value="${esc(k.nombre || '')}"${nueva ? ' autofocus' : ''}`, 'Como la va a ver la familia en BloK: Entrada, Sala, Patio… Ellos también lo pueden cambiar en la app.')}
@@ -682,6 +750,7 @@
     'editar-casa': () => { admin.pila = ['inicio', 'casa', 'editar']; pantallaCasaForm(admin.casa); },
     'nuevo-pago': () => pantallaPagoForm(),
     'nueva-camara': () => pantallaCamaraForm(null),
+    'guia-camara': (b) => pantallaGuiaCamara(b.dataset.desde),
     'ver-camara': (b) => {
       const k = admin.camaras.find((x) => x.id === b.dataset.id);
       if (k) pantallaCamaraForm(k);

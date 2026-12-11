@@ -17,6 +17,14 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="../estilos.css">
 <link rel="stylesheet" href="../cuentas.css">
+<style>
+  /* Guía «Cómo agregar una cámara»: filas con texto largo, el círculo arriba y el número del paso en verde */
+  .guia-pasos .fila { align-items: flex-start; padding-block: var(--e-3); }
+  .guia-pasos .fila-sub { color: var(--tinta-2); }
+  .guia-pasos strong { font-weight: 600; color: var(--tinta); }
+  .guia-pasos--numeros .fila-icono { background: var(--verde-suave); color: var(--verde-texto); }
+  .guia-num { font-size: var(--t-16); font-weight: 600; font-variant-numeric: tabular-nums; }
+</style>
 </head>
 <body>
 <main class="cuentas" id="admin" aria-label="Administración de BloK"></main>
