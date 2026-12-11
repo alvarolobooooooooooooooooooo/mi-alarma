@@ -545,6 +545,102 @@ h1, h2, h3 { text-wrap: balance; }
   100% { transform: scale(1.06); opacity: 0; }
 }
 
+/* ---------- Lo urgente: un solo recuadro rojo ----------
+   La sirena sonando o un desconocido (app.js panelUrgente): qué pasa, y adentro los botones para apagarla o ver
+   quién es. El mismo rojo de la tarjeta de la cámara en alarma, y su latido: el ícono con dos anillos que salen. */
+
+.panel-urgente {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-4);
+  padding: var(--e-4);
+  border-radius: var(--c-32);
+  background: radial-gradient(120% 85% at 88% 0%, var(--rojo-brillo) 0%, var(--rojo) 58%);
+  color: var(--blanco);
+  box-shadow: var(--sombra-alta);
+}
+
+.panel-urgente-cabeza {
+  display: flex;
+  align-items: center;
+  gap: var(--e-4);
+  padding: var(--e-1) var(--e-1) 0;
+}
+
+.panel-urgente-latido {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--blanco);
+  color: var(--rojo);
+}
+.panel-urgente-latido .ic { width: 26px; height: 26px; }
+.panel-urgente-onda {
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, .6);
+  opacity: 0;
+}
+.panel-urgente-onda + .panel-urgente-onda { inset: -14px; }
+
+.panel-urgente-texto {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-1);
+}
+.panel-urgente-titulo {
+  font-size: var(--t-24);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -.01em;
+}
+.panel-urgente-sub { line-height: 1.4; color: rgba(255, 255, 255, .92); }
+
+.panel-urgente-botones {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-3);
+}
+
+/* Dentro del rojo: «Apagar sirena» en blanco (lo primero que se busca) y lo demás en vidrio. Texto a la izquierda y
+   el círculo a la derecha, como los demás botones fuertes (con dos clases: .boton, más abajo, los centra) */
+.boton.boton--blanco,
+.boton.boton--vidrio {
+  justify-content: space-between;
+  padding: 0 var(--e-2) 0 var(--e-6);
+  text-align: left;
+}
+.boton--blanco { background: var(--blanco); color: #A31A13; }
+.boton--blanco .boton-circulo { background: var(--rojo); color: var(--blanco); }
+.boton--vidrio {
+  background: rgba(255, 255, 255, .14);
+  color: var(--blanco);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .45);
+}
+.boton--vidrio .boton-circulo { background: var(--verde); color: var(--negro); }
+.boton--vidrio-blanco .boton-circulo { background: var(--blanco); color: var(--negro); }
+.panel-urgente .boton:disabled { background: rgba(255, 255, 255, .25); color: rgba(255, 255, 255, .8); box-shadow: none; }
+.panel-urgente .boton:disabled .boton-circulo { background: rgba(255, 255, 255, .3); color: var(--blanco); }
+
+@media (hover: hover) and (pointer: fine) {
+  .boton--blanco:not(:disabled):hover { filter: brightness(.95); }
+  .boton--vidrio:not(:disabled):hover { background: rgba(255, 255, 255, .22); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .panel-urgente-onda { animation: onda 1.2s ease-out infinite; }
+  .panel-urgente-onda + .panel-urgente-onda { animation-delay: .6s; }
+}
+
 /* ---------- Botones: píldoras ---------- */
 
 .acciones {

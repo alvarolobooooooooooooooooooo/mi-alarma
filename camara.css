@@ -22,6 +22,44 @@
   border-radius: var(--c-24);
 }
 
+/* En la alerta (v107): la cara de cerca a la izquierda, debajo de la foto, y al lado qué es. Se toca y se ve grande
+   (.cara-grande, en una hoja): así la foto, la cara y las llamadas caben sin una cosa encima de la otra */
+.cara-fila {
+  display: flex;
+  align-items: center;
+  gap: var(--e-4);
+}
+.cara-fila-foto {
+  flex: 0 0 46%;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: var(--c-24);
+  cursor: zoom-in;
+  transition: transform 160ms var(--ease-out);
+}
+.cara-fila-foto:active { transform: scale(.97); }
+.cara-fila-foto .cara-de-cerca { width: 100%; }
+.cara-fila-texto {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-1);
+}
+.cara-fila-titulo { font-size: var(--t-16); font-weight: 600; }
+.cara-fila-sub { font-size: var(--t-14); color: var(--tinta-2); }
+
+.cara-grande {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  margin: 0 auto;
+  aspect-ratio: 7 / 8;
+  object-fit: contain;
+  background: var(--negro);
+  border-radius: var(--c-24);
+}
+
 /* Zona de vigilancia: la foto de la cámara y encima la zona que se va marcando con toques */
 .zona-lienzo {
   position: relative;

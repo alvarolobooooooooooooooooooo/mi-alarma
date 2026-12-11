@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '106'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '107'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -587,9 +587,10 @@
       </a>`;
     };
     partes.push(`<section class="mosaico menu">${camaras().map(tarjeta).join('')}</section>`);
-    partes.push(botonApagarSirena());
-    partes.push(avisoSinSonar());
-    if (alertaActiva()) partes.push(botonesEmergencia());
+    // Sonando o con un desconocido: un solo recuadro (apagar y «Ver la foto y llamar»), no botones sueltos. Mientras
+    // suena, el recuadro ya dice si es una prueba sin sonar: el aviso amarillo de la prueba sobraría
+    partes.push(panelUrgente('inicio'));
+    if (!sirenaSonando()) partes.push(avisoSinSonar());
     if (real && st.conexion !== 'en_linea') partes.push(avisoConexion());
     if (real && camaras().length) {
       partes.push(`<div class="acciones">${boton({ accion: 'ir-envivo', tipo: 'fuerte', ic: 'camara',
@@ -1263,6 +1264,10 @@
       case 'cara': // la cara del intruso, de cerca: llega con la alerta y se cambia sola si después se vio mejor
         cam.caraUrl = urlDeImagen(cam.caraUrl, datos);
         cam.caraBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
+        { // la hoja con su cara grande, si está abierta: la nueva (la vieja ya se soltó)
+          const grande = document.querySelector('#hoja .cara-grande');
+          if (grande && cam === camAlerta()) { if (cam.caraUrl) grande.src = cam.caraUrl; else cerrarHoja(); }
+        }
         break;
       case 'vivo':
         recibirVivo(cam, jsonDe(datos));
@@ -1445,9 +1450,14 @@
     else { render(); nota(`Listo: Face ID en este teléfono es de ${nombre}.`); }
   }
 
-  function botonFaceID() {
+  // Face ID tiene sentido si alguna cámara en línea espera una cara, suena o tiene a un desconocido
+  function faceIdPosible() {
     const esperando = camaras().some((c) => enLinea(c) && ['aviso', 'alarma'].includes(sirenaCamara(c)));
-    if (!camaras().some(enLinea) || !(esperando || alertaActiva())) return '';
+    return camaras().some(enLinea) && (esperando || alertaActiva());
+  }
+
+  function botonFaceID() {
+    if (!faceIdPosible()) return '';
     return `<div class="acciones">${boton({ accion: 'faceid', texto: 'Soy yo: desactivar con Face ID', tipo: 'fuerte', ic: 'escanear' })}
       <p class="ayuda">Desactiva la sirena y las alertas hasta que no quede nadie a la vista.</p></div>`;
   }
@@ -3046,6 +3056,58 @@
       <p class="ayuda">${texto}</p></div>`;
   }
 
+  /*
+    Lo urgente (la sirena sonando o un desconocido) en UN recuadro rojo: qué pasa y qué se puede hacer, con el latido
+    de BloK. Antes eran botones de colores uno encima del otro (rojo, blanco, naranja, rojo), cada uno con su nota:
+    «es un solo relajo» (el usuario, 2026-12-11). Inicio: «Apagar sirena» y «Ver la foto y llamar» (las llamadas van
+    en Alerta, debajo de la foto: se mira antes de llamar). Alerta: «Apagar sirena» y Face ID.
+  */
+  function panelUrgente(donde, cam = null) {
+    const suena = sirenaSonando();
+    // Sonando: las que suenan. Si no: en Alerta, la de esa alerta; en Inicio, las que tienen a un desconocido
+    const cuales = suena ? camaras().filter((c) => sirenaCamara(c) === 'alarma')
+      : donde === 'alerta' ? (cam && alertaDe(cam) ? [cam] : []) : camaras().filter(alertaDe);
+    if (!cuales.length) return '';
+    const prueba = suena && !!casa().ajustes.sirena_prueba;
+    const conFaceId = donde === 'alerta' && faceIdPosible();
+    // En qué cámaras, si hay varias: la sirena puede sonar en otra que la de esta alerta (que ya lo dice el título)
+    const enCuales = variasCamaras() && (donde === 'inicio' || (suena && !(cuales.length === 1 && cuales[0] === cam)))
+      ? `En «${cuales.map((c) => esc(nombreCamara(c))).join('» y «')}». ` : '';
+    let titulo;
+    let sub;
+    if (suena) {
+      titulo = prueba ? 'La sirena habría sonado' : '¡Sirena sonando!';
+      sub = prueba ? 'Estás probando sin sonar: no suena.' : 'No reconoció a nadie de la familia.';
+    } else {
+      titulo = donde === 'alerta' ? 'No la reconoce' : cuales.length > 1 ? 'Personas desconocidas' : tituloAlerta(cuales[0].alerta);
+      sub = 'La cámara no la reconoce como de la familia.';
+    }
+    if (conFaceId) sub += ' Si eres tú, usa Face ID.'; // sin cortar «Face ID» en dos renglones (letra grande)
+    const botones = [];
+    if (suena) {
+      botones.push(`<button type="button" class="boton boton--blanco" data-accion="apagar-sirena"${cuales.some(enLinea) ? '' : ' disabled'}>
+        <span>Apagar sirena</span><span class="boton-circulo">${icono('volumenX', 'ic--20')}</span></button>`);
+    }
+    if (conFaceId) {
+      botones.push(`<button type="button" class="boton boton--vidrio" data-accion="faceid">
+        <span>Soy yo: desactivar con Face&nbsp;ID</span><span class="boton-circulo">${icono('escanear', 'ic--20')}</span></button>`);
+    }
+    if (donde === 'inicio') {
+      botones.push(`<a class="boton boton--vidrio boton--vidrio-blanco" href="#alerta" data-camara="${esc(cuales[0].id)}">
+        <span>Ver la foto y llamar</span><span class="boton-circulo">${icono('adelante', 'ic--20')}</span></a>`);
+    }
+    return `<section class="panel-urgente" aria-labelledby="panelUrgenteTitulo">
+      <div class="panel-urgente-cabeza">
+        <span class="panel-urgente-latido" aria-hidden="true"><span class="panel-urgente-onda"></span><span class="panel-urgente-onda"></span>${icono(suena ? 'volumen' : 'escudoAlerta')}</span>
+        <div class="panel-urgente-texto">
+          <h2 class="panel-urgente-titulo" id="panelUrgenteTitulo">${esc(titulo)}</h2>
+          <p class="panel-urgente-sub">${enCuales}${esc(sub)}</p>
+        </div>
+      </div>
+      ${botones.length ? `<div class="panel-urgente-botones">${botones.join('')}</div>` : ''}
+    </section>`;
+  }
+
   // La cámara de la pantalla Alerta: la que se está viendo, si tiene algo urgente; si no, la urgente más nueva
   function camAlerta() {
     const urgente = (c) => alertaDe(c) || ['alarma', 'aviso'].includes(sirenaCamara(c));
@@ -3068,7 +3130,10 @@
     const a = cam.alerta && (cam.alerta.estado === 'activa' || !cam.alerta.t || Date.now() / 1000 - cam.alerta.t < 6 * 3600)
       ? cam.alerta : null;
     const cual = variasCamaras() ? nombreCamara(cam) : '';
-    const partes = [volverInicio(), botonApagarSirena()];
+    const partes = [volverInicio()];
+    // La alerta de ahora: el recuadro rojo (qué pasa, apagar y Face ID), la foto y las llamadas, cada cosa en su grupo
+    if (a && (a.estado === 'activa' || sirenaSonando())) return partes.concat(partesAlerta(cam, a, cual)).join('');
+    partes.push(botonApagarSirena());
     // Reconoció a la familia o se desactivó con Face ID: en pausa hasta que no quede nadie a la vista. También si
     // queda guardada una alerta ya cerrada: antes, al reconocerte, la pantalla mostraba esa alerta vieja
     if (!(a && a.estado === 'activa') && (sirenaCamara(cam) === 'familia' || sirenaCamara(cam) === 'silenciada')) {
@@ -3101,34 +3166,73 @@
       partes.push(botonesEmergencia());
       return partes.join('');
     }
-    const textos = {
-      activa: 'La cámara no la reconoce como de la familia. Puede equivocarse: mira la foto antes de llamar.',
-      vista: 'Alguien de la familia ya revisó esta alerta.',
-      familia: `La cámara lo reconoció${a.via === 'ropa' ? ' por la ropa' : ''}: no hay peligro.`,
-    };
-    partes.push(titular(tituloAlerta(a), (cual ? esc(cual) + ' · ' : '') + cuando(a.t)));
-    partes.push(`<section class="alerta-cabeza alerta-cabeza--${esc(a.estado)}">
-      <span class="alerta-icono">${icono(a.estado === 'familia' ? 'escudoCheck' : 'escudoAlerta', 'ic--20')}</span>
-      <p class="alerta-texto">${textos[a.estado] || textos.activa}</p>
-    </section>`);
-    partes.push(botonFaceID());
-    if (cam.fotoUrl) {
-      partes.push(`<img class="camara-foto" src="${cam.fotoUrl}" alt="Foto de la cámara en el momento de la alerta, con la persona marcada en rojo">`);
-      // La foto del intruso: la PC se queda con la foto donde mejor se vio su cara y la recorta de la imagen original
-      if (caraDeCerca(cam)) {
-        partes.push(`<section class="grupo">
-          <h2 class="rotulo-seccion">Su cara, de cerca</h2>
-          <img class="cara-de-cerca" src="${cam.caraUrl}" alt="La cara de la persona, de cerca, de la foto donde mejor se vio">
-        </section>`);
-      }
-      partes.push(boton({ accion: 'guardar-foto-alerta', texto: caraDeCerca(cam) ? 'Guardar las fotos en la galería' : 'Guardar foto en la galería', tipo: 'suave', ic: 'descargar' }));
+    // Una alerta de antes (ya revisada o de la familia) sin nada sonando: lo mismo, con su franja en vez del recuadro
+    return partes.concat(partesAlerta(cam, a, cual)).join('');
+  }
+
+  /*
+    La pantalla de una alerta, en orden y por grupos (v107, «que no sea un relajo»): el título; el recuadro rojo con
+    lo que pasa, «Apagar sirena» y Face ID; «¿Quién es?» con la foto y su cara de cerca al lado (se toca y se ve
+    grande); «¿No es de la familia?» con las dos llamadas; y al final «Ya lo revisé». Cada nota, una sola vez.
+  */
+  function partesAlerta(cam, a, cual) {
+    const partes = [titular(tituloAlerta(a), (cual ? esc(cual) + ' · ' : '') + cuando(a.t))];
+    const panel = panelUrgente('alerta', cam);
+    if (panel) partes.push(panel);
+    if (!panel || a.estado !== 'activa') { // la de esta cámara ya se revisó o era de la familia (o suena otra)
+      const textos = {
+        activa: 'La cámara no la reconoce como de la familia. Puede equivocarse: mira la foto antes de llamar.',
+        vista: 'Alguien de la familia ya revisó esta alerta.',
+        familia: `La cámara lo reconoció${a.via === 'ropa' ? ' por la ropa' : ''}: no hay peligro.`,
+      };
+      partes.push(`<section class="alerta-cabeza alerta-cabeza--${esc(a.estado)}">
+        <span class="alerta-icono">${icono(a.estado === 'familia' ? 'escudoCheck' : 'escudoAlerta', 'ic--20')}</span>
+        <p class="alerta-texto">${textos[a.estado] || textos.activa}</p>
+      </section>`);
+      if (!panel) partes.push(botonFaceID());
     }
-    if (a.estado !== 'familia') partes.push(botonesEmergencia());
+    if (cam.fotoUrl) {
+      // La foto del intruso: la PC se queda con la foto donde mejor se vio su cara y la recorta de la imagen original
+      const cara = caraDeCerca(cam);
+      partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">${a.estado === 'familia' ? 'Lo que vio la cámara' : '¿Quién es?'}</h2>
+        <img class="camara-foto" src="${cam.fotoUrl}" alt="Foto de la cámara en el momento de la alerta, con la persona marcada en rojo">
+        ${cara ? `<div class="cara-fila">
+          <button type="button" class="cara-fila-foto" data-accion="ver-cara" aria-label="Ver su cara más grande">
+            <img class="cara-de-cerca" src="${cam.caraUrl}" alt="La cara de la persona, de cerca, de la foto donde mejor se vio">
+          </button>
+          <div class="cara-fila-texto">
+            <p class="cara-fila-titulo">Su cara, de cerca</p>
+            <p class="cara-fila-sub">Tócala para verla más grande.</p>
+          </div>
+        </div>` : ''}
+        <button type="button" class="enlace" data-accion="guardar-foto-alerta">${icono('descargar', 'ic--20')}<span>${cara ? 'Guardar las fotos en la galería' : 'Guardar la foto en la galería'}</span></button>
+      </section>`);
+    }
+    if (a.estado !== 'familia') {
+      partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">¿No es de la familia?</h2>
+        ${botonesEmergencia()}
+        ${a.estado === 'activa' && panel ? '<p class="ayuda">La cámara puede equivocarse: mira la foto antes de llamar.</p>' : ''}
+      </section>`);
+    }
     const mas = [];
     if (a.estado === 'activa') mas.push(boton({ accion: 'alerta-vista', texto: 'Ya lo revisé, todo bien', tipo: 'suave', ic: 'check' }));
     mas.push(`<a class="enlace" href="#camara" data-camara="${esc(cam.id)}">Ver la cámara ${icono('derecha', 'ic--20')}</a>`);
     partes.push(`<section class="grupo">${mas.join('')}</section>`);
-    return partes.join('');
+    return partes;
+  }
+
+  // Su cara, de cerca, grande (desde la alerta): con el botón para guardar las fotos
+  function hojaCara() {
+    const c = camAlerta();
+    if (!caraDeCerca(c)) return;
+    abrirHoja('Su cara, de cerca', `<div class="formulario">
+      <img class="cara-grande" src="${c.caraUrl}" alt="La cara de la persona, de cerca, de la foto donde mejor se vio">
+      <div class="formulario-botones">
+        ${boton({ accion: 'guardar-foto-alerta', texto: 'Guardar las fotos en la galería', tipo: 'fuerte', ic: 'descargar' })}
+      </div>
+    </div>`);
   }
 
   /* ---------- Fotos de la familia ----------
@@ -4164,7 +4268,7 @@
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
     { id: 'cara', ic: 'imagen', titulo: 'La foto del intruso', sub: 'Su cara, lo más clara posible', pasos: [
       { ic: 'camara', texto: 'Si la cámara ve a alguien que <strong>no es de tu familia</strong>, mira su cara en <strong>muchas fotos</strong> y se queda con la foto donde <strong>mejor se ve</strong>.' },
-      { ic: 'imagen', texto: 'En la alerta vas a ver esa foto y, abajo, <strong>«Su cara, de cerca»</strong>.' },
+      { ic: 'imagen', texto: 'En la alerta, en <strong>«¿Quién es?»</strong>, vas a ver esa foto y, abajo, <strong>«Su cara, de cerca»</strong>. <strong>Tócala</strong> para verla grande.' },
       { ic: 'reloj', texto: 'Si después la cámara <strong>ve mejor su cara</strong>, las fotos <strong>se cambian solas</strong> por las mejores.' },
       { ic: 'descargar', texto: 'Toca <strong>«Guardar las fotos en la galería»</strong> y quedan en tu celular. Te sirven si tienes que mostrarlas, por ejemplo a la <strong>policía</strong>.' },
       { ic: 'pelicula', texto: 'Si sonó la sirena, las fotos también quedan en <strong>Videos</strong>, debajo del video de lo que pasó. Se guardan juntos.' },
@@ -4172,7 +4276,8 @@
     ] },
     { id: 'sirena', ic: 'volumenX', titulo: 'Apagar la sirena', sub: 'Si suena y no hay peligro', pasos: [
       { ic: 'volumen', texto: 'Si la sirena suena y no hay peligro, <strong>abre BloK</strong>.' },
-      { ic: 'volumenX', texto: () => `En <strong>Inicio</strong> aparece un botón rojo: <strong>«Apagar sirena»</strong>. Tócalo${variasCamaras() ? ' y se callan <strong>todas las cámaras</strong>' : ''}.` },
+      { ic: 'volumenX', texto: () => `En <strong>Inicio</strong> y en la alerta aparece un <strong>recuadro rojo</strong> que dice <strong>«¡Sirena sonando!»</strong>. Toca su botón blanco, <strong>«Apagar sirena»</strong>${variasCamaras() ? ', y se callan <strong>todas las cámaras</strong>' : ''}.` },
+      { ic: 'escanear', texto: 'Si eres tú, en la alerta también puedes tocar <strong>«Soy yo: desactivar con Face ID»</strong>, dentro del mismo recuadro.' },
       { ic: 'escanear', texto: 'También se calla sola si la cámara <strong>reconoce tu cara</strong>.' },
       { ic: 'reloj', texto: () => (casa().ajustes.sirena_s
         ? `Si nadie la apaga, se calla sola a los <strong>${casa().ajustes.sirena_s / 60} minutos</strong>. Puedes cambiarlo en <strong>Ajustes</strong>.`
@@ -4201,8 +4306,9 @@
       { ic: 'volumen', texto: 'Cuando llega alguien de la familia, la cámara puede <strong>saludarlo</strong>: «Te he reconocido. Bienvenido.»' },
     ], probar: { texto: 'Ver la familia', href: '#familia', ic: 'usuarios' } },
     { id: 'llamar', ic: 'telefono', titulo: 'Pedir ayuda', sub: 'Llamar a la caseta o al 911', pasos: [
-      { ic: 'escudoAlerta', texto: 'Si la cámara ve a un <strong>desconocido</strong>, en Inicio aparecen botones para llamar.' },
-      { ic: 'telefono', texto: () => `Toca <strong>«Llamar a la caseta»</strong> o <strong>«Llamar al ${esc(prefs.contactos.emergencias || '911')}»</strong> y tu teléfono llama.` },
+      { ic: 'escudoAlerta', texto: 'Si la cámara ve a un <strong>desconocido</strong>, en Inicio aparece un <strong>recuadro rojo</strong>. Toca <strong>«Ver la foto y llamar»</strong>.' },
+      { ic: 'imagen', texto: 'Mira <strong>su foto</strong> en <strong>«¿Quién es?»</strong>: la cámara puede equivocarse.' },
+      { ic: 'telefono', texto: () => `Más abajo, en <strong>«¿No es de la familia?»</strong>, toca <strong>«Llamar a la caseta»</strong> o <strong>«Llamar al ${esc(prefs.contactos.emergencias || '911')}»</strong> y tu teléfono llama.` },
       { ic: 'info', texto: 'BloK <strong>no llama solo</strong>: así no hay llamadas por error.' },
       { ic: 'casa', texto: 'El número de la caseta se guarda en <strong>Ajustes → Emergencias</strong>.' },
     ], probar: { texto: 'Ver los números', accion: 'contactos', ic: 'telefono' } },
@@ -4864,7 +4970,7 @@
 
   // Al pasar a desconocido o sirena, el centro del radar da un golpe: el cambio de estado no pasa desapercibido
   function golpeAlarma() {
-    const centro = document.querySelector('.heroe .radar-centro');
+    const centro = document.querySelector('.heroe .radar-centro, .panel-urgente-latido');
     if (!centro || menosMovimiento.matches || !centro.animate) return;
     centro.animate(
       [{ transform: 'scale(0.9)' }, { transform: 'scale(1)' }],
@@ -5190,6 +5296,9 @@
         break;
       case 'guardar-foto-alerta':
         guardarFotoAlerta(camAlerta());
+        break;
+      case 'ver-cara':
+        hojaCara();
         break;
       case 'guardar-foto-ahora':
         guardarFoto(camVista().instantaneaBlob, nombreFoto('camara'));
