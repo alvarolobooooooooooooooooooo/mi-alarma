@@ -847,6 +847,15 @@ button.video-tarjeta:active .video-ventana { transform: scale(.97); }
   font-size: var(--t-14);
   font-weight: 600;
 }
+/* La grabaste tú en «Ver en vivo» (v113): la misma píldora, en gris (no es un aviso) */
+.video-manual {
+  padding: 1px 8px;
+  border-radius: var(--pildora);
+  background: var(--superficie-2);
+  color: var(--tinta-2);
+  font-size: var(--t-14);
+  font-weight: 600;
+}
 .video-sub {
   overflow: hidden;
   font-size: var(--t-14);

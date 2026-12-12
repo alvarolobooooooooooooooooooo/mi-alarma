@@ -4,7 +4,7 @@
   internet. Los mensajes con la cámara (MQTT) nunca pasan por aquí.
   Al cambiar cualquier archivo de la app, sube el número de CACHE (y el de VERSION en app.js, que es el mismo).
 */
-const CACHE = 'mi-alarma-v112';
+const CACHE = 'mi-alarma-v113';
 
 const ARCHIVOS = [
   './',

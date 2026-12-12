@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '112'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '113'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -1714,6 +1714,9 @@
   const VIVO_MAX_MS = 10 * 60 * 1000;      // se pausa solo: cuida el internet de la casa (la cámara sube el video)
   const GRABACION_MAX_MS = 5 * 60 * 1000;  // la grabación vive en la memoria del celular hasta guardarla
   const TIPOS_GRABACION = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  // Con el sonido de la cámara: MP4 sin decir códecs (cada navegador pone los suyos: el iPhone, H.264 + AAC). Pedir
+  // «avc1,mp4a.40.2» lo aceptaba Edge y después la grabación quedaba vacía (EncodingError, medido 2026-12-12)
+  const TIPOS_GRABACION_SONIDO = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   const vivo = {
     sel: '',                               // la cámara elegida en la grilla: Hablar, Escuchar, Foto y Grabar van a ella
     sola: '',                              // entrando desde la pantalla de una cámara: solo esa (si no, todas en grilla)
@@ -1830,7 +1833,7 @@
     if (!hayVivo()) { clearTimeout(vivo.limite); vivo.limite = 0; }
   }
 
-  // Todas: al salir de la pantalla o de BloK. Una grabación en curso se termina y queda en «Grabaciones sin guardar».
+  // Todas: al salir de la pantalla o de BloK. Una grabación en curso se termina y queda en «Videos».
   function pararVivo() {
     terminarHablar();
     soltarMicrofonos();
@@ -1860,8 +1863,10 @@
 
   // Qué se graba. En el iPhone, el MediaRecorder de Safari no graba bien el video que llega por WebRTC (la grabación
   // quedaba vacía, lo vio el usuario el 2026-12-07): se graba lo que se ve, copiado a un lienzo. En los demás, el
-  // video tal cual (y el sonido si está «Escuchando»).
-  function fuenteGrabacion(id, s) {
+  // video tal cual. Con el sonido de la cámara aunque no esté «Escuchando» (el usuario, 2026-12-11: «no se escucha el
+  // audio»): conAudio false = solo el video (si con sonido este celular no pudo grabar, vivo.grabarSinAudio)
+  function fuenteGrabacion(id, s, conAudio) {
+    const audio = conAudio ? s.stream.getAudioTracks().filter((t) => t.readyState === 'live') : [];
     const v = videoDe(id);
     if (esIOS() && v && HTMLCanvasElement.prototype.captureStream) {
       const lienzo = document.createElement('canvas');
@@ -1882,11 +1887,12 @@
         requestAnimationFrame(dibujar);
       };
       dibujar();
-      const stream = lienzo.captureStream(15);
-      return { stream, parar: () => { sigue = false; stream.getTracks().forEach((t) => t.stop()); } };
+      const lienzoStream = lienzo.captureStream(15);
+      // (el sonido es el del video en vivo: al terminar se apaga solo lo del lienzo, el en vivo sigue sonando)
+      return { stream: new MediaStream([...lienzoStream.getVideoTracks(), ...audio]), conAudio: audio.length > 0,
+        parar: () => { sigue = false; lienzoStream.getTracks().forEach((t) => t.stop()); } };
     }
-    const pistas = [...s.stream.getVideoTracks(), ...(vivo.sonido ? s.stream.getAudioTracks() : [])];
-    return { stream: new MediaStream(pistas), parar: () => {} };
+    return { stream: new MediaStream([...s.stream.getVideoTracks(), ...audio]), conAudio: audio.length > 0, parar: () => {} };
   }
 
   // Pantalla completa: el cuadro del video (con «En vivo» y el reloj de la grabación) donde se puede; en el iPhone,
@@ -1922,6 +1928,7 @@
      hablando, 2026-12-08): se apaga en cuanto se suelta, al salir de la pantalla o de BloK, y si el iPhone mostró su
      permiso (ese cuadro se queda con el «soltar» y la app creía que seguía apretado) no se habla hasta apretar de nuevo. */
   const HABLAR_MAX_MS = 60000;
+  const HABLAR_COLA_MS = 300;     // el micrófono sigue esto después de soltar (ver terminarHablar)
   // Abrir el micrófono tardó más: el iPhone mostró su permiso y el dedo ya no está. Con 900 ms, en el iPhone con el
   // sonido de la cámara puesto («Escuchar») abrirlo puede tardar más sin preguntar nada, y se cortaba (2026-12-08)
   const PERMISO_MS = 1500;
@@ -1945,7 +1952,7 @@
       nota('Este celular no puede hablar por la cámara.', 'error');
       return;
     }
-    const h = { sesion: idSesion(), cam: c.id, suelto: false, ctx: null, mic: null, nodo: null, limite: 0 };
+    const h = { sesion: idSesion(), cam: c.id, suelto: false, ctx: null, mic: null, nodo: null, limite: 0, apretado: performance.now() };
     vivo.habla = h;
     vivo.hablaEstado = 'abriendo';
     // La bocina se abre ya, sin voz: cuando llegue la primera, la PC ya la tiene abierta. Si al final no se habla
@@ -2031,6 +2038,15 @@
       for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
       cliente.publish(temaDe(c) + 'cmd', 'hablar:' + JSON.stringify({ sesion: h.sesion, a: btoa(bin) }), { qos: 0 });
       h.trozos = (h.trozos || 0) + 1;
+      // Para diag/hablar: cuánto tardó la primera voz desde que apretó, y si salieron parejas (cada 80 ms) o a saltos
+      const ahora = performance.now();
+      if (h.primera == null) h.primera = ahora - h.apretado;
+      else {
+        const entre = ahora - h.ultimoEnvio;
+        h.maxEntre = Math.max(h.maxEntre || 0, entre);
+        if (entre > 250) h.lentos = (h.lentos || 0) + 1;
+      }
+      h.ultimoEnvio = ahora;
     }
     if (d.fin) {
       mandarFin(h);
@@ -2045,26 +2061,51 @@
     h.finMandado = true;
     cliente.publish(temaDe(c) + 'cmd', 'hablar:' + JSON.stringify({ sesion: h.sesion, fin: true, n: h.trozos || 0,
       audio: h.ctx ? h.ctx.state : '', rehecho: !!h.rehecho }), { qos: 1 });
+    anotarHablar(h);
+  }
+
+  /* Cómo fue cada vez que habló (diag/hablar, retenido: lo lee BloK, como diag/pantalla). El usuario, 2026-12-11:
+     «hay cosas que digo y se corta o sale con mucho delay». La PC ya anota los huecos (la voz le llegó tarde); con
+     esto se sabe si fue el celular (tardó en abrir el micrófono, o la mandó a saltos: «lentos», más de 250 ms entre
+     dos trozos de 80 ms) o el internet (el celular la mandó pareja y a la PC le llegó a saltos). */
+  const diagHablar = [];
+  function anotarHablar(h) {
+    diagHablar.unshift({ t: Math.round(Date.now() / 1000), cam: h.cam, n: h.trozos || 0,
+      abrio_ms: h.primera == null ? null : Math.round(h.primera), apretado_ms: h.soltado ? Math.round(h.soltado - h.apretado) : null,
+      max_ms: Math.round(h.maxEntre || 0), lentos: h.lentos || 0, escuchando: !!vivo.sonido,
+      audio: h.ctx ? h.ctx.state : '', rehecho: !!h.rehecho });
+    diagHablar.length = Math.min(diagHablar.length, 15);
+    try {
+      if (cliente && cliente.connected) cliente.publish(base() + 'diag/hablar', JSON.stringify({ version: VERSION, ua: navigator.userAgent, veces: diagHablar }),
+        { qos: 0, retain: true });
+    } catch (e) { /* sin conexión: va con la próxima */ }
   }
 
   // Soltó el botón: lo que quedaba en el micrófono se manda y la PC termina de tocarlo
   function terminarHablar() {
     const h = vivo.habla;
     if (!h) return;
+    const hablaba = vivo.hablaEstado === 'hablando';
     vivo.habla = null;
     vivo.hablaEstado = '';
     h.suelto = true;
+    h.soltado = performance.now();
     clearTimeout(h.limite);
     clearTimeout(h.vigia);
-    // El micrófono se apaga YA: lo dicho hasta aquí ya está en el worklet, que manda lo último con «fin»
-    if (h.mic) h.mic.getTracks().forEach((t) => t.stop());
-    if (h.nodo) {
-      h.nodo.port.postMessage('fin'); // contesta con el último pedazo y fin (mandarVoz)
-      setTimeout(() => { mandarFin(h); cerrarHabla(h); }, 1000); // con el audio trabado no contesta: el fin igual
-    } else {
-      mandarFin(h);
-      cerrarHabla(h);
-    }
+    const cerrar = () => {
+      if (h.mic) h.mic.getTracks().forEach((t) => t.stop());
+      if (h.nodo && !h.cerrado) {
+        h.nodo.port.postMessage('fin'); // contesta con el último pedazo y fin (mandarVoz)
+        setTimeout(() => { mandarFin(h); cerrarHabla(h); }, 1000); // con el audio trabado no contesta: el fin igual
+      } else {
+        mandarFin(h);
+        cerrarHabla(h);
+      }
+    };
+    // Hablando: el micrófono sigue HABLAR_COLA_MS después de soltar (se suelta al terminar la última palabra y el
+    // audio del celular va unos milisegundos atrás: se comía la última sílaba). Si no llegó a hablar, se apaga ya
+    if (hablaba && h.nodo && !h.cerrado) setTimeout(cerrar, HABLAR_COLA_MS);
+    else cerrar();
   }
 
   function cerrarHabla(h) {
@@ -2105,18 +2146,29 @@
     const s = sesionDe(id);
     if (!s || !s.stream || s.estado !== 'en_vivo' || vivo.rec) return;
     if (!window.MediaRecorder) { nota('Este celular no puede grabar el video.', 'error'); return; }
-    const tipo = TIPOS_GRABACION.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-    // La cámara manda ~0.25 Mbps (su video ligero): grabarlo a más solo hace el archivo más pesado, no más nítido.
-    // 0.5 Mbps: 5 minutos ≈ 19 MB en el celular (con 0.8 eran ~30 MB).
-    const opciones = { videoBitsPerSecond: 500000 };
-    if (tipo) opciones.mimeType = tipo;
-    let rec;
-    const fuente = fuenteGrabacion(id, s);
-    try {
-      rec = new MediaRecorder(fuente.stream, opciones);
-      rec.start(1000);
-    } catch (e) {
-      fuente.parar();
+    // Con el sonido de la cámara; si este celular no puede grabarlo (no arranca, o la grabación quedó vacía), sin él
+    let rec, fuente, tipo;
+    for (const conAudio of vivo.grabarSinAudio ? [false] : [true, false]) {
+      fuente = fuenteGrabacion(id, s, conAudio);
+      const tipos = fuente.conAudio ? TIPOS_GRABACION_SONIDO : TIPOS_GRABACION;
+      tipo = tipos.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      // La cámara manda ~0.25 Mbps (su video ligero): grabarlo a más solo hace el archivo más pesado, no más nítido.
+      // 0.5 Mbps: 5 minutos ≈ 19 MB en el celular (con 0.8 eran ~30 MB). El sonido de la cámara es de teléfono (8 kHz):
+      // con 48 kbps sobra (+2 MB en 5 minutos)
+      const opciones = { videoBitsPerSecond: 500000 };
+      if (fuente.conAudio) opciones.audioBitsPerSecond = 48000;
+      if (tipo) opciones.mimeType = tipo;
+      try {
+        rec = new MediaRecorder(fuente.stream, opciones);
+        rec.start(1000);
+        break;
+      } catch (e) {
+        rec = null;
+        fuente.parar();
+        if (!fuente.conAudio) break;
+      }
+    }
+    if (!rec) {
       nota('Este celular no pudo empezar a grabar.', 'error');
       return;
     }
@@ -2139,15 +2191,27 @@
     let fallo = '';
     rec.onerror = (e) => { fallo = (e && e.error && e.error.name) || 'error'; };
     // El último trozo puede llegar después de «stop» (Safari): el archivo se arma un momento después
-    rec.onstop = () => setTimeout(() => {
+    // Va sola a «Videos», marcada «Manual» (el usuario, 2026-12-11: «tiene que salir en videos, algún marcador de que
+    // es manual», y no quedarse en la pantalla de la cámara sin poder verla). Si este celular no puede guardar videos
+    // (modo privado), queda abajo en «Grabaciones sin guardar», como antes
+    const conAudio = fuente.conAudio;
+    rec.onstop = () => setTimeout(async () => {
       fuente.parar();
       const t = (rec.mimeType || tipo || 'video/webm').split(';')[0];
       const blob = new Blob(trozos, { type: t });
       const ms = Date.now() - desde;
+      anotarGrabacion({ tipo: rec.mimeType || tipo, conAudio, bytes: blob.size, ms, fallo });
       if (blob.size) {
-        vivo.grabaciones.unshift({ blob, tipo: t, ms, t: desde, cam: c ? c.id : '', nombre: nombreVideo(c, desde, t) });
-        nota(conHd ? 'Grabación lista: guárdala en el celular. La de 1080p llega a «Videos» en un momento.' : 'Grabación lista: guárdala en el celular.');
+        const g = { blob, tipo: t, ms, t: desde, cam: c ? c.id : '', nombre: nombreVideo(c, desde, t), audio: conAudio };
+        if (await guardarGrabacionEnVideos(g)) {
+          nota(conHd ? 'Grabación guardada en «Videos». La de 1080p llega ahí en un momento.' : 'Grabación guardada en «Videos».');
+        } else {
+          vivo.grabaciones.unshift(g);
+          nota('Grabación lista: guárdala en el celular.');
+        }
       } else {
+        // Grabó un rato con sonido y no salió nada: la próxima, sin el sonido (cortada enseguida, no es por el sonido)
+        if (conAudio && ms > 1500) vivo.grabarSinAudio = true;
         nota(`La grabación quedó vacía${fallo ? ` (${fallo})` : ''}. Inténtalo otra vez.`, 'error');
       }
       render();
@@ -2204,6 +2268,37 @@
     const c = camDe(vivo.sel);
     const quien = c && variasCamaras() ? '-' + nombreCamara(c).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : '';
     guardarFoto(new Blob([bytes], { type: 'image/jpeg' }), nombreFoto('blok' + quien, 0));
+  }
+
+  // Cómo salió cada grabación (diag/grabar, retenido, como diag/hablar): si el sonido de la cámara no queda en las
+  // del iPhone, se sabe por aquí (con sonido y vacía: la próxima va sin él, vivo.grabarSinAudio)
+  const diagGrabar = [];
+  function anotarGrabacion(d) {
+    diagGrabar.unshift({ t: Math.round(Date.now() / 1000), ...d, ms: Math.round(d.ms) });
+    diagGrabar.length = Math.min(diagGrabar.length, 10);
+    try {
+      if (cliente && cliente.connected) {
+        cliente.publish(base() + 'diag/grabar', JSON.stringify({ version: VERSION, ua: navigator.userAgent, veces: diagGrabar }),
+          { qos: 0, retain: true });
+      }
+    } catch (e) { /* sin conexión */ }
+  }
+
+  // La grabación de «Grabar» a «Videos» (en este celular, como los de la alarma; la PC ni se entera): marcada manual,
+  // con su tipo (MP4 en el iPhone, WebM en otros) y si lleva sonido. Ya «vista»: la grabó él, no es un aviso nuevo
+  async function guardarGrabacionEnVideos(g) {
+    try {
+      const datos = await g.blob.arrayBuffer();
+      const id = `manual-${g.t.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const meta = { id, cam: g.cam, casa: prefs.codigo, t: g.t / 1000, s: Math.round(g.ms / 100) / 10, bytes: datos.byteLength,
+        manual: true, tipo: g.tipo, audio: !!g.audio, fotos: false, visto: true };
+      await guardarVideoLocal(meta, datos, null);
+      videosLocales.set(id, meta);
+      setTimeout(hacerPortadas, 500);
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   function guardarGrabacion(i) {
@@ -2699,7 +2794,8 @@
   async function sacarPortada(id) {
     const datos = await leerVideoLocal(id);
     if (!datos) throw new Error('sin video');
-    const url = URL.createObjectURL(new Blob([datos], { type: 'video/mp4' }));
+    const m = videosLocales.get(id) || {};
+    const url = URL.createObjectURL(new Blob([datos], { type: m.tipo || 'video/mp4' }));
     const v = document.createElement('video');
     v.muted = true;
     v.playsInline = true;
@@ -2718,7 +2814,8 @@
       if (v.readyState < 2) await evento(v, 'loadeddata', 4000).catch(() => {});
       const d = Number.isFinite(v.duration) ? v.duration : 0;
       const buscado = evento(v, 'seeked', 6000);
-      v.currentTime = Math.max(0, Math.min(PORTADA_S, d - 0.3));
+      // (la grabación manual no tiene los 5 s de antes del pitido: su primer segundo)
+      v.currentTime = Math.max(0, Math.min(m.manual && !m.hd ? 1 : PORTADA_S, d - 0.3));
       await buscado;
       await esperar(60);
       const w = 480;
@@ -2824,7 +2921,7 @@
       try { fotos = await leerFotosVideo(id); } catch (e) { /* sin foto: solo el video */ }
     }
     soltarVideoAbierto();
-    const blob = new Blob([datos], { type: 'video/mp4' });
+    const blob = new Blob([datos], { type: mostrar.tipo || 'video/mp4' });
     videoAbierto = { id, blob, url: URL.createObjectURL(blob), hd: !!(verHd || meta.hd) };
     if (fotos && fotos.foto) {
       videoAbierto.fotoBlob = new Blob([fotos.foto], { type: 'image/jpeg' });
@@ -2842,10 +2939,11 @@
     const selectorVersion = hd ? segmentos('versionVideo', [{ valor: '1080', texto: '1080p' }, { valor: '640', texto: 'Desde antes del pitido' }],
       verHd ? '1080' : '640', '', 'Qué versión ver') : '';
     const sobre = hd ? (verHd ? ' En 1080p, más nítido: empieza unos segundos después del pitido.' : ' Normal: empieza 5 segundos antes del pitido.')
-      : meta.manual ? ' La grabaste tú, en 1080p.' : meta.hd ? ' En 1080p.' : '';
-    // Empieza solo al abrirlo (sin sonido: el video de la alarma no tiene audio, y así el celular deja que arranque)
+      : meta.manual ? (meta.hd ? ' La grabaste tú, en 1080p.' : ' La grabaste tú en «Ver en vivo».') : meta.hd ? ' En 1080p.' : '';
+    // Empieza solo al abrirlo (sin sonido: el video de la alarma no tiene audio, y así el celular deja que arranque).
+    // La grabación manual lleva el sonido de la cámara: con sonido (si el celular no deja que arranque solo, con ▶)
     abrirHoja(meta.manual ? 'Tu grabación' : 'Video de la alarma', `<div class="formulario">
-      <video class="camara-foto" src="${videoAbierto.url}"${portada ? ` poster="${portada}"` : ''} controls playsinline autoplay muted preload="auto"></video>
+      <video class="camara-foto" src="${videoAbierto.url}"${portada ? ` poster="${portada}"` : ''} controls playsinline autoplay${mostrar.audio ? '' : ' muted'} preload="auto"></video>
       ${selectorVersion}
       ${conFotos ? `<section class="grupo">
         <h2 class="rotulo-seccion">La foto del intruso</h2>
@@ -2898,8 +2996,8 @@
       return `<button type="button" class="video-tarjeta${elegido ? ' video-tarjeta--elegida' : ''}" data-accion="elegir-video" data-video="${esc(m.id)}" aria-pressed="${elegido}" aria-label="${esc(dice.replace(/^Ver el video/, 'Elegir el video'))}">
       <span class="video-ventana${url ? '' : ' video-ventana--sin-portada'}">${url ? `<img class="video-portada" src="${url}" alt="">` : ''}<span class="video-check">${icono('check')}</span></span>
       <span class="video-pie">
-        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}${enHd ? '<span class="video-hd">1080p</span>' : ''}</span>
-        <span class="video-sub">${esc((m.manual ? 'Tu grabación · ' : '') + (nombre ? nombre + ' · ' : '') + largoVideo(m.s))}</span>
+        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}${enHd ? '<span class="video-hd">1080p</span>' : ''}${m.manual ? '<span class="video-manual">Manual</span>' : ''}</span>
+        <span class="video-sub">${esc((nombre ? nombre + ' · ' : '') + largoVideo(m.s))}</span>
         ${m.galeria ? `<span class="video-guardado">${icono('check')}Ya lo guardaste</span>` : ''}
       </span>
     </button>`;
@@ -2907,8 +3005,8 @@
     return `<button type="button" class="video-tarjeta" data-accion="ver-video" data-video="${esc(m.id)}" aria-label="${esc(dice)}">
       <span class="video-ventana${url ? '' : ' video-ventana--sin-portada'}">${url ? `<img class="video-portada" src="${url}" alt="">` : ''}<span class="video-play">${icono('play')}</span></span>
       <span class="video-pie">
-        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}${enHd ? '<span class="video-hd">1080p</span>' : ''}</span>
-        <span class="video-sub">${esc((m.manual ? 'Tu grabación · ' : '') + (nombre ? nombre + ' · ' : '') + largoVideo(m.s))}</span>
+        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}${enHd ? '<span class="video-hd">1080p</span>' : ''}${m.manual ? '<span class="video-manual">Manual</span>' : ''}</span>
+        <span class="video-sub">${esc((nombre ? nombre + ' · ' : '') + largoVideo(m.s))}</span>
         ${hdBajando ? `<span class="video-sub" data-progreso-texto="${esc(m.id + '-hd')}">1080p: llegando… ${hdBajando.total ? Math.round((100 * hdBajando.llegaron) / hdBajando.total) : 0} %</span>` : ''}
         ${m.galeria ? `<span class="video-guardado">${icono('check')}Ya lo guardaste</span>` : ''}
       </span>
@@ -2933,7 +3031,7 @@
     if (seleccion) seleccion = new Set([...seleccion].filter((id) => locales.some((m) => m.id === id)));
     if (seleccion && !locales.length) seleccion = null;
     const n = seleccion ? seleccion.size : 0;
-    const cabeza = titular('Videos', !seleccion ? 'Los videos de la alarma. Están solo en este celular.'
+    const cabeza = titular('Videos', !seleccion ? 'Los videos de la alarma y los que grabas tú. Están solo en este celular.'
       : !n ? 'Toca los videos que quieras guardar o borrar.' : `${n} ${n === 1 ? 'video elegido' : 'videos elegidos'}.`);
     const borrados = videosBorrados();
     // (un 1080p cuyo normal ya está aquí o también viene en camino va en esa misma ventana)
@@ -3020,8 +3118,9 @@
       let datos = null;
       try { datos = await leerVideoLocal((hd || meta).id); } catch (e) { /* ese no */ }
       if (!datos) continue;
-      const archivo = unico(nombreVideo(camaras().find((x) => x.id === meta.cam), (meta.t || 0) * 1000, 'video/mp4'));
-      archivos.push(new File([datos], hd ? archivo.replace(/\.mp4$/, '-1080p.mp4') : archivo, { type: 'video/mp4' }));
+      const tipo = (hd ? hd.tipo : meta.tipo) || 'video/mp4';
+      const archivo = unico(nombreVideo(camaras().find((x) => x.id === meta.cam), (meta.t || 0) * 1000, tipo));
+      archivos.push(new File([datos], hd ? archivo.replace(/\.mp4$/, '-1080p.mp4') : archivo, { type: tipo }));
       if (meta.fotos) {
         let f = null;
         try { f = await leerFotosVideo(id); } catch (e) { /* sin foto */ }
@@ -4384,7 +4483,7 @@
       { ic: 'maximizar', texto: () => (variasCamaras()
         ? 'Vas a ver <strong>todas tus cámaras a la vez</strong>. Para ver <strong>una sola</strong>, tócala en Inicio y después <strong>«Ver en vivo»</strong>.'
         : 'Vas a ver tu cámara <strong>en vivo</strong>, como en la tele.') },
-      { ic: 'imagen', texto: 'Abajo hay botones para <strong>sacar una foto</strong> o <strong>grabar un video</strong>. Se guardan solo en tu celular.' },
+      { ic: 'imagen', texto: 'Abajo hay botones para <strong>sacar una foto</strong> o <strong>grabar un video</strong>. El video que grabas va solo a <strong>Videos</strong>, con el sonido de la cámara, marcado <strong>«Manual»</strong>.' },
       { ic: 'reloj', texto: 'Para salir, toca la flecha de arriba. El video se cierra solo a los <strong>10 minutos</strong>.' },
     ], probar: { texto: 'Ver las cámaras', accion: 'ir-envivo', ic: 'camara', puede: () => !!camaraParaVer() } },
     { id: 'hablar', ic: 'microfono', titulo: 'Hablar por la cámara', sub: 'Tu voz sale por la cámara', pasos: [
@@ -4392,6 +4491,7 @@
         ? 'Abre las <strong>cámaras en vivo</strong> y toca la cámara por donde quieres hablar.'
         : 'Abre la cámara <strong>en vivo</strong>.') },
       { ic: 'microfono', texto: '<strong>Mantén apretado</strong> el botón <strong>«Hablar»</strong> mientras hablas. Tu voz sale por la cámara.' },
+      { ic: 'reloj', texto: 'Empieza a hablar cuando diga <strong>«Hablando por la cámara»</strong>: el micrófono del celular tarda <strong>un segundo</strong> en abrirse.' },
       { ic: 'check', texto: 'Suelta el botón al terminar. Tu micrófono <strong>solo se abre mientras lo aprietas</strong>.' },
       { ic: 'volumen', texto: 'Para oír lo que pasa en la casa, toca <strong>«Escuchar»</strong>.' },
     ], probar: { texto: 'Ver las cámaras', accion: 'ir-envivo', ic: 'camara', puede: () => !!camaraParaVer() } },
@@ -4427,6 +4527,7 @@
       { ic: 'descargar', texto: 'El video <strong>llega solo a tu celular</strong> cuando BloK tiene internet. La PC no lo guarda: solo lo pasa, cifrado.' },
       { ic: 'pelicula', texto: 'Se guarda <strong>solo</strong> en <strong>Videos</strong>, abajo en la pantalla, como en una galería: cada video con una <strong>foto de lo que pasó</strong>. El número rojo dice cuántos <strong>no has visto</strong>.' },
       { ic: 'play', texto: 'Toca un video y empieza solo. Ahí decides: <strong>«Guardar en la galería»</strong> lo pasa a las fotos de tu celular, y <strong>«Borrar de este celular»</strong> lo quita. Los que ya guardaste dicen <strong>«Ya lo guardaste»</strong>.' },
+      { ic: 'camara', texto: 'Lo que grabas tú en <strong>«Ver en vivo»</strong> también llega aquí, con la marca <strong>«Manual»</strong> y con el sonido de la cámara.' },
       { ic: 'check', texto: 'Para <strong>varios a la vez</strong>, toca <strong>«Seleccionar»</strong> arriba, toca los videos que quieras y después <strong>«Guardar»</strong> o <strong>«Borrar»</strong> abajo.' },
       { ic: 'persona', texto: 'Debajo del video está <strong>la foto del intruso</strong> y <strong>su cara de cerca</strong>. Toca <strong>«Guardar video y fotos en la galería»</strong> y se guarda todo junto.' },
       { ic: 'imagen', texto: () => (hayVideoHd()
@@ -5317,10 +5418,11 @@
         if (videoAbierto) {
           const id = videoAbierto.id;
           const m = videosLocales.get(id) || {};
-          const archivo = nombreVideo(camaras().find((x) => x.id === m.cam), (m.t || 0) * 1000, 'video/mp4');
+          const tipo = videoAbierto.blob.type || 'video/mp4';
+          const archivo = nombreVideo(camaras().find((x) => x.id === m.cam), (m.t || 0) * 1000, tipo);
           const nombre = videoAbierto.hd ? archivo.replace(/\.mp4$/, '-1080p.mp4') : archivo;
           // El video y la foto del intruso (con su cara de cerca) de un solo toque, en la misma hoja de Compartir
-          const archivos = [new File([videoAbierto.blob], nombre, { type: 'video/mp4' })];
+          const archivos = [new File([videoAbierto.blob], nombre, { type: tipo })];
           if (videoAbierto.fotoBlob) archivos.push(new File([videoAbierto.fotoBlob], archivo.replace(/\.mp4$/, '-foto.jpg'), { type: 'image/jpeg' }));
           if (videoAbierto.caraBlob) archivos.push(new File([videoAbierto.caraBlob], archivo.replace(/\.mp4$/, '-cara.jpg'), { type: 'image/jpeg' }));
           guardarArchivos(archivos, archivos.length > 1 ? 'Video y fotos descargados.' : 'Video descargado.', () => marcarGaleria(id));
