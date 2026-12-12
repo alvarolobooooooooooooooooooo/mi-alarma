@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '111'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '112'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -367,7 +367,7 @@
         }
         clearTimeout(gracia);
         c.subscribe(TEMAS_CAMARA.map((t) => b + t), { qos: 1 });
-        registrarTelefonoCamara(c);
+        revisarSuscripcionCamara(c); // la de verdad (si el teléfono la cambió), y la anota en la PC
         if (prefs.contactosPendientes) { // cambiados sin conexión: el servidor manda primero los viejos y luego estos
           c.publish(b + 'contactos', JSON.stringify(prefs.contactos), { qos: 1, retain: true });
           prefs.contactosPendientes = false;
@@ -1336,6 +1336,7 @@
           cam.vapid = v;
           // La PC cambió de claves (o todavía no había suscripción): se vuelve a suscribir
           if (prefs.avisosCamara && prefs.camVapidUsada !== v) suscribirAvisosCamara().catch(() => {});
+          else if (suscripcionPerdida) revisarSuscripcionCamara(cliente); // no había ninguna: ahora sí se puede
         }
         break;
       }
@@ -4034,7 +4035,13 @@
 
   // «Mandarme un aviso de prueba»: la PC lo manda solo a este teléfono y contesta en avisos.prueba
   let pruebaAviso = null; // {desde, timer} mientras se espera la respuesta de la PC
-  function probarAvisoCamara() {
+  async function probarAvisoCamara() {
+    if (cliente && cliente.connected) await revisarSuscripcionCamara(cliente); // la prueba va a la de verdad
+    if (!avisosActivos()) {
+      nota('Este teléfono no tiene los avisos activados. Enciende «Avisos de la cámara» otra vez.', 'error');
+      render();
+      return;
+    }
     if (!prefs.camSuscripcion || !cliente || !cliente.connected || !camaraEnLinea()) {
       nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error');
       return;
@@ -4072,6 +4079,53 @@
     } catch (e) {
       return prefs.camSuscripcion;
     }
+  }
+
+  /* La suscripción de verdad del teléfono, no la guardada. El 2026-12-11 el iPhone la cambió solo y la app seguía
+     mandando la del 12-03: la PC enviaba y Apple aceptaba, pero a una suscripción que ya no era la del teléfono (ni el
+     aviso de prueba llegaba; apagar y encender «Avisos de la cámara» lo arregló). En cada conexión (al abrir la app y
+     al volver a ella) y antes del aviso de prueba: si cambió, la vieja se da de baja en la PC y se anota la nueva; si
+     ya no hay ninguna, se vuelve a suscribir, y si eso no se puede, Inicio dice que este teléfono no recibe avisos. */
+  const firmaSuscripcion = (j) => {
+    try {
+      const s = JSON.parse(j);
+      return `${s.endpoint}|${s.keys && s.keys.p256dh}|${s.keys && s.keys.auth}`;
+    } catch (e) {
+      return '';
+    }
+  };
+  let suscripcionPerdida = false; // no había ninguna y la clave de la PC todavía no llegaba (se resuelve en 'vapid')
+
+  async function revisarSuscripcionCamara(c) {
+    if (prefs.modo === 'real' && avisosActivos()) {
+      try {
+        const reg = await navigator.serviceWorker.getRegistration('./camara/');
+        const sub = reg && await reg.pushManager.getSubscription();
+        if (!sub) {
+          if (!cam.vapid) { suscripcionPerdida = true; return; }
+          suscripcionPerdida = false;
+          try {
+            await suscribirAvisosCamara(); // (ya la anota en la PC)
+          } catch (err) {
+            prefs.avisosCamara = false; // sin suscripción no le llega nada: que Inicio lo diga, con «Activar avisos»
+            guardarPrefs();
+            render();
+          }
+          return;
+        }
+        const viva = JSON.stringify(sub.toJSON());
+        if (firmaSuscripcion(viva) !== firmaSuscripcion(prefs.camSuscripcion || '')) {
+          let vieja = '';
+          try { vieja = JSON.parse(prefs.camSuscripcion).endpoint || ''; } catch (e) { /* no había */ }
+          if (vieja && vieja !== sub.endpoint && c && c.connected) {
+            c.publish(base() + 'camara/push/baja', vieja, { qos: 1 });
+          }
+          prefs.camSuscripcion = viva;
+          guardarPrefs();
+        }
+      } catch (e) { /* se queda con la guardada */ }
+    }
+    registrarTelefonoCamara(c);
   }
 
   // En cada conexión (y al cambiar la calidad de los videos): si la PC lo olvidó (o es otra PC), lo vuelve a anotar
