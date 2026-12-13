@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '116'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '117'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -5338,7 +5338,7 @@
     const ir = st.irA;
     cerrarHoja(true);
     render(); // si hay un apartado pedido (st.irA), render baja hasta él
-    if (!ir && cambio) window.scrollTo(0, 0);
+    if (!ir && cambio) desplazable.scrollTop = 0;
     if (nueva === 'ayudaTema') animarAyuda(0); // el dibujo del primer paso se traza al entrar
   });
 
@@ -5741,10 +5741,11 @@
       dice cuánto se ve de verdad: con eso se calcula cuánto ocupa el teclado y
       la hoja se sube justo encima (ver .hoja en estilos.css).
     - Con la app instalada, el iPhone a veces se queda con medidas viejas al
-      volver de otra app o después de usar el teclado, y la barra de pestañas
-      queda flotando a media pantalla. Por eso, sin teclado, la barra se pega
-      al borde de abajo de lo que se ve (--desfase-abajo). Y si la pantalla
-      quedó encogida, se le obliga a medirse de nuevo (curarPantalla).
+      volver de otra app o después de usar el teclado, y corría la capa de las
+      cosas fijas: la barra quedaba a media pantalla. Desde v117 la barra ya no
+      va en esa capa (ver .desplazable en estilos.css) y no hay nada que
+      corregir; solo se anota en diag/pantalla si algo sale de su lugar. Si la
+      pantalla quedó encogida, se le obliga a medirse de nuevo (curarPantalla).
   */
   const instalada = navigator.standalone === true ||
     window.matchMedia('(display-mode: standalone)').matches;
@@ -5762,8 +5763,9 @@
   // Si después de esas sigue mal (saliendo rápido con el gesto de abajo y entrando de una vez, el iPhone tarda más en
   // acomodarse: el usuario, 2026-12-08), se sigue probando más despacio en vez de rendirse
   const CURAS_LENTAS = 10;
-  let desfaseAbajo = 0;
   let ultimoScroll = 0;
+  // Lo único que se desplaza (index.html): la página entera no se mueve nunca (ver .desplazable en estilos.css)
+  const desplazable = document.getElementById('desplazable') || document.scrollingElement;
   const escrito = new Map(); // lo último puesto en cada variable de CSS: si no cambió, el estilo no se toca
 
   // Una pieza invisible pegada arriba y abajo, como la barra: dice dónde pone el iPhone de verdad las cosas fijas. A
@@ -5808,7 +5810,7 @@
   // radar volvían a empezar en cada cura y se veía un zoom a saltos (lo vio el usuario, 2026-12-03). Por eso cada
   // animación se deja donde iba.
   function curarPantalla() {
-    const y = window.scrollY;
+    const y = desplazable.scrollTop;
     const hoja = document.getElementById('hoja');
     const yHoja = hoja ? hoja.scrollTop : 0;
     const iban = document.getAnimations ? document.getAnimations()
@@ -5823,7 +5825,7 @@
       const nueva = el.getAnimations().find((a) => a.animationName === nombre && !a.effect.pseudoElement);
       if (nueva) nueva.currentTime = t;
     });
-    window.scrollTo(0, y);
+    desplazable.scrollTop = y;
     if (hoja) hoja.scrollTop = yHoja;
   }
 
@@ -5858,7 +5860,7 @@
       const rapidas = curasSeguidas < CURAS_POR_VUELTA;
       if (encogida || fijasCortas) {
         anotarDiag(encogida ? 'encogida' : 'fijas_cortas', { alto: window.innerHeight, maximo, fijas: Math.round(fijas),
-          vv: vv ? [Math.round(vv.offsetTop), Math.round(vv.height), Math.round(vv.pageTop)] : null, y: Math.round(window.scrollY) });
+          vv: vv ? [Math.round(vv.offsetTop), Math.round(vv.height), Math.round(vv.pageTop)] : null, y: Math.round(desplazable.scrollTop) });
       }
       if (!encogida && !fijasCortas) {
         curasSeguidas = 0;
@@ -5875,32 +5877,26 @@
     const alto = window.innerHeight;
     let teclado = Math.max(0, Math.round(alto - vv.height - vv.offsetTop));
     let visible = vv.height;
-    // Mientras la página rebota al final del scroll, no se mueve la barra
-    const y = window.scrollY;
-    const rebotando = y < 0 || y + alto > document.documentElement.scrollHeight + 1;
-    if (tecleando || !sinZoom) {
-      desfaseAbajo = 0;
-    } else if (!rebotando && entera) {
-      // El borde de abajo de lo que se ve contra el de las cosas fijas (la sonda), los dos en las mismas coordenadas
-      // (el principio de la página sirve de referencia): da bien aunque el iPhone haya dejado corto el alto de las
-      // fijas y las corra al subir o bajar con el dedo. En el iPhone, sin teclado se ve la pantalla entera (el alto más
-      // grande visto), aunque visualViewport diga menos. Solo para abajo: subirla la dejaba a media pantalla
-      const origen = raiz.getBoundingClientRect().top;
-      const visto = esIPhone ? Math.max(vv.height, maximo) : Math.max(vv.height, alto);
+    if (entera) {
+      // La página entera no se desplaza (ver .desplazable en estilos.css), pero el iPhone la corre él solo para mostrar
+      // lo que se escribe; si al cerrar el teclado la deja corrida, se vuelve a su lugar
+      if (window.scrollY !== 0 || window.scrollX !== 0) {
+        anotarDiag('pagina_corrida', { y: Math.round(window.scrollY), alto, maximo,
+          vv: [Math.round(vv.offsetTop), Math.round(vv.height), Math.round(vv.pageTop)] });
+        window.scrollTo(0, 0);
+      }
+      // Para confirmar desde aquí que la barra ya no se mueve: si no queda al fondo de la app, se anota. La capa fija
+      // (la sonda) se anota también cuando el iPhone la corre: ahí antes se iba la barra
+      const barra = document.querySelector('.pestanas');
+      const rb = barra && barra.offsetParent ? barra.getBoundingClientRect() : null;
       const caja = sonda.getBoundingClientRect();
-      const d = Math.round(vv.pageTop + visto + origen - caja.bottom);
-      // Solo se corre si las cosas fijas quedaron CORTAS (lo de v93: la barra a media pantalla). Si tienen su alto
-      // entero y lo que está viejo es visualViewport (después del teclado se queda en ~550 px), el iPhone ya pone la
-      // barra abajo él solo aunque las medidas digan que está más arriba: correrla la sacaba de la pantalla al bajar
-      // con el dedo, tanto como se bajaba (el usuario, 2026-12-11: «a veces desaparece el menú»)
-      const cortas = caja.height > 0 && caja.height < maximo - 4;
-      desfaseAbajo = cortas && d >= 2 ? d : 0;
-      if (d > 40) anotarDiag(cortas ? 'corrida' : 'corrida_sin_mover', { d, alto, maximo, fijas: Math.round(caja.height),
-        vv: [Math.round(vv.offsetTop), Math.round(vv.height), Math.round(vv.pageTop)],
-        origen: Math.round(origen), y: Math.round(y), sonda: Math.round(caja.bottom) });
-    } else if (!rebotando) {
-      const d = Math.round(vv.offsetTop + vv.height - alto);
-      desfaseAbajo = Math.abs(d) < 2 ? 0 : d;
+      if (rb && Math.abs(rb.bottom - alto) > 4) {
+        anotarDiag('barra_fuera', { abajo: Math.round(rb.bottom), alto, maximo,
+          vv: [Math.round(vv.offsetTop), Math.round(vv.height), Math.round(vv.pageTop)] });
+      } else if (Math.abs(caja.top) > 40) {
+        anotarDiag('fijas_corridas_barra_bien', { sonda: [Math.round(caja.top), Math.round(caja.bottom)], alto, maximo,
+          vv: [Math.round(vv.offsetTop), Math.round(vv.height), Math.round(vv.pageTop)] });
+      }
     }
     if (entera) {
       // Sin nada escribiendo no hay teclado, aunque visualViewport diga que algo tapa la parte de abajo
@@ -5909,7 +5905,6 @@
     }
     ponerVariable('--teclado', `${teclado}px`);
     ponerVariable('--alto-visible', `${Math.round(visible)}px`);
-    ponerVariable('--desfase-abajo', `${desfaseAbajo}px`);
     ponerVariable('--desfase-arriba', `${sinZoom ? Math.max(0, Math.round(vv.offsetTop)) : 0}px`);
     raiz.toggleAttribute('data-teclado', teclado > 0);
   }
@@ -5936,14 +5931,8 @@
   const tocando = () => { ultimoToque = Date.now(); };
   document.addEventListener('touchstart', tocando, { passive: true });
   document.addEventListener('touchmove', tocando, { passive: true });
-  // Al subir o bajar con el dedo el iPhone puede correr las cosas fijas: la barra se acomoda en cada cuadro del scroll
-  let ajustePedido = false;
-  window.addEventListener('scroll', () => {
-    ultimoScroll = Date.now();
-    if (ajustePedido || !instalada) return;
-    ajustePedido = true;
-    requestAnimationFrame(() => { ajustePedido = false; ajustarPantalla(); });
-  }, { passive: true });
+  // Una cura frena el dedo: las curas esperan a que el contenido se quede quieto (ver «quieta» en ajustarPantalla)
+  desplazable.addEventListener('scroll', () => { ultimoScroll = Date.now(); }, { passive: true });
   // El iPhone no siempre avisa al volver: saliendo rápido con el gesto de abajo y entrando de una vez, la barra se
   // quedaba a media pantalla (el usuario, 2026-12-08). Con la app instalada se mira también cada segundo mientras se
   // ve BloK: solo lee medidas, y el estilo no se toca si no cambiaron

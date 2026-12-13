@@ -176,12 +176,28 @@ html {
   background: var(--fondo);
 }
 
+/* La página entera NO se desplaza nunca: lo hace solo .desplazable, por dentro. La barra de abajo, la hoja, el velo y
+   los avisos van con position: absolute sobre el body, que mide la pantalla y nunca se mueve. Antes iban con
+   position: fixed y el iPhone, al quedarse con medidas viejas (después del teclado o al volver de otra app), corría
+   toda esa capa: la barra quedaba a media pantalla o se salía (v89-v93, v109; el 2026-12-13 a 345 px de su lugar en
+   el iPhone del usuario y en el de su abuela: «ese menú se debería quedar ahí sin importar si me salgo de la app»).
+   Los parches adivinaban cuánto correrla y cada iOS lo rompía distinto: así ya no hay nada que adivinar. */
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+.desplazable {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
 /* «Letra más grande»: agranda toda la app en este aparato */
 html.letra-grande { font-size: 115%; }
 
 body {
+  position: relative;
   margin: 0;
-  min-height: 100dvh;
   font-family: var(--letra);
   font-size: var(--t-16);
   line-height: 1.5;
@@ -191,7 +207,7 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-body.con-hoja { overflow: hidden; }
+body.con-hoja .desplazable { overflow: hidden; }
 
 button, input { font: inherit; color: inherit; }
 h1, h2, h3, p { margin: 0; }
@@ -946,7 +962,7 @@ button.fila, label.fila { cursor: pointer; }
 /* ---------- Pestañas: una píldora flotante abajo, siempre a la vista ---------- */
 
 .pestanas {
-  position: fixed;
+  position: absolute; /* sobre el body, no la capa fija del iPhone (ver .desplazable) */
   left: 0;
   right: 0;
   bottom: 0;
@@ -955,8 +971,6 @@ button.fila, label.fila { cursor: pointer; }
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
   pointer-events: none;
-  /* Si el iPhone se queda con medidas viejas, app.js la baja al borde real de la pantalla */
-  transform: translateY(var(--desfase-abajo, 0px));
 }
 
 /* Material translúcido: el contenido pasa por debajo, borroso */
@@ -1062,9 +1076,8 @@ button.fila, label.fila { cursor: pointer; }
 /* ---------- Hoja: lo que se llena sube desde abajo ---------- */
 
 .velo {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  bottom: min(0px, calc(-1 * var(--desfase-abajo, 0px)));
   z-index: 40;
   background: var(--velo);
   opacity: 0;
@@ -1076,10 +1089,10 @@ button.fila, label.fila { cursor: pointer; }
    en iPhone el teclado tapa lo de abajo sin achicar la pantalla,
    así que la hoja se sube justo encima de él y se acorta si hace falta. */
 .hoja {
-  position: fixed;
+  position: absolute;
   left: 0;
   right: 0;
-  bottom: calc(var(--teclado, 0px) - var(--desfase-abajo, 0px));
+  bottom: var(--teclado, 0px);
   z-index: 50;
   max-width: var(--columna);
   max-height: min(90dvh, calc(var(--alto-visible, 100dvh) - var(--e-6)));
@@ -1264,7 +1277,7 @@ button.fila, label.fila { cursor: pointer; }
 /* ---------- Nota: baja arriba y se va sola ---------- */
 
 .nota {
-  position: fixed;
+  position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + var(--e-3) + var(--desfase-arriba, 0px));
   left: 50%;
   z-index: 60;

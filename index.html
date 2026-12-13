@@ -38,6 +38,9 @@
   </div>
 </div>
 
+<!-- La página entera no se desplaza: solo esto, por dentro. La barra de abajo, la hoja y los avisos van anclados al
+     fondo de la app y no a la capa «fija» del iPhone, que se corría con medidas viejas (ver estilos.css, 2026-12-13) -->
+<div class="desplazable" id="desplazable">
 <header class="barra">
   <div class="barra-dentro">
     <span class="marca" aria-hidden="true">
@@ -56,6 +59,7 @@
 </header>
 
 <main class="contenido" id="contenido" tabindex="-1"></main>
+</div>
 
 <nav class="pestanas" aria-label="Secciones">
   <div class="pestanas-dentro">

@@ -2,7 +2,7 @@
    la app (titular, botones, listas, campos); aquí solo lo propio de esta capa, que va encima de todo. */
 
 .cuentas {
-  position: fixed;
+  position: absolute; /* sobre el body, no la capa fija del iPhone (ver .desplazable en estilos.css) */
   inset: 0;
   z-index: 55;  /* debajo de los avisos (.nota, 60) */
   overflow-y: auto;
@@ -326,7 +326,7 @@ button.cuentas-escudo:active { transform: scale(.96); }
 .cuentas-precarga { display: none; }
 html.cuentas-arrancando .cuentas-precarga {
   display: block;
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 50;
   background: var(--fondo);
