@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '114'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '115'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -1749,9 +1749,11 @@
     if (!c || !enLinea(c) || !cliente || !cliente.connected) { nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error'); return; }
     if (!window.RTCPeerConnection) { nota('Este celular no puede mostrar video en vivo.', 'error'); return; }
     cerrarVivo(c.id);
-    const s = { sesion: idSesion(), estado: 'conectando', mensaje: '', pc: null, stream: null, espera: 0 };
+    const s = { sesion: idSesion(), estado: 'conectando', mensaje: '', pc: null, stream: null, espera: 0,
+      desde: Date.now(), bloqueado: false, pausas: [] };
     vivo.ses[c.id] = s;
     if (!camDe(vivo.sel)) vivo.sel = c.id;
+    anotarVivo(c.id, 'pide', vivo.sola ? 'sola' : 'grilla');
     render();
     let pc;
     try {
@@ -1763,7 +1765,9 @@
       s.stream = stream;
       pc.ontrack = (e) => { if (s.pc === pc) { stream.addTrack(e.track); montarVivo(); } };
       pc.onconnectionstatechange = () => {
-        if (s.pc === pc && pc.connectionState === 'failed') fallarVivo(c.id, 'Se cortó el video. Revisa el internet del celular.');
+        if (s.pc !== pc) return;
+        if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') anotarVivo(c.id, 'red', pc.connectionState);
+        if (pc.connectionState === 'failed') fallarVivo(c.id, 'Se cortó el video. Revisa el internet del celular.');
       };
       await pc.setLocalDescription(await pc.createOffer());
     } catch (e) {
@@ -1772,10 +1776,15 @@
     }
     if (vivo.ses[c.id] !== s) return;
     cliente.publish(temaDe(c) + 'cmd', 'vivo:' + JSON.stringify({ sesion: s.sesion, oferta: pc.localDescription.sdp }), { qos: 1 });
-    s.espera = setTimeout(() => {
-      if (vivo.ses[c.id] === s && s.estado === 'conectando') fallarVivo(c.id, 'La cámara no mandó video.');
-    }, VIVO_ESPERA_MS);
+    esperarVideo(c.id, s);
     if (!vivo.limite) vivo.limite = setTimeout(limiteVivo, VIVO_MAX_MS);
+  }
+
+  function esperarVideo(id, s) {
+    clearTimeout(s.espera);
+    s.espera = setTimeout(() => {
+      if (vivo.ses[id] === s && s.estado === 'conectando' && !s.bloqueado) fallarVivo(id, 'La cámara no mandó video.');
+    }, VIVO_ESPERA_MS);
   }
 
   // A los 10 minutos se cierran todas (cuida el internet de la casa); grabando, cuando termine
@@ -1808,16 +1817,95 @@
       v.muted = !(vivo.sonido && id === vivo.sel);
       if (v.srcObject !== s.stream) {
         v.srcObject = s.stream;
-        v.play().catch(() => {});
+        reproducir(id, s, v);
       }
       v.onplaying = () => {
-        if (vivo.ses[id] !== s || s.estado !== 'conectando') return;
-        s.estado = 'en_vivo';
-        clearTimeout(s.espera);
-        delete vivo.reintentos[id];
+        if (vivo.ses[id] !== s) return;
+        const estaba = s.bloqueado;
+        s.bloqueado = false;
+        if (s.estado === 'conectando') {
+          s.estado = 'en_vivo';
+          clearTimeout(s.espera);
+          delete vivo.reintentos[id];
+          anotarVivo(id, 'en_vivo', Date.now() - s.desde);
+        } else if (!estaba) {
+          return;
+        }
         render();
       };
+      // El iPhone a veces lo pausa solo (en la grilla, con dos videos): se le vuelve a dar play; si no lo deja, el ▶
+      v.onpause = () => {
+        if (vivo.ses[id] !== s || v.srcObject !== s.stream || document.hidden || s.bloqueado) return;
+        anotarVivo(id, 'pausa', s.estado);
+        const ahora = Date.now();
+        s.pausas = (s.pausas || []).filter((t) => ahora - t < 10000).concat(ahora);
+        if (s.pausas.length > 3) { bloquearVivo(id, s, 'pausas'); return; } // se pausa y se pausa: mejor el ▶
+        reproducir(id, s, v);
+      };
     });
+  }
+
+  /* La abuela de la casa no veía las dos cámaras en la grilla (el usuario, 2026-12-13). Si el iPhone no deja que el
+     video arranque solo (pasa, p. ej., con el «Modo de bajo consumo»), play() falla con NotAllowedError y el video se
+     quedaba negro con el logo cargando hasta «La cámara no mandó video». Ahora sale el ▶ encima de ese video: el
+     iPhone sí deja darle play dentro de un toque, y con ese mismo toque arrancan todos los que estaban parados. */
+  function reproducir(id, s, v) {
+    const p = v.play();
+    if (p && p.catch) p.catch((e) => {
+      if (vivo.ses[id] !== s || v.srcObject !== s.stream) return;
+      if (e && e.name === 'NotAllowedError') bloquearVivo(id, s, e.name);
+    });
+  }
+
+  function bloquearVivo(id, s, por) {
+    if (s.bloqueado) return;
+    s.bloqueado = true;
+    clearTimeout(s.espera); // el video sí llega: es el celular el que no lo deja arrancar
+    anotarVivo(id, 'parado', por);
+    render();
+  }
+
+  // Un toque: play a todos los videos parados, dentro del mismo toque (si no, el iPhone tampoco lo deja)
+  function reanudarVivos() {
+    let alguno = false;
+    Object.entries(vivo.ses).forEach(([id, s]) => {
+      const v = videoDe(id);
+      if (!s.bloqueado || !v || !s.stream) return;
+      alguno = true;
+      s.bloqueado = false;
+      s.pausas = [];
+      anotarVivo(id, 'toque', s.estado);
+      if (s.estado === 'conectando') esperarVideo(id, s);
+      reproducir(id, s, v);
+    });
+    if (alguno) render();
+    return alguno;
+  }
+
+  /* Cómo le fue al video en vivo en ESTE celular (diag/vivo-<celular>, retenido; uno por celular para que el de la
+     abuela no se pise con el de los demás). Solo qué pasó y cuándo: pidió, en vivo (ms), parado por el iPhone,
+     pausa, toque, red cortada, falla, reintento. Nada de la familia. */
+  const diagVivo = [];
+  let diagVivoReloj = 0;
+  function idDiag() {
+    try {
+      let id = localStorage.getItem('blok-diag-id');
+      if (!id) { id = Math.random().toString(36).slice(2, 8); localStorage.setItem('blok-diag-id', id); }
+      return id;
+    } catch (e) { return 'sin-id'; }
+  }
+  function anotarVivo(cam, ev, det) {
+    diagVivo.unshift({ t: Math.round(Date.now() / 1000), cam, ev, ...(det === undefined ? {} : { det }) });
+    diagVivo.length = Math.min(diagVivo.length, 40);
+    clearTimeout(diagVivoReloj);
+    diagVivoReloj = setTimeout(() => {
+      try {
+        if (cliente && cliente.connected) {
+          cliente.publish(base() + 'diag/vivo-' + idDiag(), JSON.stringify({ version: VERSION, ua: navigator.userAgent,
+            ancho: window.innerWidth, veces: diagVivo }), { qos: 0, retain: true });
+        }
+      } catch (e) { /* sin conexión: va con la próxima */ }
+    }, 3000);
   }
 
   // Cierra el video de una cámara. estado: '' (se olvida), 'cerrado' o 'error' (queda con su mensaje y ▶ para volver)
@@ -1848,6 +1936,7 @@
   // Un corte pasajero (el servidor de video a veces corta la primera conexión, más con dos cámaras a la vez): en la
   // pantalla de vigilancia se reintenta solo, hasta 2 veces, mostrando «Conectando…»; después queda el error con su ▶
   function fallarVivo(id, texto) {
+    anotarVivo(id, 'falla', texto);
     cerrarVivo(id, 'error', texto);
     const n = vivo.reintentos[id] || 0;
     const s = sesionDe(id);
@@ -2371,15 +2460,18 @@
     const grabandoAqui = !!vivo.rec && vivo.recCam === c.id;
     const hablandoAqui = !!vivo.hablaEstado && !!vivo.habla && vivo.habla.cam === c.id;
     const tono = !conectadoAlServidor() || !c.conexion ? '' : conSenal(c) ? ' monitor-pie--en-linea' : ' monitor-pie--fuera';
+    const parado = activo && !!s.bloqueado; // el iPhone no lo dejó arrancar solo: ▶ encima, con un toque arranca
     const estado = hablandoAqui ? (vivo.hablaEstado === 'abriendo' ? 'Abriendo tu micrófono…' : 'Hablando por la cámara')
-      : enVivo ? 'En vivo' : activo ? 'Conectando…' : !puedeVerse(c) ? textoCamara(c)
+      : parado ? 'Toca ▶ para ver' : enVivo ? 'En vivo' : activo ? 'Conectando…' : !puedeVerse(c) ? textoCamara(c)
         : !s ? '' : s.estado === 'error' ? 'Sin video' : 'Cerrada';
     const esquinas = elegida && varias ? '<span class="monitor-esquina monitor-esquina--1"></span><span class="monitor-esquina monitor-esquina--2"></span><span class="monitor-esquina monitor-esquina--3"></span><span class="monitor-esquina monitor-esquina--4"></span>' : '';
     const elegir = varias ? ` role="button" tabindex="0" aria-pressed="${elegida}" aria-label="Elegir ${esc(nombre)}" data-accion="vivo-elegir" data-camara="${esc(c.id)}"` : '';
     // La misma estructura conectando y en vivo (solo hidden): así el <video> es el mismo y no se corta
     const dentro = activo
       ? `<video data-vivo="${esc(c.id)}" class="vivo-video" playsinline autoplay muted></video>
-         <div class="vivo-capa"${enVivo ? ' hidden' : ''}>${escudoCargando()}</div>`
+         <div class="vivo-capa${parado ? ' vivo-capa--parado' : ''}"${enVivo && !parado ? ' hidden' : ''}>${parado
+          ? `<button type="button" class="monitor-play" data-accion="vivo-reanudar" aria-label="Ver ${esc(nombre)} en vivo">${icono('play')}</button>`
+          : escudoCargando()}</div>`
       : `<div class="monitor-centro">${puedeVerse(c)
           ? `<button type="button" class="monitor-play" data-accion="vivo-ver" data-camara="${esc(c.id)}" aria-label="Ver ${esc(nombre)} en vivo">${icono('play')}</button>
              ${s && s.mensaje ? `<p class="monitor-texto${s.estado === 'error' ? ' monitor-texto--error' : ''}">${esc(s.mensaje)}</p>` : ''}`
@@ -2387,7 +2479,7 @@
     return `<div class="monitor-caja${elegida ? ' monitor-caja--elegida' : ''}">
       <div class="vivo monitor${activo ? '' : ' monitor--quieto'}"${elegir}>
         ${dentro}${esquinas}
-        ${elegida && enVivo ? `<button type="button" class="vivo-completa" data-accion="vivo-completa" aria-label="Ver ${esc(nombre)} en pantalla completa">${icono('maximizar', 'ic--20')}</button>` : ''}
+        ${elegida && enVivo && !parado ? `<button type="button" class="vivo-completa" data-accion="vivo-completa" aria-label="Ver ${esc(nombre)} en pantalla completa">${icono('maximizar', 'ic--20')}</button>` : ''}
       </div>
       <div class="monitor-pie${tono}">
         <span class="monitor-pie-punto"></span><span class="monitor-pie-nombre">${esc(nombre)}</span>
@@ -4500,6 +4592,7 @@
       { ic: 'maximizar', texto: () => (variasCamaras()
         ? 'Vas a ver <strong>todas tus cámaras a la vez</strong>. Para ver <strong>una sola</strong>, tócala en Inicio y después <strong>«Ver en vivo»</strong>.'
         : 'Vas a ver tu cámara <strong>en vivo</strong>, como en la tele.') },
+      { ic: 'play', texto: () => `Si ${variasCamaras() ? 'en una cámara ' : ''}ves el botón <strong>▶</strong>, <strong>tócalo</strong> y el video vuelve.` },
       { ic: 'imagen', texto: 'Abajo hay botones para <strong>sacar una foto</strong> o <strong>grabar un video</strong>. El video que grabas va solo a <strong>Videos</strong>, con el sonido de la cámara, marcado <strong>«Manual»</strong>.' },
       { ic: 'reloj', texto: 'Para salir, toca la flecha de arriba. El video se cierra solo a los <strong>10 minutos</strong>.' },
     ], probar: { texto: 'Ver las cámaras', accion: 'ir-envivo', ic: 'camara', puede: () => !!camaraParaVer() } },
@@ -5369,8 +5462,14 @@
       case 'instantanea':
         pedirFoto();
         break;
-      case 'vivo-ver':
-        verEnVivo(camVista());
+      case 'vivo-ver': { // el ▶ de UNA cámara de la grilla: esa (antes abría la elegida, y la caída no volvía; 2026-12-13)
+        const c = camDe(el.dataset.camara) || camVista();
+        anotarVivo(c.id, 'boton');
+        verEnVivo(c);
+        break;
+      }
+      case 'vivo-reanudar': // el ▶ encima de un video que el iPhone no dejó arrancar solo
+        reanudarVivos();
         break;
       case 'ir-envivo': { // Inicio (y la ayuda): todas las cámaras en grilla
         vivo.sola = '';
@@ -5389,6 +5488,7 @@
         render();
         break;
       case 'vivo-elegir': { // la cámara de la grilla a la que van Hablar, Escuchar, Foto y Grabar
+        reanudarVivos(); // un toque en la grilla también arranca los que el iPhone dejó parados
         const id = el.dataset.camara;
         if (!camDe(id) || id === vivo.sel) break;
         terminarHablar();
