@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '115'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '116'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -145,8 +145,9 @@
       // gracia_s: tiempo para reconocer a la familia tras el pitido · pausa_s: pausa tras reconocerla · sirena_s: cuánto
       // suena la sirena si nadie la apaga, 0 = sin límite (Ajustes) · sirena_prueba: «Probar sin sonar» (todo igual,
       // pero la sirena no suena: para probar de noche sin despertar a la familia, pedido del usuario 2026-12-10) ·
-      // pausa_juntas: «Pausar juntas», si las cámaras ven a alguien y una lo reconoce, todas las que lo vieron quedan en
-      // pausa (pedido del usuario 2026-12-12; apagado, cada cámara tiene que reconocerlo)
+      // pausa_juntas: «Pausar juntas», para cámaras que miran el mismo lugar: si una lo reconoce, todas quedan en pausa
+      // y pitan una sola vez (pedido del usuario 2026-12-12 y 12-13; apagado, cámaras en lugares distintos, una adelante
+      // y otra atrás: cada una tiene que reconocerlo)
       ajustes: { familiares: false, sirena: true, saludo: true, gracia_s: 10, pausa_s: 30, sirena_s: 120, sirena_prueba: false,
                  pausa_juntas: false, zona: null },
       zonaEdicion: null,   // {puntos: [[x, y], ...]} mientras se marca la zona en la pantalla «Zona de vigilancia»
@@ -4376,12 +4377,13 @@
     return `Pita 1 s al ver a alguien. Si en ${graciaSirena()} s no reconoce una cara de la familia, suena como alarma.`;
   }
 
-  // «Pausar juntas»: solo cuenta si la otra cámara también vio a alguien (la que no vio a nadie sigue vigilando)
+  // «Pausar juntas» (el usuario, 2026-12-13): encendido, las cámaras miran el mismo lugar (una reconoce y todas en
+  // pausa; un solo pitido); apagado, están en lugares distintos, una adelante y otra atrás (cada una reconoce)
   function textoPausaJuntas() {
     const dos = camaras().length === 2;
     return casa().ajustes.pausa_juntas
-      ? `Si ${dos ? 'las dos cámaras te ven' : 'varias cámaras te ven'} y una te reconoce, ${dos ? 'las dos quedan' : 'todas las que te vieron quedan'} en pausa.`
-      : 'Apagado: cada cámara tiene que reconocer tu cara para quedar en pausa.';
+      ? `Para cámaras que miran el mismo lugar: si una te reconoce, ${dos ? 'las dos quedan' : 'todas quedan'} en pausa, y pitan una sola vez.`
+      : 'Apagado, para cámaras en lugares distintos (adelante y atrás): cada una tiene que reconocer tu cara.';
   }
 
   function seccionCamara() {
@@ -4563,8 +4565,8 @@
       { ic: 'huella', texto: 'Si pasa <strong>tu perro</strong> o <strong>un carro</strong>, BloK revisa que de verdad sea una persona y <strong>no suena</strong>. Aunque alguien pase corriendo, BloK lo ve.' },
       { ic: 'escanear', texto: () => `Si eres tú o alguien de tu familia, <strong>mira a la cámara</strong>. BloK te reconoce y no pasa nada más.${!variasCamaras() ? ''
         : casa().ajustes.pausa_juntas
-          ? ' Si <strong>varias cámaras</strong> te vieron, basta con que <strong>una</strong> te reconozca: las demás que te vieron también quedan en pausa.'
-          : ' <strong>Cada cámara</strong> tiene que verte la cara: si pasas por otra, mírala también. Para que <strong>baste con una</strong>, activa <strong>«Pausar juntas»</strong> en <strong>Ajustes</strong>.'}` },
+          ? ' Tus cámaras miran <strong>el mismo lugar</strong>: basta con que <strong>una</strong> te reconozca y <strong>todas</strong> quedan en pausa. Puedes mirar a <strong>cualquiera</strong>, aunque no haya pitado.'
+          : ' <strong>Cada cámara</strong> tiene que verte la cara: si pasas por otra, mírala también. Si tus cámaras miran <strong>el mismo lugar</strong>, activa <strong>«Pausar juntas»</strong> en <strong>Ajustes</strong> y bastará con una.'}` },
       { ic: 'campana', texto: () => `Si en <strong>${graciaSirena()} segundos</strong> no reconoce a nadie, suena la <strong>sirena</strong>${variasCamaras() ? ' <strong>en todas las cámaras</strong>' : ''} y te llega un <strong>aviso al celular</strong>.` },
       { ic: 'escudoAlerta', texto: 'Aunque la persona salga corriendo, la sirena <strong>suena igual</strong>. La calla reconocer tu cara o tocar <strong>«Apagar sirena»</strong> en BloK.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
@@ -6219,8 +6221,8 @@
     if (e.target.id === 'swPausaJuntas') {
       casa().ajustes.pausa_juntas = e.target.checked;
       if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
-      else nota(e.target.checked ? 'Listo: si las cámaras te ven y una te reconoce, quedan en pausa juntas.'
-        : 'Listo: cada cámara tiene que reconocer tu cara para quedar en pausa.');
+      else nota(e.target.checked ? 'Listo: si una cámara te reconoce, todas quedan en pausa.'
+        : 'Listo: cada cámara tiene que reconocer tu cara.');
       render();
       return;
     }
