@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '119'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '120'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -1773,6 +1773,7 @@
       const stream = new MediaStream();
       s.stream = stream;
       pc.ontrack = (e) => { if (s.pc === pc) { stream.addTrack(e.track); montarVivo(); } };
+      pc.oniceconnectionstatechange = () => { if (s.pc === pc) anotarVivo(c.id, 'ice', pc.iceConnectionState); };
       pc.onconnectionstatechange = () => {
         if (s.pc !== pc) return;
         if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') anotarVivo(c.id, 'red', pc.connectionState);
@@ -1786,6 +1787,8 @@
     if (vivo.ses[c.id] !== s) return;
     cliente.publish(temaDe(c) + 'cmd', 'vivo:' + JSON.stringify({ sesion: s.sesion, oferta: pc.localDescription.sdp }), { qos: 1 });
     esperarVideo(c.id, s);
+    setTimeout(() => revisarVivo(c.id, s, '4 s'), 4000);
+    setTimeout(() => revisarVivo(c.id, s, '12 s'), 12000);
     if (!vivo.limite) vivo.limite = setTimeout(limiteVivo, VIVO_MAX_MS);
   }
 
@@ -1845,7 +1848,8 @@
       // El iPhone a veces lo pausa solo (en la grilla, con dos videos): se le vuelve a dar play; si no lo deja, el ▶
       v.onpause = () => {
         if (vivo.ses[id] !== s || v.srcObject !== s.stream || document.hidden || s.bloqueado) return;
-        anotarVivo(id, 'pausa', s.estado);
+        anotarVivo(id, 'pausa', s.estado + (v.isConnected ? '' : ' · fuera de la pantalla'));
+        revisarVivo(id, s, 'pausa');
         const ahora = Date.now();
         s.pausas = (s.pausas || []).filter((t) => ahora - t < 10000).concat(ahora);
         if (s.pausas.length > 3) { bloquearVivo(id, s, 'pausas'); return; } // se pausa y se pausa: mejor el ▶
@@ -1894,7 +1898,10 @@
   /* Cómo le fue al video en vivo en ESTE celular (diag/vivo-<celular>, retenido; uno por celular para que el de la
      abuela no se pise con el de los demás). Solo qué pasó y cuándo: pidió, en vivo (ms), parado por el iPhone,
      pausa, toque, red cortada, falla, reintento. Nada de la familia. */
-  const diagVivo = [];
+  const diagVivo = (() => {
+    try { const d = JSON.parse(localStorage.getItem('blok-diag-vivo')); return Array.isArray(d) ? d.slice(0, 40) : []; }
+    catch (e) { return []; }
+  })();
   let diagVivoReloj = 0;
   function idDiag() {
     try {
@@ -1906,15 +1913,60 @@
   function anotarVivo(cam, ev, det) {
     diagVivo.unshift({ t: Math.round(Date.now() / 1000), cam, ev, ...(det === undefined ? {} : { det }) });
     diagVivo.length = Math.min(diagVivo.length, 40);
+    try { localStorage.setItem('blok-diag-vivo', JSON.stringify(diagVivo)); } catch (e) { /* lleno: solo en memoria */ }
     clearTimeout(diagVivoReloj);
-    diagVivoReloj = setTimeout(() => {
-      try {
-        if (cliente && cliente.connected) {
-          cliente.publish(base() + 'diag/vivo-' + idDiag(), JSON.stringify({ version: VERSION, ua: navigator.userAgent,
-            ancho: window.innerWidth, veces: diagVivo }), { qos: 0, retain: true });
+    diagVivoReloj = setTimeout(publicarDiagVivo, 3000);
+  }
+  function publicarDiagVivo() {
+    clearTimeout(diagVivoReloj);
+    try {
+      if (diagVivo.length && cliente && cliente.connected) {
+        cliente.publish(base() + 'diag/vivo-' + idDiag(), JSON.stringify({ version: VERSION, ua: navigator.userAgent,
+          ancho: window.innerWidth, app: !!navigator.standalone, veces: diagVivo }), { qos: 0, retain: true });
+      }
+    } catch (e) { /* sin conexión: va con la próxima */ }
+  }
+
+  /* Si de verdad llega el video (el usuario, 2026-12-14: en los iPhone de dos personas de la casa «no se ven las
+     cámaras en vivo», y su diag decía «en_vivo»: el iPhone da play aunque todavía no llegue ni un cuadro). A los 4 y
+     12 s, y en cada pausa: cuadros que se vieron, KB recibidos, cómo va la conexión (ice), por dónde intentó el
+     celular (tipo, udp/tcp, IPv4/IPv6; nunca la dirección) y el tamaño del video en la pantalla. */
+  function revisarVivo(id, s, cuando) {
+    const pc = s.pc;
+    if (!pc || typeof pc.getStats !== 'function' || vivo.ses[id] !== s) return;
+    pc.getStats().then((st) => {
+      if (vivo.ses[id] !== s) return;
+      const r = { a: cuando, ice: pc.iceConnectionState, cuadros: 0, kb: 0 };
+      const locales = {};
+      const pares = {};
+      st.forEach((x) => {
+        if (x.type === 'inbound-rtp' && (x.kind || x.mediaType) === 'video') {
+          r.cuadros = x.framesDecoded || 0;
+          r.kb = Math.round((x.bytesReceived || 0) / 1024);
+        } else if (x.type === 'local-candidate') {
+          const dir = String(x.address || x.ip || '');
+          const fam = dir.endsWith('.local') ? 'mdns' : dir.includes(':') ? 'v6' : dir ? 'v4' : '?';
+          const k = `${x.candidateType || '?'}-${x.protocol || '?'}-${fam}`;
+          locales[k] = (locales[k] || 0) + 1;
+        } else if (x.type === 'candidate-pair') {
+          pares[x.state || '?'] = (pares[x.state || '?'] || 0) + 1;
+          if (x.nominated && x.state === 'succeeded') {
+            const l = st.get(x.localCandidateId);
+            const rm = st.get(x.remoteCandidateId);
+            r.por = `${l ? l.candidateType + '-' + l.protocol : '?'} a ${rm ? rm.protocol : '?'}`;
+          }
         }
-      } catch (e) { /* sin conexión: va con la próxima */ }
-    }, 3000);
+      });
+      r.locales = locales;
+      r.pares = pares;
+      const v = videoDe(id);
+      if (v) {
+        const caja = v.getBoundingClientRect();
+        r.video = `${v.videoWidth}x${v.videoHeight} listo${v.readyState}${v.paused ? ' pausado' : ''}`
+          + ` en pantalla ${Math.round(caja.width)}x${Math.round(caja.height)}`;
+      } else r.video = 'no está en la pantalla';
+      anotarVivo(id, 'revision', r);
+    }).catch(() => { /* sin datos: nada */ });
   }
 
   // Cierra el video de una cámara. estado: '' (se olvida), 'cerrado' o 'error' (queda con su mensaje y ▶ para volver)
@@ -5972,7 +6024,10 @@
     }
     // Fuera de BloK el video en vivo no se ve (y el iPhone lo congela): se cierra del todo, para volver a tocar «Ver
     // en vivo» al regresar (si quedaba en pausa, se pegaba: pedido del usuario, 2026-12-07). La grabación queda guardada.
-    else if (Object.keys(vivo.ses).length) { pararVivo(); render(); }
+    else {
+      publicarDiagVivo();
+      if (Object.keys(vivo.ses).length) { pararVivo(); render(); }
+    }
   });
   ajustarPantalla();
 
