@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '117'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '118'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -133,6 +133,7 @@
       fotoUrl: null,       // foto de la última alerta (blob:)
       caraUrl: null,       // la cara del intruso de cerca, de la foto donde mejor se vio (mejor_cara.py en la PC)
       caraN: 1,            // cuántas caras trae esa imagen: con varias personas, una al lado de la otra (v108)
+      caraCuerpos: 0,      // de esas, cuántas son la persona entera porque no se le vio la cara (v118)
       caraAlerta: '',      // el id de la alerta de esa cara (v111): solo se muestra con esa alerta ('' = PC de antes)
       instantaneaUrl: null,
       instantaneaPedida: 0,
@@ -1182,9 +1183,10 @@
 
   /* Con varias personas, la imagen «cara» trae la de cada una, una al lado de la otra, y la PC anota cuántas son en un
      comentario del JPEG («BloK caras=2», blok.jpeg_caras). Sin comentario (una sola, o una PC de antes): 1. */
-  // El comentario que la PC pone en la imagen «cara» (blok.jpeg_caras): «BloK caras=2 alerta=3f9c…». {n, alerta}
+  // El comentario que la PC pone en la imagen «cara» (blok.jpeg_caras): «BloK caras=2 alerta=3f9c… cuerpos=1».
+  // {n, alerta, cuerpos}: cuerpos, cuántas de esas personas van enteras porque no se les vio la cara (v118)
   function marcaDeCaras(datos) {
-    const sin = { n: 1, alerta: '' };
+    const sin = { n: 1, alerta: '', cuerpos: 0 };
     if (!datos) return sin;
     const u8 = datos instanceof Uint8Array ? datos : new Uint8Array(datos);
     let i = 2;
@@ -1193,8 +1195,11 @@
       if (marca === 0xDA || marca === 0xD9) break; // empieza la imagen: ya no hay comentarios
       const largo = (u8[i + 2] << 8) | u8[i + 3];
       if (marca === 0xFE && largo > 2 && i + 2 + largo <= u8.length) {
-        const m = /^BloK caras=(\d+)(?: alerta=([0-9A-Za-z]+))?/.exec(String.fromCharCode(...u8.subarray(i + 4, i + 2 + largo)));
-        if (m) return { n: Math.max(1, Math.min(9, parseInt(m[1], 10))), alerta: m[2] || '' };
+        const m = /^BloK caras=(\d+)(?: alerta=([0-9A-Za-z]+))?(?: cuerpos=(\d+))?/.exec(String.fromCharCode(...u8.subarray(i + 4, i + 2 + largo)));
+        if (m) {
+          const n = Math.max(1, Math.min(9, parseInt(m[1], 10)));
+          return { n, alerta: m[2] || '', cuerpos: Math.min(n, parseInt(m[3] || '0', 10)) };
+        }
       }
       i += 2 + largo;
     }
@@ -1293,7 +1298,7 @@
       case 'cara': // la cara del intruso, de cerca: llega con la alerta y se cambia sola si después se vio mejor
         cam.caraUrl = urlDeImagen(cam.caraUrl, datos);
         cam.caraBlob = datos && datos.length ? new Blob([datos], { type: 'image/jpeg' }) : null;
-        ({ n: cam.caraN, alerta: cam.caraAlerta } = marcaDeCaras(datos));
+        ({ n: cam.caraN, alerta: cam.caraAlerta, cuerpos: cam.caraCuerpos } = marcaDeCaras(datos));
         { // la hoja con su cara grande, si está abierta: la nueva (la vieja ya se soltó); si cambió cuántas son, otra vez
           const grande = document.querySelector('#hoja .cara-grande');
           if (grande && cam === camAlerta()) {
@@ -3024,7 +3029,7 @@
       if (fotos.cara) {
         videoAbierto.caraBlob = new Blob([fotos.cara], { type: 'image/jpeg' });
         videoAbierto.caraUrl = URL.createObjectURL(videoAbierto.caraBlob);
-        videoAbierto.caraN = carasEnJpeg(fotos.cara);
+        ({ n: videoAbierto.caraN, cuerpos: videoAbierto.caraCuerpos } = marcaDeCaras(fotos.cara));
       }
     }
     const conFotos = !!videoAbierto.fotoUrl;
@@ -3045,8 +3050,8 @@
         <img class="camara-foto" src="${videoAbierto.fotoUrl}" alt="La foto del intruso, con la persona marcada en rojo">
       </section>` : ''}
       ${videoAbierto.caraUrl ? `<section class="grupo">
-        <h2 class="rotulo-seccion">${tituloCaras(videoAbierto.caraN)}</h2>
-        <img class="cara-de-cerca${videoAbierto.caraN > 1 ? ' cara-de-cerca--varias' : ''}" src="${videoAbierto.caraUrl}" alt="${altCaras(videoAbierto.caraN)}">
+        <h2 class="rotulo-seccion">${tituloCaras(videoAbierto.caraN, videoAbierto.caraCuerpos)}</h2>
+        <img class="cara-de-cerca${videoAbierto.caraN > 1 ? ' cara-de-cerca--varias' : ''}" src="${videoAbierto.caraUrl}" alt="${altCaras(videoAbierto.caraN, videoAbierto.caraCuerpos)}">
       </section>` : ''}
       <p class="hoja-texto">${esc(donde + cuando(meta.t) + ' · ' + largoVideo(mostrar.s))}.${sobre}${meta.galeria ? (conFotos ? ' Ya lo guardaste en la galería, con las fotos.' : ' Ya lo guardaste en la galería.') : ''} ${conFotos ? 'Están solo en este celular: la PC y el servidor no los guardan.' : 'Está solo en este celular: la PC y el servidor no lo guardan.'}</p>
       <div class="formulario-botones">
@@ -3428,12 +3433,12 @@
         <h2 class="rotulo-seccion">${a.estado === 'familia' ? 'Lo que vio la cámara' : '¿Quién es?'}</h2>
         <img class="camara-foto" src="${cam.fotoUrl}" alt="Foto de la cámara en el momento de la alerta, con la persona marcada en rojo">
         ${cara ? `<div class="cara-fila${cam.caraN > 1 ? ' cara-fila--varias' : ''}">
-          <button type="button" class="cara-fila-foto" data-accion="ver-cara" aria-label="${cam.caraN > 1 ? 'Ver sus caras más grandes' : 'Ver su cara más grande'}">
-            <img class="cara-de-cerca${cam.caraN > 1 ? ' cara-de-cerca--varias' : ''}" src="${cam.caraUrl}" alt="${altCaras(cam.caraN)}">
+          <button type="button" class="cara-fila-foto" data-accion="ver-cara" aria-label="${cam.caraN > 1 ? (cam.caraCuerpos ? 'Verlas más grandes' : 'Ver sus caras más grandes') : (cam.caraCuerpos ? 'Verla más grande' : 'Ver su cara más grande')}">
+            <img class="cara-de-cerca${cam.caraN > 1 ? ' cara-de-cerca--varias' : ''}" src="${cam.caraUrl}" alt="${altCaras(cam.caraN, cam.caraCuerpos)}">
           </button>
           <div class="cara-fila-texto">
-            <p class="cara-fila-titulo">${tituloCaras(cam.caraN)}</p>
-            <p class="cara-fila-sub">${cam.caraN > 1 ? `La de cada una de las ${cam.caraN} personas. Tócalas para verlas más grandes.` : 'Tócala para verla más grande.'}</p>
+            <p class="cara-fila-titulo">${tituloCaras(cam.caraN, cam.caraCuerpos)}</p>
+            <p class="cara-fila-sub">${cam.caraN > 1 ? `${cam.caraCuerpos ? 'Cada una' : 'La de cada una'} de las ${cam.caraN} personas. Tócalas para verlas más grandes.` : `${cam.caraCuerpos ? 'No se le vio la cara. ' : ''}Tócala para verla más grande.`}</p>
           </div>
         </div>` : ''}
         <button type="button" class="enlace" data-accion="guardar-foto-alerta">${icono('descargar', 'ic--20')}<span>${cara ? 'Guardar las fotos en la galería' : 'Guardar la foto en la galería'}</span></button>
@@ -3453,17 +3458,20 @@
     return partes;
   }
 
-  // Con varias personas (v108), la imagen trae la cara de cada una, una al lado de la otra: se nombra en plural
-  const tituloCaras = (n) => (n > 1 ? 'Sus caras, de cerca' : 'Su cara, de cerca');
-  const altCaras = (n) => (n > 1 ? `Las caras de las ${n} personas, de cerca, una al lado de la otra`
-    : 'La cara de la persona, de cerca, de la foto donde mejor se vio');
+  // Con varias personas (v108), la imagen trae la cara de cada una, una al lado de la otra: se nombra en plural. Si
+  // a alguien no se le vio la cara (de espaldas, lejos, tapada), va la persona entera (v118): «de cerca», sin «cara»
+  const tituloCaras = (n, cuerpos = 0) => (cuerpos ? (n > 1 ? 'Cada persona, de cerca' : 'La persona, de cerca')
+    : (n > 1 ? 'Sus caras, de cerca' : 'Su cara, de cerca'));
+  const altCaras = (n, cuerpos = 0) => (n > 1
+    ? (cuerpos ? `Las ${n} personas, de cerca, una al lado de la otra` : `Las caras de las ${n} personas, de cerca, una al lado de la otra`)
+    : (cuerpos ? 'La persona entera, de cerca, de la foto donde mejor se vio' : 'La cara de la persona, de cerca, de la foto donde mejor se vio'));
 
   // Su cara, de cerca, grande (desde la alerta): con el botón para guardar las fotos
   function hojaCara() {
     const c = camAlerta();
     if (!caraDeCerca(c)) return;
-    abrirHoja(tituloCaras(c.caraN), `<div class="formulario">
-      <img class="cara-grande${c.caraN > 1 ? ' cara-grande--varias' : ''}" src="${c.caraUrl}" alt="${altCaras(c.caraN)}">
+    abrirHoja(tituloCaras(c.caraN, c.caraCuerpos), `<div class="formulario">
+      <img class="cara-grande${c.caraN > 1 ? ' cara-grande--varias' : ''}" src="${c.caraUrl}" alt="${altCaras(c.caraN, c.caraCuerpos)}">
       <div class="formulario-botones">
         ${boton({ accion: 'guardar-foto-alerta', texto: 'Guardar las fotos en la galería', tipo: 'fuerte', ic: 'descargar' })}
       </div>
@@ -4571,9 +4579,10 @@
       { ic: 'escudoAlerta', texto: 'Aunque la persona salga corriendo, la sirena <strong>suena igual</strong>. La calla reconocer tu cara o tocar <strong>«Apagar sirena»</strong> en BloK.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
     { id: 'cara', ic: 'imagen', titulo: 'La foto del intruso', sub: 'Su cara, lo más clara posible', pasos: [
-      { ic: 'camara', texto: 'Si la cámara ve a alguien que <strong>no es de tu familia</strong>, mira su cara en <strong>muchas fotos</strong> y se queda con la foto donde <strong>mejor se ve</strong>.' },
+      { ic: 'camara', texto: 'Si la cámara ve a alguien que <strong>no es de tu familia</strong>, mira su cara en <strong>muchas fotos</strong> y se queda con la foto donde <strong>mejor se ve</strong>: la más grande, de frente y <strong>sin estar movida</strong>.' },
       { ic: 'imagen', texto: 'En la alerta, en <strong>«¿Quién es?»</strong>, vas a ver esa foto y, abajo, <strong>«Su cara, de cerca»</strong>. <strong>Tócala</strong> para verla grande.' },
-      { ic: 'usuarios', texto: 'Si entran <strong>varias personas</strong>, vas a ver <strong>la cara de cada una</strong>, una al lado de la otra (hasta 3).' },
+      { ic: 'usuarios', texto: 'Si entran <strong>varias personas</strong>, juntas o <strong>una después de la otra</strong>, vas a ver <strong>la cara de cada una</strong>, una al lado de la otra (hasta 3).' },
+      { ic: 'persona', texto: 'Si a alguien <strong>no se le vio la cara</strong> (de espaldas o tapada), vas a ver a <strong>la persona entera, de cerca</strong>, en la foto donde mejor se vio.' },
       { ic: 'reloj', texto: 'Si después la cámara <strong>ve mejor su cara</strong>, las fotos <strong>se cambian solas</strong> por las mejores.' },
       { ic: 'descargar', texto: 'Toca <strong>«Guardar las fotos en la galería»</strong> y quedan en tu celular. Te sirven si tienes que mostrarlas, por ejemplo a la <strong>policía</strong>.' },
       { ic: 'pelicula', texto: 'Si sonó la sirena, las fotos también quedan en <strong>Videos</strong>, debajo del video de lo que pasó. Se guardan juntos.' },
