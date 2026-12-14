@@ -23,13 +23,14 @@
   const METODOS = ['Efectivo', 'Transferencia', 'Tigo Money', 'Otro'];
   const HOST_APP = 'blok-seguridad.firebaseapp.com';
   const INVITACION_DIAS = 7;
-  // Los planes (pedido del usuario, 2026-12-14): cuántas cámaras y cuánto se graba. La PC usa los mismos
-  // (grabacion_continua.PLANES): aprovisionar.py copia casas/{id}.plan.tipo a la casa, y camaras_panel.py no agrega
-  // más cámaras de las del plan. Una casa de antes, sin plan elegido, no tiene límite ni graba.
+  // Los planes (pedido del usuario, 2026-12-14): cuántas cámaras da cada uno. La PC usa los mismos
+  // (camaras_panel.PLANES): no agrega más cámaras de las del plan. Una casa de antes, sin plan elegido, no tiene
+  // límite. Sin grabación de todo el día: el usuario la quitó el mismo día («me va a matar el disco duro y ya graba lo
+  // importante»); los videos de la alarma siguen igual en todos los planes.
   const PLANES = {
-    basico: { nombre: 'Básico', camaras: 1, horas: 0, graba: 'Sin grabación' },
-    plus: { nombre: 'Plus', camaras: 2, horas: 12, graba: 'Graba las últimas 12 horas' },
-    pro: { nombre: 'Pro', camaras: 3, horas: 168, graba: 'Graba los últimos 7 días' },
+    basico: { nombre: 'Básico', camaras: 1 },
+    plus: { nombre: 'Plus', camaras: 2 },
+    pro: { nombre: 'Pro', camaras: 3 },
   };
   const planDe = (c) => (c && c.plan && PLANES[c.plan.tipo] ? c.plan.tipo : '');
   const textoPlan = (t) => `${PLANES[t].nombre} · ${PLANES[t].camaras} ${PLANES[t].camaras === 1 ? 'cámara' : 'cámaras'}`;
@@ -38,7 +39,7 @@
   let db = null;
   let usuario = null;
   let capa = null;
-  let admin = { casas: [], casa: null, pagos: [], camaras: [], invitaciones: [], pila: [], grabacion: null };
+  let admin = { casas: [], casa: null, pagos: [], camaras: [], invitaciones: [], pila: [] };
   let conCorreo = false;  // la pantalla de entrada muestra también el formulario con correo
 
   /* ---------- Piezas de dibujo (las mismas de la app) ---------- */
@@ -59,7 +60,6 @@
     derecha: '<path d="m9 18 6-6-6-6"/>',
     adelante: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
     reiniciar: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
-    disco: '<path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01"/><path d="M10 16h.01"/>',
     escanear: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
   };
 
@@ -248,12 +248,10 @@
   }
 
   async function cargarCasas() {
-    const [snap, lote, grab] = await Promise.all([db.collection('casas').get(), db.doc('config/lote').get().catch(() => null),
-      db.doc('config/grabacion').get().catch(() => null)]);
+    const [snap, lote] = await Promise.all([db.collection('casas').get(), db.doc('config/lote').get().catch(() => null)]);
     admin.casas = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '', 'es'));
     admin.lote = lote && lote.exists ? lote.data() : null;
-    admin.grabacion = grab && grab.exists ? grab.data() : null;
   }
 
   // Cómo va el alta automática de una casa (la hace la PC: aprovisionar.py; escribe casas/{id}.alta)
@@ -292,7 +290,6 @@
         <div class="cuentas-dato${atrasadas ? ' cuentas-dato--peligro' : ''}"><span class="cuentas-dato-valor">${atrasadas}</span><span class="cuentas-dato-rotulo">Atrasadas</span></div>
       </section>
       ${avisoLote()}
-      ${avisoDisco()}
       ${btn('nueva-casa', 'Nueva casa', 'fuerte', 'casa')}
       <section class="grupo">
         <h2 class="rotulo-seccion">Casas</h2>
@@ -304,7 +301,6 @@
           ${icono('derecha', 'ic--20 fila-flecha')}</button>`).join('')}</div>`
         : '<p class="ayuda-lista">Todavía no hay casas. Crea la primera con «Nueva casa».</p>'}
       </section>
-      ${htmlGrabacion()}
       <section class="grupo">
         <h2 class="rotulo-seccion">Guías</h2>
         <div class="lista guia-temas"><button type="button" class="fila" data-c="guia-camara" data-desde="admin-inicio">
@@ -327,40 +323,6 @@
         <span class="aviso-icono">${icono('wifi', 'ic--20')}</span>
         <div class="aviso-cuerpo"><h2 class="aviso-titulo">${l.libres ? 'Quedan pocas credenciales de conexión' : 'No quedan credenciales de conexión'}</h2>
         <p class="aviso-texto">${esc(texto)}</p></div>
-      </section>`;
-  }
-
-  // La grabación de todo el día de los planes Plus y Pro: el disco de la PC (vigilar_todas.py lo escribe cada 5 min en
-  // config/grabacion; solo la unidad, no la carpeta)
-  function htmlGrabacion() {
-    const g = admin.grabacion;
-    const conPlan = admin.casas.filter((c) => PLANES[planDe(c)] && PLANES[planDe(c)].horas).length;
-    if (!g && !conPlan) return '';
-    const hace = g && g.t && g.t.toMillis ? Math.round((Date.now() - g.t.toMillis()) / 60000) : null;
-    const viejo = hace === null || hace > 15;
-    const tono = !g || viejo ? 'aviso' : g.poco_disco ? 'peligro' : 'ok';
-    const pastilla = !g ? 'Sin datos' : viejo ? 'Sin revisar' : g.poco_disco ? 'Poco disco' : 'Bien';
-    const titulo = g ? `${g.camaras_grabando || 0} ${g.camaras_grabando === 1 ? 'cámara grabando' : 'cámaras grabando'}` : 'Todavía sin datos de la PC';
-    const sub = g ? [`Disco ${g.carpeta || ''}`.trim(), `${Number(g.usado_gb || 0).toFixed(1)} GB usados`,
-      `${Math.round(Number(g.libre_gb) || 0)} GB libres`, hace === null ? '' : hace < 2 ? 'revisado ahora' : `revisado hace ${hace} min`]
-      .filter(Boolean).join(' · ') : 'La PC lo revisa cada 5 minutos mientras vigila.';
-    return `<section class="grupo">
-        <h2 class="rotulo-seccion">Grabación de todo el día</h2>
-        <div class="lista"><div class="fila"><span class="fila-icono">${icono('disco')}</span>
-          <span class="fila-texto"><span class="fila-titulo">${esc(titulo)}</span><span class="fila-sub">${esc(sub)}</span></span>
-          <span class="cuentas-pastilla cuentas-pastilla--${tono}">${pastilla}</span></div></div>
-        <p class="ayuda-lista">${conPlan} ${conPlan === 1 ? 'casa con plan que graba' : 'casas con plan que graba'} (Plus o Pro). Cada cámara usa de 1 a 3 GB por día.</p>
-      </section>`;
-  }
-
-  // Poco lugar en el disco de las grabaciones: la PC ya borra lo más viejo de todas las casas para seguir
-  function avisoDisco() {
-    const g = admin.grabacion;
-    if (!g || !g.poco_disco) return '';
-    return `<section class="aviso">
-        <span class="aviso-icono">${icono('disco', 'ic--20')}</span>
-        <div class="aviso-cuerpo"><h2 class="aviso-titulo">Queda poco disco para las grabaciones</h2>
-        <p class="aviso-texto">${esc(`Quedan ${Math.round(Number(g.libre_gb) || 0)} GB libres en ${g.carpeta || 'el disco'}. La PC borra lo más viejo de todas las casas para seguir grabando: conviene poner un disco más grande.`)}</p></div>
       </section>`;
   }
 
@@ -405,7 +367,7 @@
             <span class="cuentas-pastilla cuentas-pastilla--${est.tono || 'nada'}">${esc(est.texto)}</span></div>
           <div class="fila"><span class="fila-icono">${icono('camara')}</span>
             <span class="fila-texto"><span class="fila-titulo">${planDe(c) ? 'Plan ' + esc(textoPlan(planDe(c))) : 'Sin plan elegido'}</span>
-            <span class="fila-sub">${planDe(c) ? esc(PLANES[planDe(c)].graba) : 'Sin límite de cámaras y sin grabación. Elígelo en «Editar la casa».'}</span></span></div>
+            <span class="fila-sub">${planDe(c) ? 'Las cámaras de más no se pueden agregar' : 'Sin límite de cámaras. Elígelo en «Editar la casa».'}</span></span></div>
           ${cliente.direccion ? `<div class="fila"><span class="fila-icono">${icono('casa')}</span><span class="fila-texto"><span class="fila-titulo">Dirección</span><span class="fila-sub">${esc(cliente.direccion)}</span></span></div>` : ''}
           ${cliente.nota ? `<div class="fila"><span class="fila-icono">${icono('info')}</span><span class="fila-texto"><span class="fila-titulo">Nota</span><span class="fila-sub">${esc(cliente.nota)}</span></span></div>` : ''}
           <div class="fila"><span class="fila-icono">${icono('wifi')}</span>
@@ -457,8 +419,8 @@
         ${campo('fTelefono', 'Teléfono', `type="tel" inputmode="tel" maxlength="20" value="${esc(cl.telefono || '')}"`)}
         ${campo('fDireccion', 'Dirección', `maxlength="120" value="${esc(cl.direccion || '')}"`)}
         <div class="campo"><label for="fPlan">Plan</label>
-          <select id="fPlan" name="fPlan">${tipo ? '' : '<option value="" selected>Sin elegir (sin límite de cámaras, no graba)</option>'}${Object.keys(PLANES).map((k) => `<option value="${k}"${k === tipo ? ' selected' : ''}>${esc(textoPlan(k) + ' · ' + PLANES[k].graba.toLowerCase())}</option>`).join('')}</select>
-          <p class="campo-ayuda">La familia ve lo grabado en «Videos» de la app. Las cámaras de más no se pueden agregar.</p></div>
+          <select id="fPlan" name="fPlan">${tipo ? '' : '<option value="" selected>Sin elegir (sin límite de cámaras)</option>'}${Object.keys(PLANES).map((k) => `<option value="${k}"${k === tipo ? ' selected' : ''}>${esc(textoPlan(k))}</option>`).join('')}</select>
+          <p class="campo-ayuda">Cuántas cámaras puede tener la casa: las de más no se pueden agregar.</p></div>
         ${campo('fMonto', 'Mensualidad (lempiras)', `type="number" inputmode="decimal" min="0" step="any" value="${esc((c.plan && c.plan.monto) || '')}"`)}
         ${campo('fDia', 'Día de cobro (1 a 28)', `type="number" inputmode="numeric" min="1" max="28" value="${esc((c.plan && c.plan.dia) || 1)}"`)}
         ${campo('fNota', 'Nota', `maxlength="200" value="${esc(cl.nota || '')}"`, 'Por ejemplo: cámara del muro de afuera.')}
@@ -482,10 +444,6 @@
         ponerError('errCasa', `Esta casa tiene ${tiene} cámaras y el plan ${PLANES[tipo].nombre} es de ${PLANES[tipo].camaras}. Quita ${tiene - PLANES[tipo].camaras === 1 ? 'una' : tiene - PLANES[tipo].camaras} primero (abajo, en «Cámaras»).`);
         return;
       }
-      const hAntes = antes ? PLANES[antes].horas : 0;
-      if (hAntes > PLANES[tipo].horas && !confirm(PLANES[tipo].horas
-        ? `Con el plan ${PLANES[tipo].nombre} se guardan solo las últimas ${PLANES[tipo].horas} horas: lo grabado antes se borra. ¿Cambiar el plan?`
-        : `Con el plan ${PLANES[tipo].nombre} no se graba: se borra todo lo grabado de esta casa. ¿Cambiar el plan?`)) return;
     }
     const datos = {
       nombre,
