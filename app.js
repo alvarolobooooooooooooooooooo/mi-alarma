@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '121'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '122'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -20,7 +20,8 @@
   const CLAVE_PREFS = 'mi-alarma:prefs';
   const VISTAS = ['inicio', 'videos', 'historial', 'ajustes'];
   // Pantallas hijas del menú de inicio (no están en la barra de abajo)
-  const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'muestras', 'perfil', 'dispositivo', 'zona', 'envivo', 'ayuda', 'ayudaTema'];
+  const HIJAS = ['camara', 'alerta', 'familia', 'escanear', 'muestras', 'perfil', 'dispositivo', 'zona', 'envivo', 'ayuda', 'ayudaTema',
+    'grabacion'];
 
   const $ = (s) => document.querySelector(s);
   // Cuentas (cuentas.js): solo en Firebase Hosting; en GitHub Pages la app sigue con código y contraseña a mano
@@ -142,6 +143,7 @@
       instantaneaPedida: 0,
       historial: [],
       videos: [],          // [{id, t, s, n, partes}] videos de la alarma que esperan en la PC (grabacion.py)
+      grabacion: null,     // {plan, horas, activa, grabando, pausa, desde, hub}: la de todo el día (planes Plus y Pro)
       familia: null,       // [{id, nombre, color, nocturna, otras}] o null si todavía no llegó
       vapid: null,         // clave pública de los avisos push de la cámara
       clave: null,         // clave pública para cifrar el escaneo de caras
@@ -152,8 +154,9 @@
       // pausa_juntas: «Pausar juntas», para cámaras que miran el mismo lugar: si una lo reconoce, todas quedan en pausa
       // y pitan una sola vez (pedido del usuario 2026-12-12 y 12-13; apagado, cámaras en lugares distintos, una adelante
       // y otra atrás: cada una tiene que reconocerlo)
+      // grabar: «Grabar todo el día» de esta cámara (con el plan Plus o Pro; encendido al empezar)
       ajustes: { familiares: false, sirena: true, saludo: true, gracia_s: 10, pausa_s: 30, sirena_s: 120, sirena_prueba: false,
-                 pausa_juntas: false, zona: null },
+                 pausa_juntas: false, zona: null, grabar: true },
       zonaEdicion: null,   // {puntos: [[x, y], ...]} mientras se marca la zona en la pantalla «Zona de vigilancia»
       perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
       dispositivo: null,   // estado y ajustes de la cámara que publica la PC (camara/dispositivo)
@@ -851,6 +854,25 @@
     if (!enLinea(cam)) {
       partes.push(aviso('wifiOff', 'La PC de la cámara no está conectada', 'Estos ajustes se aplican desde la PC de tu casa: cuando vuelva, se pueden cambiar.'));
     }
+    if (cam.grabacion) { // la grabación de todo el día de esta cámara (planes Plus y Pro)
+      const grabando = cam.ajustes.grabar !== false;
+      const disG = enLinea(cam) ? '' : ' disabled';
+      partes.push(`<section class="grupo">
+        <h2 class="rotulo-seccion">Grabación de todo el día</h2>
+        <div class="lista">
+          <label class="fila" for="swGrabar">
+            <span class="fila-icono">${icono('pelicula')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Grabar todo el día</span><span class="fila-sub">${grabando
+              ? `Guarda ${cuantoGraba(cam.grabacion)}. Se ve en «Videos».` : 'Apagada: esta cámara no graba, pero sigue vigilando.'}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swGrabar"${grabando ? ' checked' : ''}${disG}>
+          </label>
+          <button type="button" class="fila" data-accion="grab-borrar"${disG}>
+            <span class="fila-icono fila-icono--peligro">${icono('basura')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Borrar lo grabado</span><span class="fila-sub">Todo lo que esta cámara grabó hasta ahora.</span></span>
+          </button>
+        </div>
+      </section>`);
+    }
     if (!d) {
       partes.push('<p class="ayuda-lista">La PC todavía no ha mandado el estado de la cámara. Si no aparece, revisa en Menu.bat que la cámara tenga la contraseña de la cuenta Tapo.</p>');
       return partes.join('');
@@ -1359,10 +1381,23 @@
         if (a) cam.ajustes = { familiares: !!a.familiares, gracia_s: GRACIAS.includes(a.gracia_s) ? a.gracia_s : 10,
                                pausa_s: PAUSAS.includes(a.pausa_s) ? a.pausa_s : 30, sirena_s: DURACIONES.includes(a.sirena_s) ? a.sirena_s : 120,
                                sirena: a.sirena !== false, saludo: a.saludo !== false, sirena_prueba: a.sirena_prueba === true,
-                               pausa_juntas: a.pausa_juntas === true, zona: zonaValida(a.zona) };
+                               pausa_juntas: a.pausa_juntas === true, zona: zonaValida(a.zona), grabar: a.grabar !== false };
         break;
       }
       case 'registro': recibirRegistro(jsonDe(datos)); return;
+      case 'grabacion': { // la grabación de todo el día de esta cámara (planes Plus y Pro: grabacion_continua.py)
+        const g = jsonDe(datos);
+        cam.grabacion = g && typeof g === 'object' && Number(g.horas) > 0 ? {
+          plan: String(g.plan || ''), horas: Number(g.horas), activa: g.activa !== false, grabando: !!g.grabando,
+          pausa: typeof g.pausa === 'string' ? g.pausa.slice(0, 120) : '', desde: Number(g.desde) || 0,
+          hub: typeof g.hub === 'string' && /^https:\/\/[^\s/?#]+$/.test(g.hub) ? g.hub : '' } : null;
+        break;
+      }
+      case 'grabacion-error': { // la PC no pudo mandar lo que se pidió: se dice por qué
+        const e = jsonDe(datos);
+        if (e && typeof e.pase === 'string') errorGrabacion(e.pase, String(e.error || '').slice(0, 200));
+        return;
+      }
       default: return;
     }
     render();
@@ -3227,24 +3262,355 @@
     </div>`;
   }
 
+  /* ---------- Grabación de todo el día (planes Plus y Pro; pedido del usuario, 2026-12-14) ----------
+     La PC graba el video de cada cámara todo el día (grabacion_continua.py): las últimas 12 horas (Plus) o los últimos
+     7 días (Pro), en pedazos de 5 minutos, cifrados con la llave de la casa. Aquí se ve: arriba el reproductor y abajo
+     cada hora, con una foto del momento y sus pedazos de 5 minutos (un punto donde se vio a alguien o sonó la alarma).
+     Se pide por MQTT ('grabacion:{pase, q, desde, hasta}', con la contraseña de la casa) y llega por el hub de Oracle
+     cifrado de punta a punta con la clave de los videos de la casa, como el video de la alarma: ni el hub ni el
+     servidor de mensajes lo pueden ver. Nada se guarda en el celular, salvo que se toque «Guardar». */
+  const GRAB_ESPERA_MS = 60000;     // sin datos nuevos del hub (que espera a la PC hasta 45 s): se corta
+  const GRAB_INDICE_MS = 60000;     // lo que hay grabado se vuelve a pedir al volver a entrar después de esto
+  const grab = { dia: 0, indices: new Map(), cargando: '', error: '', errorClave: '', actual: null, pedidos: new Map() };
+  const hayGrabacion = () => camaras().some((c) => c.grabacion && c.grabacion.horas > 0);
+  const cuantoGraba = (g) => (g.horas < 48 ? `las últimas ${g.horas} horas` : `los últimos ${Math.round(g.horas / 24)} días`);
+  const fmtHoraSola = new Intl.DateTimeFormat('es-HN', { hour: 'numeric' });
+  const fmtDiaCorto = new Intl.DateTimeFormat('es-HN', { weekday: 'short', day: 'numeric' });
+  const horaCorta = (seg) => { const d = new Date(seg * 1000); return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const horaConSegundos = new Intl.DateTimeFormat('es-HN', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+
+  function estadoGrabacion(c) {
+    const g = c.grabacion;
+    if (c.ajustes.grabar === false || !g.activa) return { texto: 'Apagada', tono: 'nada' };
+    if (!enLinea(c)) return { texto: 'Sin conexión', tono: 'nada' };
+    if (g.pausa) return { texto: 'En pausa', tono: 'aviso' };
+    return g.grabando ? { texto: 'Grabando', tono: 'ok' } : { texto: 'Sin video', tono: 'aviso' };
+  }
+
+  // Pide algo de lo grabado a la PC y lo baja del hub: devuelve los bytes ya descifrados
+  async function pedirGrabacion(c, cmd, alProgreso) {
+    const g = c.grabacion;
+    if (!g || !g.hub) throw new Error('El servidor de videos de BloK no está listo. Prueba en un rato.');
+    if (!cliente || !cliente.connected || !enLinea(c)) throw new Error('Sin conexión con la PC de la cámara. Revisa tu internet y prueba de nuevo.');
+    const pase = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
+    const ctrl = new AbortController();
+    const pedido = { ctrl, error: '' };
+    grab.pedidos.set(pase, pedido);
+    let timer = 0;
+    const vigilar = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), GRAB_ESPERA_MS); };
+    vigilar();
+    try {
+      cliente.publish(temaDe(c) + 'cmd', 'grabacion:' + JSON.stringify({ pase, ...cmd }), { qos: 1 });
+      const r = await fetch(g.hub + '/v/' + pase, { signal: ctrl.signal, cache: 'no-store', credentials: 'omit' });
+      if (!r.ok || !r.body) throw new Error('hub ' + r.status);
+      const total = Number(r.headers.get('content-length')) || 0;
+      const trozos = [];
+      let n = 0;
+      const lector = r.body.getReader();
+      for (;;) {
+        const { done, value } = await lector.read();
+        if (done) break;
+        trozos.push(value);
+        n += value.length;
+        vigilar();
+        if (alProgreso && total) alProgreso(Math.min(1, n / total));
+      }
+      const todo = new Uint8Array(n);
+      let o = 0;
+      trozos.forEach((x) => { todo.set(x, o); o += x.length; });
+      if (n < 29) throw new Error('vacío');
+      const claro = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: todo.slice(0, 12), additionalData: new TextEncoder().encode('grabacion:' + pase) },
+        await claveVideos(), todo.slice(12));
+      return new Uint8Array(claro);
+    } catch (e) {
+      throw new Error(pedido.error || (e && e.name === 'OperationError'
+        ? 'No se pudo abrir lo grabado: la clave de tu casa cambió. Vuelve a entrar con tu cuenta.'
+        : 'No llegó lo grabado. Revisa tu internet y prueba de nuevo.'));
+    } finally {
+      clearTimeout(timer);
+      grab.pedidos.delete(pase);
+    }
+  }
+
+  // La PC no pudo (no hay nada grabado en ese momento, está ocupada…): se corta la espera y se dice por qué
+  function errorGrabacion(pase, texto) {
+    const p = grab.pedidos.get(pase);
+    if (!p) return;
+    p.error = texto || 'No se pudo leer lo grabado. Prueba de nuevo.';
+    p.ctrl.abort();
+  }
+
+  // Lo que manda la PC: 4 bytes con el largo del JSON, el JSON y lo demás (las fotos chicas o el MP4)
+  function partirGrabacion(u8) {
+    const k = new DataView(u8.buffer, u8.byteOffset, u8.byteLength).getUint32(0);
+    return { j: JSON.parse(new TextDecoder().decode(u8.subarray(4, 4 + k))), resto: u8.subarray(4 + k) };
+  }
+
+  // Qué se mira: con 12 horas, todas juntas (pueden ser de hoy y de ayer); con 7 días, un día a la vez
+  function diasGrabacion(c) {
+    const g = c.grabacion;
+    const ahora = Date.now();
+    const primero = Math.max(ahora - g.horas * 3600e3, (g.desde || 0) * 1000);
+    const dias = [];
+    for (let d = new Date(inicioDelDia(ahora)); d.getTime() + 864e5 > primero && dias.length < 9; d.setDate(d.getDate() - 1)) dias.push(d.getTime());
+    return dias;
+  }
+  function rangoGrabacion(c) {
+    const g = c.grabacion;
+    const ahora = Date.now() / 1000;
+    const desde = Math.max(ahora - g.horas * 3600, 1);
+    if (g.horas <= 24) return { desde, hasta: ahora, clave: c.id + ':ultimas' };
+    const dias = diasGrabacion(c);
+    if (!dias.includes(grab.dia)) grab.dia = dias[0];
+    return { desde: Math.max(desde, grab.dia / 1000), hasta: Math.min(ahora, grab.dia / 1000 + 86400), clave: c.id + ':' + grab.dia };
+  }
+
+  async function cargarIndice(c, forzar) {
+    if (!c.grabacion) return;
+    const r = rangoGrabacion(c);
+    const ya = grab.indices.get(r.clave);
+    if (grab.cargando === r.clave || (ya && !forzar && Date.now() - ya.t < GRAB_INDICE_MS)) return;
+    grab.cargando = r.clave;
+    grab.error = '';
+    render();
+    try {
+      const u8 = await pedirGrabacion(c, { q: 'indice', desde: r.desde, hasta: Math.max(r.desde, r.hasta), minis: 'hora' });
+      const { j, resto } = partirGrabacion(u8);
+      let o = 0;
+      const minis = (Array.isArray(j.minis) ? j.minis : []).map((n) => {
+        const url = URL.createObjectURL(new Blob([resto.subarray(o, o + n)], { type: 'image/jpeg' }));
+        o += n;
+        return url;
+      });
+      const pedazos = (Array.isArray(j.pedazos) ? j.pedazos : []).filter((x) => Array.isArray(x) && x[0] > 0)
+        .map(([t, s, p, a, m]) => ({ t, s: Math.max(0, s || 0), p: !!p, a: !!a, mini: m >= 0 && minis[m] ? minis[m] : '' }))
+        .sort((a, b) => a.t - b.t);
+      const viejo = grab.indices.get(r.clave);
+      if (viejo) viejo.minis.forEach((u) => URL.revokeObjectURL(u));
+      grab.indices.set(r.clave, { t: Date.now(), pedazos, minis });
+    } catch (e) {
+      grab.error = e.message;
+      grab.errorClave = r.clave;
+    } finally {
+      if (grab.cargando === r.clave) grab.cargando = '';
+      render();
+    }
+  }
+
+  const indiceDe = (c) => (c.grabacion ? grab.indices.get(rangoGrabacion(c).clave) : null);
+
+  function soltarPedazo() {
+    if (grab.actual && grab.actual.url) URL.revokeObjectURL(grab.actual.url);
+    grab.actual = null;
+  }
+
+  async function verPedazo(c, p) {
+    soltarPedazo();
+    const a = { cam: c.id, t: p.t, s: p.s, p: p.p, a: p.a, url: '', blob: null, partes: [], pct: 0, error: '', visto: 0 };
+    grab.actual = a;
+    render();
+    const rep = document.querySelector('.grab-reproductor');
+    if (rep && rep.getBoundingClientRect().top < 0) rep.scrollIntoView({ block: 'start', behavior: menosMovimiento.matches ? 'auto' : 'smooth' });
+    try {
+      const u8 = await pedirGrabacion(c, { q: 'clip', desde: p.t + Math.min(0.5, p.s / 2), hasta: p.t + Math.min(0.5, p.s / 2) }, (f) => {
+        a.pct = f;
+        const barra = document.querySelector('[data-grab-progreso]');
+        if (barra) barra.style.width = Math.round(f * 100) + '%';
+      });
+      if (grab.actual !== a) return;
+      const { j, resto } = partirGrabacion(u8);
+      a.blob = new Blob([resto], { type: 'video/mp4' });
+      a.url = URL.createObjectURL(a.blob);
+      a.s = Number(j.s) || a.s;
+      a.partes = Array.isArray(j.partes) ? j.partes.filter((x) => Array.isArray(x) && x.length === 2) : [];
+    } catch (e) {
+      if (grab.actual === a) a.error = e.message;
+    }
+    if (grab.actual === a) render();
+  }
+
+  // La hora de verdad de lo que se está viendo (si la cámara se cortó dentro del pedazo, el video no tiene el hueco)
+  function horaReal(a, seg) {
+    let base = [a.t, 0];
+    a.partes.forEach((x) => { if (x[1] <= seg + 0.05) base = x; });
+    return base[0] + Math.max(0, seg - base[1]);
+  }
+
+  function vecino(c, dir) {
+    const ind = indiceDe(c);
+    const a = grab.actual;
+    if (!ind || !a) return null;
+    const i = ind.pedazos.findIndex((x) => Math.abs(x.t - a.t) < 1);
+    return i < 0 ? null : ind.pedazos[i + dir] || null;
+  }
+
+  // Terminó un pedazo: sigue solo con el siguiente (si es el que se está grabando, se vuelve a pedir lo que hay)
+  async function siguientePedazo() {
+    const c = camVista();
+    if (st.vista !== 'grabacion' || !grab.actual || grab.actual.cam !== c.id) return;
+    let sig = vecino(c, 1);
+    if (!sig) {
+      await cargarIndice(c, true);
+      sig = vecino(c, 1);
+    }
+    if (sig) verPedazo(c, sig);
+  }
+
+  function ventanaGrabacion(c) {
+    const g = c.grabacion;
+    const e = estadoGrabacion(c);
+    const ind = grab.indices.get(c.id + ':ultimas') || grab.indices.get(c.id + ':' + inicioDelDia(Date.now()));
+    const ultimaFoto = ind ? [...ind.pedazos].reverse().find((x) => x.mini) : null;
+    const nombre = variasCamaras() ? nombreCamara(c) : 'Tu cámara';
+    return `<a class="video-tarjeta" href="#grabacion" data-camara="${esc(c.id)}" aria-label="${esc(`Ver lo que grabó ${nombre}: ${cuantoGraba(g)}. ${e.texto}.`)}">
+      <span class="video-ventana${ultimaFoto ? '' : ' video-ventana--sin-portada'}">${ultimaFoto ? `<img class="video-portada" src="${ultimaFoto.mini}" alt="">` : ''}<span class="video-play">${icono('play')}</span></span>
+      <span class="video-pie">
+        <span class="video-titulo">${esc(nombre)}<span class="grab-estado grab-estado--${e.tono}">${e.texto}</span></span>
+        <span class="video-sub">${esc(cuantoGraba(g).replace(/^./, (x) => x.toUpperCase()))}</span>
+      </span>
+    </a>`;
+  }
+
+  function seccionGrabacion() {
+    if (seleccion) return '';
+    const cs = camaras().filter((c) => c.grabacion && c.grabacion.horas > 0);
+    if (!cs.length) return '';
+    return `<section class="grupo">
+        <h2 class="rotulo-seccion">Grabación de todo el día</h2>
+        <div class="videos-grilla">${cs.map(ventanaGrabacion).join('')}</div>
+      </section>`;
+  }
+
+  function reproductorGrabacion(c) {
+    const a = grab.actual && grab.actual.cam === c.id ? grab.actual : null;
+    if (!a) {
+      const ind = indiceDe(c);
+      const ultimo = ind && ind.pedazos.length ? ind.pedazos[ind.pedazos.length - 1] : null;
+      const foto = ind ? [...ind.pedazos].reverse().find((x) => x.mini) : null;
+      return `<button type="button" class="grab-reproductor grab-reproductor--vacio" data-accion="grab-ultimo"${ultimo ? '' : ' disabled'} aria-label="Ver lo más reciente">
+          ${foto ? `<img class="video-portada" src="${foto.mini}" alt="">` : ''}<span class="video-play">${icono('play')}</span>
+        </button>
+        <p class="grab-info">${ultimo ? 'Toca ▶ para ver lo más reciente, o elige abajo la hora.' : 'Elige abajo la hora que quieres ver.'}</p>`;
+    }
+    const ant = vecino(c, -1);
+    const sig = vecino(c, 1);
+    const fin = a.t + (a.s || 300);
+    const cuando = `${etiquetaDia(a.t * 1000)}, de ${fmtHora.format(a.t * 1000)} a ${fmtHora.format(fin * 1000)}`;
+    const caja = a.url
+      ? `<div class="grab-reproductor"><video class="grab-video" src="${a.url}" controls playsinline autoplay muted preload="auto"></video></div>`
+      : a.error
+        ? `<div class="grab-reproductor grab-reproductor--error"><span class="grab-error">${icono('info', 'ic--20')}<span>${esc(a.error)}</span></span>
+            <button type="button" class="videos-boton" data-accion="grab-reintentar">${icono('reiniciar', 'ic--20')}<span>Probar de nuevo</span></button></div>`
+        : `<div class="grab-reproductor grab-reproductor--cargando">${escudoCargando()}<span class="video-barra"><span class="progreso-barra" data-grab-progreso style="width: ${Math.round(a.pct * 100)}%"></span></span></div>`;
+    return `${caja}
+      <p class="grab-info"><strong class="grab-ahora" data-grab-hora>${esc(a.url && a.visto ? horaConSegundos.format(horaReal(a, a.visto) * 1000) : fmtHora.format(a.t * 1000))}</strong> · ${esc(cuando)}${a.p ? ' · <span class="grab-marca grab-marca--persona">se vio a alguien</span>' : ''}${a.a ? ' · <span class="grab-marca grab-marca--alarma">sonó la alarma</span>' : ''}</p>
+      <div class="grab-controles">
+        <button type="button" class="videos-boton grab-paso grab-paso--antes" data-accion="grab-antes"${ant ? '' : ' disabled'} aria-label="5 minutos antes">${icono('derecha', 'ic--20')}<span>5 min</span></button>
+        <button type="button" class="videos-boton" data-accion="grab-guardar"${a.url ? '' : ' disabled'}>${icono('descargar', 'ic--20')}<span>Guardar</span></button>
+        <button type="button" class="videos-boton grab-paso" data-accion="grab-despues"${sig ? '' : ' disabled'} aria-label="5 minutos después"><span>5 min</span>${icono('derecha', 'ic--20')}</button>
+      </div>`;
+  }
+
+  function vistaGrabacion() {
+    const c = camVista();
+    const g = c.grabacion;
+    const volver = `<a class="volver" href="#videos">${icono('derecha')}<span>Videos</span></a>`;
+    if (!g) {
+      return volver + (c.conexion === null && !camaras().some((x) => x.grabacion)
+        ? vacio('reloj', 'Cargando…', 'Conectando con la PC de la cámara.')
+        : vacio('pelicula', 'Esta cámara no graba todo el día', 'El plan de tu casa no lo incluye. Pregúntale a quien te instaló BloK.'));
+    }
+    const e = estadoGrabacion(c);
+    const partes = [volver, titular(variasCamaras() ? `Grabación · ${nombreCamara(c)}` : 'Grabación de todo el día',
+      `Se guardan ${cuantoGraba(g)}. Lo más viejo se borra solo.`), selectorCamara()];
+    if (c.ajustes.grabar === false || !g.activa) partes.push(aviso('videoApagado', 'La grabación está apagada', 'Esta cámara no está grabando. Se enciende en Ajustes, en «Grabar todo el día». Lo que ya se grabó se puede ver.'));
+    else if (g.pausa) partes.push(aviso('info', 'La grabación está en pausa', `${esc(g.pausa.replace(/^./, (x) => x.toUpperCase()))}. BloK sigue vigilando; avísale a quien te instaló BloK.`));
+    else if (!enLinea(c)) partes.push(aviso('wifiOff', 'La PC de la cámara no está conectada', 'Lo grabado se puede ver cuando vuelva.', true));
+    partes.push(`<section class="grupo grab-arriba">${reproductorGrabacion(c)}</section>`);
+    if (g.horas > 24) {
+      const dias = diasGrabacion(c);
+      rangoGrabacion(c);
+      partes.push(`<div class="grab-dias" role="group" aria-label="Día">${dias.map((d) => {
+        const hoy = inicioDelDia(Date.now());
+        const texto = d === hoy ? 'Hoy' : d === inicioDelDia(hoy - 1) ? 'Ayer' : fmtDiaCorto.format(d).replace(/^./, (x) => x.toUpperCase());
+        return `<button type="button" class="grab-dia" data-accion="grab-dia" data-dia="${d}" aria-pressed="${d === grab.dia}">${esc(texto)}</button>`;
+      }).join('')}</div>`);
+    }
+    const r = rangoGrabacion(c);
+    const ind = grab.indices.get(r.clave);
+    if (!ind) {
+      if (grab.error && grab.errorClave === r.clave && grab.cargando !== r.clave) {
+        partes.push(`<section class="grupo"><p class="ayuda-lista">${esc(grab.error)}</p>${boton({ accion: 'grab-recargar', texto: 'Probar de nuevo', tipo: 'suave', ic: 'reiniciar' })}</section>`);
+      } else {
+        partes.push(`<div class="videos-preparando">${escudoCargando()}<p class="hoja-texto">Buscando lo grabado…</p></div>`);
+        if (grab.cargando !== r.clave) setTimeout(() => cargarIndice(camVista()), 0);
+      }
+      return partes.join('');
+    }
+    if (Date.now() - ind.t > GRAB_INDICE_MS && grab.cargando !== r.clave && !(grab.actual && grab.actual.cam === c.id && !grab.actual.url && !grab.actual.error)) {
+      setTimeout(() => cargarIndice(camVista()), 0); // lo nuevo de los últimos minutos (lo de antes se ve mientras)
+    }
+    if (!ind.pedazos.length) {
+      partes.push(vacio('pelicula', 'Todavía no hay nada grabado', e.texto === 'Grabando' ? 'La cámara empezó a grabar hace poco: en unos minutos aparece aquí.' : 'Cuando la cámara grabe, aparece aquí.'));
+      return partes.join('');
+    }
+    const horas = [];
+    ind.pedazos.forEach((x) => {
+      const d = new Date(x.t * 1000);
+      d.setMinutes(0, 0, 0);
+      const k = d.getTime();
+      if (!horas.length || horas[horas.length - 1].k !== k) horas.push({ k, pedazos: [] });
+      horas[horas.length - 1].pedazos.push(x);
+    });
+    const variosDias = horas.length && inicioDelDia(horas[0].k) !== inicioDelDia(horas[horas.length - 1].k);
+    const actual = grab.actual && grab.actual.cam === c.id ? grab.actual.t : 0;
+    partes.push('<p class="grab-leyenda"><span class="grab-punto grab-punto--persona"></span>Se vio a alguien <span class="grab-punto grab-punto--alarma"></span>Sonó la alarma</p>');
+    horas.reverse().forEach((h) => {
+      const foto = h.pedazos.find((x) => x.mini && x.p) || h.pedazos.find((x) => x.mini);
+      const conAlguien = h.pedazos.some((x) => x.p);
+      const conAlarma = h.pedazos.some((x) => x.a);
+      const elegido = h.pedazos.find((x) => x.p) || h.pedazos[0];
+      const titulo = (variosDias ? etiquetaDia(h.k) + ', ' : '') + fmtHoraSola.format(h.k);
+      partes.push(`<section class="grab-hora">
+        <div class="grab-hora-cabeza">
+          <button type="button" class="grab-foto" data-accion="grab-ver" data-t="${elegido.t}" aria-label="${esc(`Ver ${titulo}${conAlguien ? ', donde se vio a alguien' : ''}`)}">${foto ? `<img src="${foto.mini}" alt="">` : ''}<span class="video-play">${icono('play')}</span></button>
+          <span class="grab-hora-texto"><span class="grab-hora-titulo">${esc(titulo)}</span>
+            <span class="video-sub">${conAlarma ? 'Sonó la alarma' : conAlguien ? 'Se vio a alguien' : 'Sin nadie a la vista'}</span></span>
+        </div>
+        <div class="grab-pedazos">${h.pedazos.map((x) => `<button type="button" class="grab-pedazo${x.a ? ' grab-pedazo--alarma' : x.p ? ' grab-pedazo--persona' : ''}${Math.abs(x.t - actual) < 1 ? ' grab-pedazo--actual' : ''}" data-accion="grab-ver" data-t="${x.t}" aria-label="${esc(`Ver desde las ${fmtHora.format(x.t * 1000)}${x.a ? ', sonó la alarma' : x.p ? ', se vio a alguien' : ''}`)}">${horaCorta(x.t)}</button>`).join('')}</div>
+      </section>`);
+    });
+    partes.push('<p class="pie">Lo grabado está cifrado en la PC de BloK: solo tu familia lo puede ver. Al verlo no se guarda en tu celular; para quedártelo, toca «Guardar».</p>');
+    return partes.join('');
+  }
+
   function vistaVideos() {
     const locales = videosDeLaCasa();
     if (seleccion) seleccion = new Set([...seleccion].filter((id) => locales.some((m) => m.id === id)));
     if (seleccion && !locales.length) seleccion = null;
     const n = seleccion ? seleccion.size : 0;
-    const cabeza = titular('Videos', !seleccion ? 'Los videos de la alarma y los que grabas tú. Están solo en este celular.'
+    const cabeza = titular('Videos', !seleccion ? (hayGrabacion() ? 'Lo que grabó la cámara, los videos de la alarma y los que grabas tú.'
+      : 'Los videos de la alarma y los que grabas tú. Están solo en este celular.')
       : !n ? 'Toca los videos que quieras guardar o borrar.' : `${n} ${n === 1 ? 'video elegido' : 'videos elegidos'}.`);
+    const grabacion = seccionGrabacion();
     const borrados = videosBorrados();
     // (un 1080p cuyo normal ya está aquí o también viene en camino va en esa misma ventana)
     const enCamino = camaras().flatMap((c) => (c.videos || []).filter((v) => !videosLocales.has(v.id) && !borrados.includes(v.id)
       && quiereVideo(v) && !(v.hd && v.de && (videosLocales.has(v.de) || (c.videos || []).some((x) => x.id === v.de))))
       .map((v) => ({ v, c })));
     if (!locales.length && !enCamino.length) {
+      if (grabacion) {
+        return cabeza + grabacion + `<section class="grupo">
+        <h2 class="rotulo-seccion">Videos de la alarma</h2>
+        <p class="ayuda-lista">Cuando suene la sirena, el video de lo que pasó llega aquí solo. Se guarda solo en este celular.</p>
+      </section>`;
+      }
       return cabeza + vacio('pelicula', 'Todavía no hay videos',
         'Cuando suene la sirena, el video de lo que pasó llega aquí solo. Se guarda solo en este celular.');
     }
     setTimeout(hacerPortadas, 0);
-    const partes = [cabeza];
+    const partes = [cabeza, grabacion];
     if (locales.length) { // «Seleccionar»: para guardar o borrar varios de una vez
       const todos = n === locales.length;
       partes.push(`<div class="videos-acciones">${seleccion
@@ -3351,6 +3717,18 @@
       <div class="formulario-botones">
         <button type="button" class="boton boton--peligro" data-accion="confirmar-borrar-varios"><span>${n === 1 ? 'Borrar el video' : `Borrar ${n} videos`}</span><span class="boton-circulo">${icono('basura', 'ic--20')}</span></button>
         <button type="button" class="boton boton--suave" data-accion="cerrar-hoja">No, dejarlos</button>
+      </div>
+    </div>`);
+  }
+
+  // «Borrar lo grabado» (Ajustes de la cámara): todo lo de esa cámara, en la PC
+  function hojaBorrarGrabacion() {
+    const c = camVista();
+    abrirHoja('¿Borrar lo grabado?', `<div class="formulario">
+      <p class="hoja-texto">Se borra todo lo que ${variasCamaras() ? `«${esc(nombreCamara(c))}»` : 'la cámara'} grabó hasta ahora, y no se puede recuperar. Los videos que guardaste en la galería siguen ahí.${c.ajustes.grabar === false ? '' : ' La cámara sigue grabando desde ahora.'}</p>
+      <div class="formulario-botones">
+        <button type="button" class="boton boton--peligro" data-accion="grab-borrar-ok"><span>Borrar lo grabado</span><span class="boton-circulo">${icono('basura', 'ic--20')}</span></button>
+        <button type="button" class="boton boton--suave" data-accion="cerrar-hoja">No, dejarlo</button>
       </div>
     </div>`);
   }
@@ -4451,7 +4829,7 @@
   function publicarZona(c) {
     if (c.id === 'tapo') return publicarAjustesCamara();
     if (!cliente || !cliente.connected) return false;
-    cliente.publish(temaDe(c) + 'ajustes', JSON.stringify({ zona: c.ajustes.zona }), { qos: 1, retain: true });
+    cliente.publish(temaDe(c) + 'ajustes', JSON.stringify({ zona: c.ajustes.zona, grabar: c.ajustes.grabar !== false }), { qos: 1, retain: true });
     return true;
   }
 
@@ -4772,6 +5150,16 @@
         ? 'En <strong>Ajustes</strong>, en «Videos de la alarma», puedes elegir <strong>1080p</strong>: te llega también el mismo video <strong>más nítido</strong>, un momento después. Gasta unas 10 veces más datos. Al verlo, toca <strong>«Desde antes del pitido»</strong> para ver lo que pasó antes.'
         : 'Los videos ocupan poco: más o menos <strong>1 MB por minuto</strong>. Los que ya no quieras, bórralos y listo.') },
     ], probar: { texto: 'Ver los videos', href: '#videos', ic: 'pelicula' } },
+    { id: 'grabacion', ic: 'grabar', titulo: 'Lo que grabó la cámara', si: hayGrabacion,
+      sub: () => { const c = camaras().find((x) => x.grabacion); return c ? `Todo el día: ${cuantoGraba(c.grabacion)}` : 'Todo el día'; }, pasos: [
+        { ic: 'camara', texto: () => { const c = camaras().find((x) => x.grabacion); return `Tu plan <strong>graba todo el día</strong>: se guardan <strong>${c ? cuantoGraba(c.grabacion) : 'las últimas horas'}</strong>. Lo más viejo se borra solo.`; } },
+        { ic: 'pelicula', texto: 'Para verlo, toca <strong>Videos</strong> abajo y después la cámara, en <strong>«Grabación de todo el día»</strong>.' },
+        { ic: 'reloj', texto: 'Cada <strong>hora</strong> tiene una <strong>foto</strong> y sus <strong>pedazos de 5 minutos</strong>. Toca uno y empieza solo; al terminar, sigue con el siguiente.' },
+        { ic: 'persona', texto: 'Los pedazos con un <strong>punto amarillo</strong> son los momentos en que la cámara <strong>vio a alguien</strong>; con un <strong>punto rojo</strong>, cuando <strong>sonó la alarma</strong>.' },
+        { ic: 'descargar', texto: 'Verlo <strong>no ocupa lugar</strong> en tu celular. Para quedarte con uno, toca <strong>«Guardar»</strong> y pasa a tu galería.' },
+        { ic: 'escudoCheck', texto: 'Lo grabado está <strong>cifrado</strong> en la PC de BloK: <strong>solo tu familia</strong> lo puede ver.' },
+        { ic: 'videoApagado', texto: 'En <strong>Ajustes</strong>, en cada cámara, puedes <strong>apagar la grabación</strong> o <strong>borrar lo grabado</strong>.' },
+      ], probar: { texto: 'Ver lo grabado', href: '#videos', ic: 'pelicula' } },
   ];
 
   const temaVisible = (t) => !t.si || t.si();
@@ -5313,6 +5701,7 @@
 
   function render() {
     if (seleccion && st.vista !== 'videos') seleccion = null; // salió de Videos: se deja de elegir
+    if (grab.actual && st.vista !== 'grabacion') soltarPedazo(); // lo grabado que se estaba viendo no queda en la memoria
     const mirando = st.vista === 'camara' ? camVista().id : '';
     if (mirando !== camaraMirada) { camaraMirada = mirando; miradaDesde = Date.now(); }
     document.title = alertaActiva() ? '¡Desconocido! · BloK' : 'BloK';
@@ -5324,7 +5713,7 @@
       insigniaVideos.querySelector('[data-n]').textContent = nuevos > 9 ? '9+' : String(nuevos);
     }
     // La zona se marca desde Ajustes (apartado de la cámara): esa pestaña queda encendida
-    const pestana = st.vista === 'zona' ? 'ajustes' : HIJAS.includes(st.vista) ? 'inicio' : st.vista;
+    const pestana = st.vista === 'zona' ? 'ajustes' : st.vista === 'grabacion' ? 'videos' : HIJAS.includes(st.vista) ? 'inicio' : st.vista;
     document.querySelectorAll('.pestana').forEach((p) => {
       if (p.dataset.vista === pestana) p.setAttribute('aria-current', 'page');
       else p.removeAttribute('aria-current');
@@ -5345,6 +5734,7 @@
       st.vista === 'envivo' ? vistaEnVivo() :
       st.vista === 'ayuda' ? vistaAyuda() :
       st.vista === 'ayudaTema' ? vistaAyudaTema() :
+      st.vista === 'grabacion' ? vistaGrabacion() :
       vistaInicio();
     const c = $('#contenido');
 
@@ -5388,7 +5778,7 @@
     Mismas curva y duración que el cajón de las hojas (--ease-drawer). Con «reducir movimiento», nada.
   */
   const PROFUNDIDAD = { inicio: 0, historial: 0, ajustes: 0, camara: 1, alerta: 1, familia: 1, escanear: 2, perfil: 2, zona: 1, envivo: 2,
-    ayuda: 1, ayudaTema: 2 };
+    ayuda: 1, ayudaTema: 2, grabacion: 1 };
 
   function animarPaso(c, de, a) {
     if (menosMovimiento.matches || !c.animate) return;
@@ -5443,6 +5833,18 @@
     }
     return VISTAS.includes(v) || HIJAS.includes(v) ? v : 'inicio';
   }
+
+  // La grabación de todo el día: la hora de verdad mientras se ve, y al terminar un pedazo sigue con el siguiente
+  // (timeupdate y ended no suben por el documento: se escuchan al bajar)
+  document.addEventListener('timeupdate', (e) => {
+    if (!e.target.classList || !e.target.classList.contains('grab-video') || !grab.actual) return;
+    grab.actual.visto = e.target.currentTime;
+    const h = document.querySelector('[data-grab-hora]');
+    if (h) h.textContent = horaConSegundos.format(horaReal(grab.actual, e.target.currentTime) * 1000);
+  }, true);
+  document.addEventListener('ended', (e) => {
+    if (e.target.classList && e.target.classList.contains('grab-video')) siguientePedazo();
+  }, true);
 
   window.addEventListener('hashchange', () => {
     const nueva = vistaDelEnlace();
@@ -5659,6 +6061,65 @@
       case 'ver-video':
         abrirVideo(el.dataset.video);
         break;
+      case 'grab-ver': { // un pedazo de 5 minutos de la grabación de todo el día (o la foto de una hora)
+        const c = camVista();
+        const ind = indiceDe(c);
+        const t = Number(el.dataset.t);
+        const p = ind && ind.pedazos.find((x) => Math.abs(x.t - t) < 0.01);
+        if (p) verPedazo(c, p);
+        break;
+      }
+      case 'grab-ultimo': {
+        const c = camVista();
+        const ind = indiceDe(c);
+        if (ind && ind.pedazos.length) verPedazo(c, ind.pedazos[ind.pedazos.length - 1]);
+        break;
+      }
+      case 'grab-antes':
+      case 'grab-despues': {
+        const c = camVista();
+        const p = vecino(c, el.dataset.accion === 'grab-antes' ? -1 : 1);
+        if (p) verPedazo(c, p);
+        break;
+      }
+      case 'grab-reintentar': {
+        const c = camVista();
+        const a = grab.actual;
+        if (a && a.cam === c.id) verPedazo(c, { t: a.t, s: a.s, p: a.p, a: a.a });
+        break;
+      }
+      case 'grab-recargar':
+        grab.error = '';
+        cargarIndice(camVista(), true);
+        break;
+      case 'grab-dia':
+        grab.dia = Number(el.dataset.dia) || 0;
+        render();
+        break;
+      case 'grab-guardar': {
+        const a = grab.actual;
+        if (a && a.blob) {
+          guardarArchivos([new File([a.blob], nombreVideo(camDe(a.cam), a.t * 1000, 'video/mp4'), { type: 'video/mp4' })], 'Video descargado.');
+        }
+        break;
+      }
+      case 'grab-borrar':
+        hojaBorrarGrabacion();
+        break;
+      case 'grab-borrar-ok': {
+        const c = camVista();
+        if (!cliente || !cliente.connected || !enLinea(c)) { nota('Sin conexión con la PC de la cámara. Inténtalo otra vez.', 'error'); break; }
+        cliente.publish(temaDe(c) + 'cmd', 'grabacion:' + JSON.stringify({ q: 'borrar' }), { qos: 1 });
+        [...grab.indices.keys()].filter((k) => k.startsWith(c.id + ':')).forEach((k) => {
+          grab.indices.get(k).minis.forEach((u) => URL.revokeObjectURL(u));
+          grab.indices.delete(k);
+        });
+        if (grab.actual && grab.actual.cam === c.id) soltarPedazo();
+        cerrarHoja();
+        nota(variasCamaras() ? `Listo: se borró lo que grabó ${nombreCamara(c)}.` : 'Listo: se borró lo grabado.');
+        render();
+        break;
+      }
       case 'guardar-video':
         if (videoAbierto) {
           const id = videoAbierto.id;
@@ -6353,6 +6814,16 @@
       return;
     }
 
+    if (e.target.id === 'swGrabar') { // «Grabar todo el día» de esta cámara (planes Plus y Pro)
+      const c = camVista();
+      c.ajustes.grabar = e.target.checked;
+      const ok = publicarZona(c); // (la 1: con lo de la casa en camara/ajustes; las demás, en lo suyo)
+      nota(!ok ? 'Sin conexión con la PC de la cámara. Inténtalo otra vez.'
+        : e.target.checked ? 'Listo: la cámara graba todo el día.'
+          : 'Listo: esta cámara ya no graba. Sigue vigilando, y lo grabado se borra solo al pasar su tiempo.', ok ? '' : 'error');
+      render();
+      return;
+    }
     if (e.target.id === 'swAvisoPitido') {
       prefs.avisoPitido = e.target.checked;
       guardarPrefs();
