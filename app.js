@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '118'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '119'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -92,7 +92,10 @@
     { nombre: 'Casa', modo: 'demo', codigo: '', clave: '', servidor: SERVIDOR_POR_DEFECTO, letraGrande: false,
       // Teléfonos de emergencia: se comparten con la familia por el servidor (tema «contactos») y quedan aquí también
       contactos: { casetaNombre: 'Caseta de seguridad', caseta: '', emergencias: '911' },
-      avisosCamara: false, videosHd: false },
+      avisosCamara: false, videosHd: false,
+      // «Avisarme cuando pite» (el usuario, 2026-12-14): opcional y apagado para todos al empezar, porque si no a
+      // toda la familia le llega un aviso cada vez que alguien de la casa sale
+      avisoPitido: false },
     leerPrefs()
   );
   // BloK ya no tiene alarma (2026-12-03): lo que quedó de ella en este teléfono se olvida (la suscripción de sus
@@ -4272,11 +4275,13 @@
   }
 
   // La suscripción a los avisos tal como la anota la PC: con «hd» si este teléfono eligió los videos en 1080p (la PC
-  // graba el 1080p solo si algún teléfono de la casa lo eligió, y lo borra de su memoria cuando lo bajan ellos)
+  // graba el 1080p solo si algún teléfono de la casa lo eligió, y lo borra de su memoria cuando lo bajan ellos) y con
+  // «pitido» si pidió el aviso del pitido
   function suscripcionParaPc() {
     try {
       const s = JSON.parse(prefs.camSuscripcion);
       if (prefs.videosHd) s.hd = true;
+      if (prefs.avisoPitido) s.pitido = true; // «Avisarme cuando pite»: el aviso del pitido solo a este celular
       return JSON.stringify(s);
     } catch (e) {
       return prefs.camSuscripcion;
@@ -4447,6 +4452,10 @@
           </button>` : ''}
         </div>
         <div class="lista">
+          ${haySirena() ? `<label class="fila" for="swAvisoPitido">
+            <span class="fila-texto"><span class="fila-titulo">Avisarme cuando pite</span><span class="fila-sub">${textoAvisoPitido()}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swAvisoPitido"${prefs.avisoPitido && prefs.avisosCamara ? ' checked' : ''}${prefs.avisosCamara ? '' : ' disabled'}>
+          </label>` : ''}
           <label class="fila" for="swFamiliares">
             <span class="fila-texto"><span class="fila-titulo">Avisar cuando llega alguien de la familia</span><span class="fila-sub">Por ejemplo: «Faby está en casa».</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swFamiliares"${cam.ajustes.familiares ? ' checked' : ''}${deshabilitado}>
@@ -4455,6 +4464,13 @@
         ${prefs.avisosCamara ? boton({ accion: 'aviso-prueba-camara', texto: pruebaAviso ? 'Mandando el aviso de prueba…' : 'Mandarme un aviso de prueba', tipo: 'suave', ic: 'campana', deshabilitado: !camaraEnLinea() || !!pruebaAviso }) : ''}
         <p class="ayuda-lista">${ayuda}</p>
       </section>${haySirena() ? seccionTiempos(deshabilitado) : ''}${seccionVideos()}`;
+  }
+
+  // «Avisarme cuando pite»: en ESTE celular (no en la cámara), apagado al empezar
+  function textoAvisoPitido() {
+    if (!prefs.avisosCamara) return 'Primero activa «Avisos de la cámara».';
+    if (!prefs.avisoPitido) return 'Apagado: te avisa solo si suena la sirena. Así no te llega un aviso cada vez que alguien de la casa sale.';
+    return `Te avisa apenas ${variasCamaras() ? 'una cámara' : 'la cámara'} ve a alguien, antes de la sirena. Si era de la familia, el aviso cambia a «Era …». Solo en este celular.`;
   }
 
   // Calidad de los videos de la alarma en ESTE celular (solo si la PC lo ofrece): ver hayVideoHd
@@ -4570,6 +4586,9 @@
     ], probar: { texto: 'Ver Inicio', href: '#inicio', ic: 'casa' } },
     { id: 'llega', ic: 'persona', titulo: 'Si llega alguien', sub: 'El pitido, la sirena y el aviso', pasos: [
       { ic: 'volumen', texto: 'Cuando la cámara ve a una persona, se oye <strong>un pitido corto</strong>.' },
+      { ic: 'campana', texto: () => (prefs.avisoPitido && prefs.avisosCamara
+        ? 'En este celular tienes <strong>«Avisarme cuando pite»</strong>: te llega un <strong>aviso</strong> apenas pita. Si era alguien de tu familia, el aviso cambia a <strong>«Era …»</strong>.'
+        : 'Si quieres un <strong>aviso al celular</strong> apenas pite, activa <strong>«Avisarme cuando pite»</strong> en <strong>Ajustes</strong>. Viene <strong>apagado</strong>, para que no te llegue un aviso cada vez que alguien de la casa sale. Es solo para tu celular.') },
       { ic: 'huella', texto: 'Si pasa <strong>tu perro</strong> o <strong>un carro</strong>, BloK revisa que de verdad sea una persona y <strong>no suena</strong>. Aunque alguien pase corriendo, BloK lo ve.' },
       { ic: 'escanear', texto: () => `Si eres tú o alguien de tu familia, <strong>mira a la cámara</strong>. BloK te reconoce y no pasa nada más.${!variasCamaras() ? ''
         : casa().ajustes.pausa_juntas
@@ -6229,6 +6248,16 @@
       cam.ajustes.sirena_prueba = e.target.checked;
       if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
       else nota(e.target.checked ? 'Listo: la sirena no va a sonar. Pita y te avisa igual.' : 'Listo: la sirena vuelve a sonar.');
+      render();
+      return;
+    }
+
+    if (e.target.id === 'swAvisoPitido') {
+      prefs.avisoPitido = e.target.checked;
+      guardarPrefs();
+      registrarTelefonoCamara(cliente); // la PC lo anota (si no hay conexión, al conectarse)
+      nota(e.target.checked ? 'Listo: te llega un aviso apenas pite. Solo en este celular.'
+        : 'Listo: ya no te avisa al pitar, solo si suena la sirena.');
       render();
       return;
     }
