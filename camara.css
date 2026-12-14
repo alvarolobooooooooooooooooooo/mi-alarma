@@ -422,6 +422,15 @@ a.fila { color: inherit; text-decoration: none; }
   object-fit: contain;
   background: var(--negro);
 }
+/* iOS 27: el video dibujado por la app (ver VIVO_LIENZO en app.js). Transparente hasta el primer cuadro */
+.vivo-lienzo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
 .vivo-capa {
   position: absolute;
   inset: 0;

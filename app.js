@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '120'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '121'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -1745,6 +1745,49 @@
   const enVivoSel = () => { const s = sesionDe(vivo.sel); return !!s && s.estado === 'en_vivo'; };
   const hayVivo = () => Object.values(vivo.ses).some((s) => s.pc);
   const videoDe = (id) => document.querySelector(`video[data-vivo="${CSS.escape(id)}"]`);
+  const lienzoDe = (id) => document.querySelector(`canvas[data-lienzo="${CSS.escape(id)}"]`);
+
+  /* El usuario (2026-12-14), en los iPhone de dos personas de la casa (iOS 27.2): «cuando aprieta en ver cámaras en
+     vivo salen los 2 cuadritos en negro, solo si se le da a pantalla completa se abre el video, pero si me salgo
+     entonces ya se ve negro otra vez». En su iPhone (iOS 26.5) y en un Samsung sí se ve. El video llega (en pantalla
+     completa se ve): es ese iPhone el que no lo pinta dentro de la página. Ahí la app lo dibuja ella misma, cuadro por
+     cuadro, en un lienzo encima del <video> (como la grabación en iPhone, fuenteGrabacion). El <video> sigue debajo:
+     de él sale cada cuadro, y la pantalla completa sigue siendo la del iPhone. */
+  const VIVO_LIENZO = (() => {
+    if (!esIOS()) return false;
+    const m = /Version\/(\d+)/.exec(navigator.userAgent);
+    return !!m && Number(m[1]) >= 27;
+  })();
+  const LIENZO_CADA_MS = 45; // ~20 cuadros por segundo como máximo (la cámara manda unos 15)
+  let lienzoReloj = 0;
+  let lienzoUltimo = 0;
+  function dibujarLienzos(t) {
+    lienzoReloj = 0;
+    if (!VIVO_LIENZO || !hayVivo()) return;
+    if (t - lienzoUltimo >= LIENZO_CADA_MS) {
+      lienzoUltimo = t;
+      Object.entries(vivo.ses).forEach(([id, s]) => {
+        if (!s.stream) return;
+        const v = videoDe(id);
+        const l = lienzoDe(id);
+        if (!v || !l || !v.videoWidth || !v.videoHeight) return;
+        const ctx = l.getContext('2d');
+        // Entero y sin estirar (como object-fit: contain), centrado en el lienzo de 16:9
+        const k = Math.min(l.width / v.videoWidth, l.height / v.videoHeight);
+        const w = Math.round(v.videoWidth * k);
+        const h = Math.round(v.videoHeight * k);
+        if (w !== l.width || h !== l.height) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, l.width, l.height); }
+        try {
+          ctx.drawImage(v, (l.width - w) / 2, (l.height - h) / 2, w, h);
+          s.dibujados = (s.dibujados || 0) + 1;
+        } catch (e) { /* todavía sin cuadro */ }
+      });
+    }
+    lienzoReloj = requestAnimationFrame(dibujarLienzos);
+  }
+  function seguirLienzos() {
+    if (VIVO_LIENZO && hayVivo() && !lienzoReloj) lienzoReloj = requestAnimationFrame(dibujarLienzos);
+  }
 
   // El logo de BloK (el de la carga de la app: un trazo verde recorre el escudo) mientras llega el video
   const ESCUDO_D = (ESCUDO.match(/ d="([^"]+)"/) || [])[1] || '';
@@ -1856,6 +1899,7 @@
         reproducir(id, s, v);
       };
     });
+    seguirLienzos();
   }
 
   /* La abuela de la casa no veía las dos cámaras en la grilla (el usuario, 2026-12-13). Si el iPhone no deja que el
@@ -1959,6 +2003,7 @@
       });
       r.locales = locales;
       r.pares = pares;
+      if (VIVO_LIENZO) r.lienzo = s.dibujados || 0;
       const v = videoDe(id);
       if (v) {
         const caja = v.getBoundingClientRect();
@@ -2529,7 +2574,8 @@
     const elegir = varias ? ` role="button" tabindex="0" aria-pressed="${elegida}" aria-label="Elegir ${esc(nombre)}" data-accion="vivo-elegir" data-camara="${esc(c.id)}"` : '';
     // La misma estructura conectando y en vivo (solo hidden): así el <video> es el mismo y no se corta
     const dentro = activo
-      ? `<video data-vivo="${esc(c.id)}" class="vivo-video" playsinline autoplay muted></video>
+      ? `<video data-vivo="${esc(c.id)}" class="vivo-video" playsinline autoplay muted></video>${VIVO_LIENZO
+           ? `<canvas data-lienzo="${esc(c.id)}" class="vivo-lienzo" width="640" height="360" aria-hidden="true"></canvas>` : ''}
          <div class="vivo-capa${parado ? ' vivo-capa--parado' : ''}"${enVivo && !parado ? ' hidden' : ''}>${parado
           ? `<button type="button" class="monitor-play" data-accion="vivo-reanudar" aria-label="Ver ${esc(nombre)} en vivo">${icono('play')}</button>`
           : escudoCargando()}</div>`
