@@ -623,6 +623,36 @@
     return n;
   }
 
+  // Al borrar un pago o una casa, su número se libera si era el último que salió (pedido del usuario, 2026-12-15:
+  // «borré un recibo porque estaba mal y aun así me sale como N.º 2»): el contador baja al número más alto que queda
+  // y el siguiente vuelve a tomar ese número. Uno borrado de en medio queda como un hueco, así los números nunca se
+  // repiten ni se desordenan. Se llama después de borrar (lo borrado ya no cuenta).
+  async function liberarNumeros(recibos, contratos) {
+    const mayor = (xs) => Math.max(0, ...xs.map(Number).filter((x) => x > 0));
+    const recibo = mayor(recibos), contrato = mayor(contratos);
+    if (!recibo && !contrato) return;
+    const casas = (await db.collection('casas').get()).docs;
+    let quedaRecibo = 0, quedaContrato = 0;
+    if (recibo) {
+      const ultimos = await Promise.all(casas.map((c) => c.ref.collection('pagos').orderBy('recibo', 'desc').limit(1).get()));
+      ultimos.forEach((q) => q.docs.forEach((d) => { quedaRecibo = Math.max(quedaRecibo, Number(d.data().recibo) || 0); }));
+    }
+    casas.forEach((c) => { quedaContrato = Math.max(quedaContrato, Number(((c.data() || {}).contrato || {}).numero) || 0); });
+    const perfilRef = db.doc('usuarios/' + usuario.uid);
+    const cambios = await db.runTransaction(async (t) => {
+      const perfil = await t.get(perfilRef);
+      if (!perfil.exists) return {};
+      const doc = perfil.data().documentos || {};
+      const c = {};
+      // Solo si el contador sigue en el número borrado (si mientras tanto salió otro, se deja como está)
+      if (recibo && doc.ultimoRecibo === recibo && quedaRecibo < recibo) c.ultimoRecibo = quedaRecibo;
+      if (contrato && doc.ultimoContrato === contrato && quedaContrato < contrato) c.ultimoContrato = quedaContrato;
+      if (Object.keys(c).length) t.update(perfilRef, Object.fromEntries(Object.entries(c).map(([k, v]) => ['documentos.' + k, v])));
+      return c;
+    });
+    if (admin.perfil) Object.assign(admin.perfil, cambios);
+  }
+
   function datosContrato(c) {
     const pv = proveedor(), cl = c.cliente || {}, ct = c.contrato || {}, tipo = planDe(c);
     return {
@@ -1090,6 +1120,7 @@
     lote.delete(db.doc(`casas/${c.id}/privado/mqtt`));
     lote.delete(ref);
     await lote.commit();
+    await liberarNumeros(admin.pagos.map((p) => p.recibo || 0), [(c.contrato && c.contrato.numero) || 0]).catch(() => null);
     nota('Casa borrada.');
     await abrirAdmin();
   }
@@ -1146,10 +1177,12 @@
     },
     'quitar-camara': (b) => quitarCamara(b.dataset.id),
     'borrar-pago': async (b) => {
-      if (!confirm('¿Borrar este pago?')) return;
+      const pago = admin.pagos.find((p) => p.id === b.dataset.id);
+      if (!confirm(pago && pago.recibo ? `¿Borrar este pago y su recibo N.º ${num4(pago.recibo)}?` : '¿Borrar este pago?')) return;
       await db.doc(`casas/${admin.casa.id}/pagos/${b.dataset.id}`).delete();
       const quedan = admin.pagos.filter((p) => p.id !== b.dataset.id).map((p) => p.periodo).filter(Boolean).sort();
       await db.doc('casas/' + admin.casa.id).update({ ultimoPeriodoPagado: quedan.length ? quedan[quedan.length - 1] : firebase.firestore.FieldValue.delete() });
+      if (pago && pago.recibo) await liberarNumeros([pago.recibo], []).catch(() => null);  // (el pago ya se borró)
       await abrirCasa(admin.casa.id);
     },
     'quitar-miembro': (b) => quitarMiembro(b.dataset.id).catch((e) => nota(mensajeError(e), 'error')),
