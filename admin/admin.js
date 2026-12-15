@@ -5,6 +5,9 @@
   «Esta cuenta no tiene acceso» y nada más.
 
   Casas (cliente, mensualidad, día de cobro y estado del pago), pagos, cámaras, quién está en la app e invitaciones.
+  Contratos y recibos (pedido del usuario, 2026-12-15): cada casa saca su contrato de servicio + comodato y cada pago su
+  recibo, listos para imprimir (documentos.js los arma). Los números (contrato 0001…, recibo 0001…) y los datos del
+  proveedor van en usuarios/{uid del admin}.documentos: las reglas no dejan al panel escribir en config/.
   Mismo dominio que la app (así el inicio con Google funciona bien en el iPhone); con su propio ícono si se agrega a
   la pantalla de inicio (admin/manifest.webmanifest).
 */
@@ -32,6 +35,14 @@
     plus: { nombre: 'Plus', camaras: 2 },
     pro: { nombre: 'Pro', camaras: 3 },
   };
+  // Instalación del plan de 1 cámara (la landing: «+ L 700 de instalación, una sola vez»; en los otros va incluida)
+  const INSTALACION = 700;
+  const CONCEPTOS = {
+    mensualidad: 'Mensualidad',
+    instalacion: 'Instalación',
+    ambos: 'Mensualidad e instalación',
+    otro: 'Otro',
+  };
   const planDe = (c) => (c && c.plan && PLANES[c.plan.tipo] ? c.plan.tipo : '');
   const textoPlan = (t) => `${PLANES[t].nombre} · ${PLANES[t].camaras} ${PLANES[t].camaras === 1 ? 'cámara' : 'cámaras'}`;
 
@@ -39,7 +50,7 @@
   let db = null;
   let usuario = null;
   let capa = null;
-  let admin = { casas: [], casa: null, pagos: [], camaras: [], invitaciones: [], pila: [] };
+  let admin = { casas: [], casa: null, pagos: [], camaras: [], invitaciones: [], pila: [], perfil: null };
   let conCorreo = false;  // la pantalla de entrada muestra también el formulario con correo
 
   /* ---------- Piezas de dibujo (las mismas de la app) ---------- */
@@ -60,6 +71,8 @@
     derecha: '<path d="m9 18 6-6-6-6"/>',
     adelante: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
     reiniciar: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+    doc: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+    imprimir: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
     escanear: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
   };
 
@@ -143,6 +156,7 @@
       dentro.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease' });
     }
     profundidad = prof;
+    document.body.classList.toggle('con-doc', !!capa.querySelector('.doc'));
     const foco = capa.querySelector('[autofocus]');
     if (foco && !matchMedia('(pointer: coarse)').matches) foco.focus();
   }
@@ -254,6 +268,13 @@
     admin.lote = lote && lote.exists ? lote.data() : null;
   }
 
+  // Los datos del proveedor y los últimos números de contrato y recibo: en el perfil del admin (usuarios/{uid})
+  async function cargarPerfil() {
+    const s = await db.doc('usuarios/' + usuario.uid).get().catch(() => null);
+    admin.perfil = s && s.exists ? { existe: true, ...(s.data().documentos || {}) } : { existe: false };
+  }
+  const proveedor = () => (admin.perfil && admin.perfil.proveedor) || {};
+
   // Cómo va el alta automática de una casa (la hace la PC: aprovisionar.py; escribe casas/{id}.alta)
   function textoAlta(c) {
     const a = c.alta || {};
@@ -268,7 +289,7 @@
     dejarDeEscucharCamaras();
     if (profundidad === null || profundidad < 0) pantallaCargando('Abriendo la administración…');  // navegando: la pantalla de ahora se queda hasta que llegan los datos
     try {
-      await cargarCasas();
+      await Promise.all([cargarCasas(), cargarPerfil()]);
       pantallaAdmin();
     } catch (e) {
       mostrar(`${marca()}${titular('No se pudo abrir', esc(mensajeError(e)))}${btn('admin-inicio', 'Volver a probar', 'fuerte', 'reiniciar')}${btn('salir', 'Cerrar sesión', 'suave')}`, 0);
@@ -300,6 +321,15 @@
           <span class="cuentas-pastilla cuentas-pastilla--${estados[i].tono || 'nada'}">${esc(estados[i].texto)}</span>
           ${icono('derecha', 'ic--20 fila-flecha')}</button>`).join('')}</div>`
         : '<p class="ayuda-lista">Todavía no hay casas. Crea la primera con «Nueva casa».</p>'}
+      </section>
+      <section class="grupo">
+        <h2 class="rotulo-seccion">Contratos y recibos</h2>
+        <div class="lista"><button type="button" class="fila" data-c="datos-docs">
+          <span class="fila-icono">${icono('doc')}</span>
+          <span class="fila-texto"><span class="fila-titulo">Tus datos para contratos y recibos</span>
+            <span class="fila-sub">${esc(proveedor().nombre ? [proveedor().nombre, proveedor().telefono].filter(Boolean).join(' · ') : 'Tu nombre, DNI y WhatsApp: salen en cada contrato y recibo')}</span></span>
+          ${icono('derecha', 'ic--20 fila-flecha')}</button></div>
+        <p class="ayuda-lista">El contrato sale en cada casa y el recibo en cada pago.</p>
       </section>
       <section class="grupo">
         <h2 class="rotulo-seccion">Guías</h2>
@@ -379,11 +409,21 @@
       </section>
 
       <section class="grupo">
+        <h2 class="rotulo-seccion">Contrato</h2>
+        <div class="lista"><button type="button" class="fila" data-c="ver-contrato">
+          <span class="fila-icono">${icono('doc')}</span>
+          <span class="fila-texto"><span class="fila-titulo">Contrato y comodato${c.contrato && c.contrato.numero ? ' N.º ' + esc(String(c.contrato.numero).padStart(4, '0')) : ''}</span>
+            <span class="fila-sub">${esc(c.contrato && c.contrato.inicio ? 'Instalada el ' + fechaLarga(c.contrato.inicio) + ' · 12 meses' : 'Listo para imprimir con los datos de esta casa')}</span></span>
+          ${icono('derecha', 'ic--20 fila-flecha')}</button></div>
+      </section>
+
+      <section class="grupo">
         <h2 class="rotulo-seccion">Pagos</h2>
         ${admin.pagos.length ? `<div class="lista">${admin.pagos.map((p) => `<div class="fila">
           <span class="fila-icono">${icono('check')}</span>
-          <span class="fila-texto"><span class="fila-titulo">${lempiras(p.monto)} · ${esc(nombreMes(p.periodo || periodo(p.fecha.toDate())))}</span>
-          <span class="fila-sub">${fechaCorta(p.fecha)} · ${esc(p.metodo || '')}${p.nota ? ' · ' + esc(p.nota) : ''}</span></span>
+          <span class="fila-texto"><span class="fila-titulo">${lempiras(p.monto)} · ${esc(conceptoCorto(p))}</span>
+          <span class="fila-sub">${fechaCorta(p.fecha)} · ${esc(p.metodo || '')}${p.nota ? ' · ' + esc(p.nota) : ''}${p.recibo ? ' · recibo ' + esc(String(p.recibo).padStart(4, '0')) : ''}</span></span>
+          <button type="button" class="cuentas-quitar" data-c="ver-recibo" data-id="${esc(p.id)}" aria-label="Recibo de este pago">${icono('doc', 'ic--20')}</button>
           <button type="button" class="cuentas-quitar" data-c="borrar-pago" data-id="${esc(p.id)}" aria-label="Borrar este pago">${icono('basura', 'ic--20')}</button></div>`).join('')}</div>`
         : '<p class="ayuda-lista">Todavía no hay pagos registrados.</p>'}
       </section>
@@ -417,7 +457,10 @@
         ${campo('fNombre', 'Nombre de la casa', `maxlength="40" required value="${esc(c.nombre || '')}" autofocus`, 'Como la ve la familia en BloK y en los avisos: «Casa López». Ellos también lo pueden cambiar (Ajustes de la app); el cliente se sigue viendo abajo.')}
         ${campo('fCliente', 'Nombre del cliente', `maxlength="60" value="${esc(cl.nombre || '')}"`)}
         ${campo('fTelefono', 'Teléfono', `type="tel" inputmode="tel" maxlength="20" value="${esc(cl.telefono || '')}"`)}
+        ${campo('fDni', 'DNI del cliente', `maxlength="20" inputmode="numeric" value="${esc(cl.dni || '')}"`, 'Para el contrato.')}
+        ${campo('fCorreo', 'Correo del cliente', `type="email" inputmode="email" maxlength="80" value="${esc(cl.correo || '')}"`)}
         ${campo('fDireccion', 'Dirección', `maxlength="120" value="${esc(cl.direccion || '')}"`)}
+        ${campo('fInicio', 'Fecha de instalación', `type="date" value="${esc((c.contrato && c.contrato.inicio) || '')}"`, 'Ese día empieza el contrato de 12 meses.')}
         <div class="campo"><label for="fPlan">Plan</label>
           <select id="fPlan" name="fPlan">${tipo ? '' : '<option value="" selected>Sin elegir (sin límite de cámaras)</option>'}${Object.keys(PLANES).map((k) => `<option value="${k}"${k === tipo ? ' selected' : ''}>${esc(textoPlan(k))}</option>`).join('')}</select>
           <p class="campo-ayuda">Cuántas cámaras puede tener la casa: las de más no se pueden agregar.</p></div>
@@ -447,10 +490,14 @@
     }
     const datos = {
       nombre,
-      cliente: { nombre: form.fCliente.value.trim(), telefono: form.fTelefono.value.trim(),
-                 direccion: form.fDireccion.value.trim(), nota: form.fNota.value.trim() },
+      cliente: { nombre: form.fCliente.value.trim(), telefono: form.fTelefono.value.trim(), dni: form.fDni.value.trim(),
+                 correo: form.fCorreo.value.trim(), direccion: form.fDireccion.value.trim(), nota: form.fNota.value.trim() },
       plan: tipo ? { monto, dia, tipo } : { monto, dia },
     };
+    // La fecha de instalación va en contrato (junto a su número, que se pone al sacar el contrato por primera vez)
+    const inicio = /^\d{4}-\d{2}-\d{2}$/.test(form.fInicio.value) ? form.fInicio.value : '';
+    if (nueva) datos.contrato = { inicio };
+    else datos['contrato.inicio'] = inicio;
     // Con otro plan, la PC vuelve a mirar las cámaras de la casa ya (una que esperaba lugar se agrega sola)
     if (!nueva && tipo !== antes) datos.camaras_cambio = firebase.firestore.FieldValue.serverTimestamp();
     ocupado(form, true);
@@ -475,38 +522,217 @@
     mostrar(`${volver('ver-casa-actual')}
       ${titular('Registrar pago', esc(c.nombre || ''))}
       <form class="formulario" data-form="pago" novalidate>
+        <div class="campo"><label for="pConcepto">Qué paga</label>
+          <select id="pConcepto" name="pConcepto">${Object.entries(CONCEPTOS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>
+          <p class="campo-ayuda">La instalación se cobra en el plan de 1 cámara: ${lempiras(INSTALACION)}, una sola vez.</p></div>
         ${campo('pMonto', 'Monto (lempiras)', `type="number" inputmode="decimal" min="0" step="any" required value="${esc((c.plan && c.plan.monto) || '')}" autofocus`)}
-        ${campo('pPeriodo', 'Mes que paga', `type="month" required value="${sig}"`)}
-        ${campo('pFecha', 'Fecha del pago', `type="date" required value="${hoy.toISOString().slice(0, 10)}"`)}
+        <div id="pMes">${campo('pPeriodo', 'Mes que paga', `type="month" required value="${sig}"`)}</div>
+        ${campo('pFecha', 'Fecha del pago', `type="date" required value="${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}"`)}
         <div class="campo"><label for="pMetodo">Cómo pagó</label>
           <select id="pMetodo" name="pMetodo">${METODOS.map((x) => `<option>${x}</option>`).join('')}</select></div>
         ${campo('pNota', 'Nota', 'maxlength="120"', 'Por ejemplo: número de transferencia.')}
         ${error('errPago')}
-        <div class="formulario-botones">${enviarBtn('Guardar pago', 'check')}</div>
+        <div class="formulario-botones">${enviarBtn('Guardar y sacar el recibo', 'check')}</div>
       </form>`, 2);
   }
 
   async function guardarPago(form) {
+    const concepto = CONCEPTOS[form.pConcepto.value] ? form.pConcepto.value : 'mensualidad';
+    const conMes = concepto === 'mensualidad' || concepto === 'ambos';
     const monto = parseFloat(form.pMonto.value);
     const per = form.pPeriodo.value;
     const fecha = form.pFecha.value ? new Date(form.pFecha.value + 'T12:00:00') : null;
     if (!(monto > 0)) { ponerError('errPago', 'Escribe el monto.'); return; }
-    if (!/^\d{4}-\d{2}$/.test(per)) { ponerError('errPago', 'Elige el mes que paga.'); return; }
+    if (conMes && !/^\d{4}-\d{2}$/.test(per)) { ponerError('errPago', 'Elige el mes que paga.'); return; }
     if (!fecha || isNaN(fecha)) { ponerError('errPago', 'Elige la fecha del pago.'); return; }
     ocupado(form, true);
     try {
       const c = admin.casa;
       const ref = db.doc('casas/' + c.id);
-      const lote = db.batch();
-      lote.set(ref.collection('pagos').doc(), { monto, periodo: per, fecha: firebase.firestore.Timestamp.fromDate(fecha),
-                                                metodo: form.pMetodo.value, nota: form.pNota.value.trim(),
-                                                registrado: firebase.firestore.FieldValue.serverTimestamp() });
-      if (!c.ultimoPeriodoPagado || per > c.ultimoPeriodoPagado) lote.update(ref, { ultimoPeriodoPagado: per });
-      await lote.commit();
+      const pagoRef = ref.collection('pagos').doc();
+      const perfilRef = db.doc('usuarios/' + usuario.uid);
+      // En una transacción: el pago se guarda con el número de recibo que sigue (así nunca se repite)
+      await db.runTransaction(async (t) => {
+        const perfil = await t.get(perfilRef);
+        const casa = await t.get(ref);
+        const datos = { monto, concepto, fecha: firebase.firestore.Timestamp.fromDate(fecha), metodo: form.pMetodo.value,
+                        nota: form.pNota.value.trim(), registrado: firebase.firestore.FieldValue.serverTimestamp() };
+        if (conMes) datos.periodo = per;
+        if (perfil.exists) {
+          datos.recibo = (((perfil.data().documentos || {}).ultimoRecibo) || 0) + 1;
+          t.update(perfilRef, { 'documentos.ultimoRecibo': datos.recibo });
+        }
+        t.set(pagoRef, datos);
+        const ultimo = casa.exists ? casa.data().ultimoPeriodoPagado : '';
+        if (conMes && (!ultimo || per > ultimo)) t.update(ref, { ultimoPeriodoPagado: per });
+      });
       nota(`Pago de ${lempiras(monto)} guardado.`);
       await abrirCasa(c.id);
+      await verRecibo(pagoRef.id);
     } catch (e) {
       ponerError('errPago', mensajeError(e));
+      ocupado(form, false);
+    }
+  }
+
+  // Qué paga, según el concepto: el monto se pone solo y el mes solo se pide si es mensualidad
+  function ajustarPago(form) {
+    const c = admin.casa;
+    const con = form.pConcepto.value;
+    const mensual = Number(c.plan && c.plan.monto) || 0;
+    form.querySelector('#pMes').hidden = !(con === 'mensualidad' || con === 'ambos');
+    const monto = { mensualidad: mensual, instalacion: INSTALACION, ambos: mensual + INSTALACION, otro: 0 }[con];
+    form.pMonto.value = monto || '';
+  }
+
+  /* ---------- Contratos y recibos (documentos.js los arma; aquí se juntan los datos y se ponen los números) ---------- */
+
+  const fechaLarga = (v) => {
+    const d = v && v.toDate ? v.toDate() : v instanceof Date ? v
+      : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(v + 'T12:00:00') : null;
+    return d ? d.toLocaleDateString('es-HN', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  };
+  const num4 = (n) => String(n).padStart(4, '0');
+  const textoCamaras = (n) => `${n} ${n === 1 ? 'cámara' : 'cámaras'}`;
+
+  function conceptoCorto(p) {
+    const mes = p.periodo ? nombreMes(p.periodo) : '';
+    if (p.concepto === 'instalacion') return 'Instalación';
+    if (p.concepto === 'ambos') return `Instalación y ${mes}`;
+    if (p.concepto === 'otro') return p.nota || 'Otro';
+    return mes || nombreMes(periodo(p.fecha.toDate()));
+  }
+
+  // El número que sigue (contrato o recibo), en una transacción con el perfil del admin. Si el documento ya tiene
+  // número, se queda con ese. Sin perfil (el admin nunca entró a la app), sale sin número.
+  async function ponerNumero(contador, ref, clave) {
+    const perfilRef = db.doc('usuarios/' + usuario.uid);
+    const n = await db.runTransaction(async (t) => {
+      const perfil = await t.get(perfilRef);
+      const doc = await t.get(ref);
+      const ya = doc.exists && clave.split('.').reduce((o, k) => (o ? o[k] : undefined), doc.data());
+      if (ya) return ya;
+      if (!perfil.exists || !doc.exists) return null;
+      const sig = (((perfil.data().documentos || {})[contador]) || 0) + 1;
+      t.update(perfilRef, { ['documentos.' + contador]: sig });
+      t.update(ref, { [clave]: sig });
+      return sig;
+    });
+    if (n && admin.perfil) admin.perfil[contador] = Math.max(admin.perfil[contador] || 0, n);
+    return n;
+  }
+
+  function datosContrato(c) {
+    const pv = proveedor(), cl = c.cliente || {}, ct = c.contrato || {}, tipo = planDe(c);
+    return {
+      numero: ct.numero, fecha: fechaLarga(ct.inicio), instalacionFecha: fechaLarga(ct.inicio), lugar: pv.ciudad,
+      proveedor: { ...pv, juzgados: pv.ciudad },
+      cliente: { nombre: cl.nombre, dni: cl.dni, telefono: cl.telefono, correo: cl.correo, direccion: cl.direccion },
+      plan: { nombre: tipo ? 'Plan ' + PLANES[tipo].nombre : '', camaras: tipo ? PLANES[tipo].camaras : '',
+              monto: c.plan && c.plan.monto, dia: c.plan && c.plan.monto ? c.plan.dia : '',
+              instalacion: tipo === 'basico' ? INSTALACION : 0 },
+    };
+  }
+
+  function proximoPago(c, p) {
+    if (!p.periodo || !(p.concepto === undefined || p.concepto === 'mensualidad' || p.concepto === 'ambos')) return '';
+    const [a, m] = p.periodo.split('-').map(Number);
+    const dia = Math.min(Math.max(Number(c.plan && c.plan.dia) || 1, 1), 28);
+    return fechaLarga(new Date(a, m, dia, 12));  // m viene de 1 a 12: new Date(a, m) ya es el mes siguiente
+  }
+
+  function datosRecibo(c, p) {
+    const pv = proveedor(), cl = c.cliente || {}, tipo = planDe(c);
+    const con = p.concepto || 'mensualidad';
+    const conceptos = [];
+    if (con === 'mensualidad' || con === 'ambos') {
+      conceptos.push(`Mensualidad de ${p.periodo ? nombreMes(p.periodo) : ''}`.trim());
+      if (tipo) conceptos.push(`Plan ${PLANES[tipo].nombre} (${textoCamaras(PLANES[tipo].camaras)})`);
+    }
+    if (con === 'instalacion' || con === 'ambos') conceptos.push('Instalación');
+    if (con === 'otro') conceptos.push(p.nota || 'Otro');
+    return {
+      numero: p.recibo, fecha: fechaLarga(p.fecha), monto: p.monto, contrato: c.contrato && c.contrato.numero,
+      cliente: { nombre: cl.nombre, dni: cl.dni }, conceptos, metodo: p.metodo, referencia: con === 'otro' ? '' : p.nota,
+      proximo: proximoPago(c, p), proveedor: { nombre: pv.nombre, telefono: pv.telefono },
+    };
+  }
+
+  function pantallaDocumento(titulo, sub, html, faltan) {
+    const casa = admin.casa;
+    mostrar(`${volver('ver-casa-actual', esc(casa.nombre || 'La casa'))}
+      ${titular(titulo, esc(sub))}
+      <div class="doc-barra">${btn('imprimir', 'Imprimir o guardar PDF', 'fuerte', 'imprimir')}</div>
+      ${faltan.length ? `<p class="ayuda-lista">Sale con una raya para llenarlo a mano: ${esc(faltan.join(', '))}. Lo puedes completar en «Editar la casa» o en «Tus datos para contratos y recibos».</p>` : ''}
+      ${!admin.perfil || !admin.perfil.existe ? '<p class="ayuda-lista">Sin número: entra una vez a la app BloK con esta misma cuenta y vuelve a abrirlo.</p>' : ''}
+      ${html}`, 2);
+  }
+
+  async function verContrato() {
+    let c = admin.casa;
+    if (!(c.contrato && c.contrato.numero)) {
+      const n = await ponerNumero('ultimoContrato', db.doc('casas/' + c.id), 'contrato.numero');
+      if (n) c = admin.casa = { ...c, contrato: { ...(c.contrato || {}), numero: n } };
+    }
+    const d = datosContrato(c), pv = d.proveedor, cl = d.cliente;
+    const faltan = [[!pv.nombre, 'tu nombre'], [!pv.dni, 'tu DNI'], [!pv.telefono, 'tu WhatsApp'], [!pv.ciudad, 'la ciudad'],
+                    [!cl.nombre, 'el nombre del cliente'], [!cl.dni, 'su DNI'], [!cl.direccion, 'la dirección'],
+                    [!(c.contrato && c.contrato.inicio), 'la fecha de instalación'], [!d.plan.monto, 'la mensualidad']]
+      .filter(([f]) => f).map(([, t]) => t);
+    pantallaDocumento(`Contrato N.º ${d.numero ? num4(d.numero) : '—'}`, 'Servicio y comodato · 5 páginas tamaño carta', window.BlokDocs.contrato(d), faltan);
+  }
+
+  async function verRecibo(id) {
+    const c = admin.casa;
+    let p = admin.pagos.find((x) => x.id === id);
+    if (!p) { nota('No se encontró ese pago.', 'error'); return; }
+    if (!p.recibo) {
+      const n = await ponerNumero('ultimoRecibo', db.doc(`casas/${c.id}/pagos/${id}`), 'recibo');
+      if (n) { p = { ...p, recibo: n }; admin.pagos = admin.pagos.map((x) => (x.id === id ? p : x)); }
+    }
+    const d = datosRecibo(c, p);
+    const faltan = [[!d.cliente.nombre, 'el nombre del cliente'], [!d.proveedor.nombre, 'tu nombre'], [!d.proveedor.telefono, 'tu WhatsApp']]
+      .filter(([f]) => f).map(([, t]) => t);
+    pantallaDocumento(`Recibo N.º ${d.numero ? num4(d.numero) : '—'}`, `${lempiras(p.monto)} · ${conceptoCorto(p)} · original y copia en una hoja`, window.BlokDocs.recibo(d), faltan);
+  }
+
+  function pantallaDatosDocs() {
+    const pv = proveedor(), v = pv.valores || {};
+    const val = (x) => esc(x || '');
+    mostrar(`${volver('admin-inicio', 'Casas')}
+      ${titular('Tus datos para contratos y recibos', 'Salen en cada contrato y recibo. Firmas como persona: «BloK» es tu nombre comercial.')}
+      ${admin.perfil && !admin.perfil.existe ? '<p class="cuentas-aviso">Primero entra una vez a la app BloK con esta misma cuenta: ahí se guardan estos datos.</p>' : ''}
+      <form class="formulario" data-form="docs" novalidate>
+        ${campo('dNombre', 'Tu nombre completo', `maxlength="80" required value="${val(pv.nombre)}" autofocus`)}
+        ${campo('dDni', 'Tu DNI', `maxlength="20" inputmode="numeric" value="${val(pv.dni)}"`)}
+        ${campo('dRtn', 'RTN, si tienes', `maxlength="20" inputmode="numeric" value="${val(pv.rtn)}"`)}
+        ${campo('dDireccion', 'Tu dirección', `maxlength="120" value="${val(pv.direccion)}"`)}
+        ${campo('dTelefono', 'Tu teléfono y WhatsApp', `type="tel" inputmode="tel" maxlength="20" value="${val(pv.telefono)}"`)}
+        ${campo('dHorario', 'Horario de soporte', `maxlength="60" value="${val(pv.horario)}"`, 'Por ejemplo: lunes a sábado, de 8 a. m. a 6 p. m.')}
+        ${campo('dCiudad', 'Ciudad', `maxlength="40" value="${val(pv.ciudad)}"`, 'Donde se firman los contratos y, si hay un desacuerdo, la de sus juzgados. Por ejemplo: Tegucigalpa.')}
+        ${campo('dVCamara', 'Valor de reposición de una cámara (lempiras)', `type="number" inputmode="decimal" min="0" step="any" value="${val(v.camara)}"`)}
+        ${campo('dVRouter', 'Valor de reposición del mini router (lempiras)', `type="number" inputmode="decimal" min="0" step="any" value="${val(v.router)}"`)}
+        ${campo('dVAccesorios', 'Valor de reposición de los accesorios (lempiras)', `type="number" inputmode="decimal" min="0" step="any" value="${val(v.accesorios)}"`, 'Solo se cobra si el equipo se pierde, se daña por mal uso o se lo roban (condición 6 del comodato).')}
+        ${error('errDocs')}
+        <div class="formulario-botones">${enviarBtn('Guardar', 'check')}</div>
+      </form>`, 1);
+  }
+
+  async function guardarDatosDocs(form) {
+    const t = (x) => x.value.trim();
+    const n = (x) => { const v = parseFloat(x.value); return v > 0 ? v : 0; };
+    if (!t(form.dNombre)) { ponerError('errDocs', 'Escribe tu nombre completo.'); return; }
+    const pv = { nombre: t(form.dNombre), dni: t(form.dDni), rtn: t(form.dRtn), direccion: t(form.dDireccion),
+                 telefono: t(form.dTelefono), horario: t(form.dHorario), ciudad: t(form.dCiudad),
+                 valores: { camara: n(form.dVCamara), router: n(form.dVRouter), accesorios: n(form.dVAccesorios) } };
+    ocupado(form, true);
+    try {
+      await db.doc('usuarios/' + usuario.uid).update({ 'documentos.proveedor': pv });
+      admin.perfil = { ...(admin.perfil || {}), existe: true, proveedor: pv };
+      nota('Datos guardados.');
+      await abrirAdmin();
+    } catch (e) {
+      ponerError('errDocs', e && e.code === 'not-found' ? 'Primero entra una vez a la app BloK con esta misma cuenta, y vuelve a probar.' : mensajeError(e));
       ocupado(form, false);
     }
   }
@@ -785,6 +1011,10 @@
     'ver-casa-actual': () => abrirCasa(admin.casa.id),
     'editar-casa': () => { admin.pila = ['inicio', 'casa', 'editar']; pantallaCasaForm(admin.casa); },
     'nuevo-pago': () => pantallaPagoForm(),
+    'ver-contrato': () => verContrato(),
+    'ver-recibo': (b) => verRecibo(b.dataset.id),
+    'datos-docs': () => pantallaDatosDocs(),
+    imprimir: () => window.print(),
     'nueva-camara': () => {
       const lleno = planLleno();
       if (lleno) { nota(`El plan ${lleno.nombre} es de ${lleno.camaras} ${lleno.camaras === 1 ? 'cámara' : 'cámaras'}: cámbiale el plan primero.`, 'error'); return; }
@@ -833,6 +1063,7 @@
     },
     casa: (f) => guardarCasa(f),
     pago: (f) => guardarPago(f),
+    docs: (f) => guardarDatosDocs(f),
     camara: (f) => guardarCamara(f),
   };
 
@@ -845,6 +1076,9 @@
       if (!b || b.disabled || !acciones[b.dataset.c]) return;
       e.preventDefault();
       Promise.resolve(acciones[b.dataset.c](b)).catch((err) => nota(mensajeError(err), 'error'));
+    });
+    capa.addEventListener('change', (e) => {
+      if (e.target.id === 'pConcepto') ajustarPago(e.target.form);
     });
     capa.addEventListener('submit', (e) => {
       e.preventDefault();

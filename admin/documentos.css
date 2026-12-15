@@ -1,0 +1,162 @@
+/*
+  BloK · Administración: el contrato y el recibo que se imprimen (admin/documentos.js arma el HTML).
+  Todo va dentro de .doc para no tocar el resto del panel. Hoja blanca aunque el panel esté en modo oscuro.
+  Al imprimir solo sale el documento, en tamaño carta.
+*/
+@font-face { font-family: "Instrument Serif"; src: url("../fuentes/instrument-serif-italic.woff2") format("woff2"); font-style: italic; font-weight: 400; font-display: swap; }
+
+.cuentas-dentro:has(.doc) { max-width: min(8.6in, 100%); }
+.doc-barra { display: flex; flex-wrap: wrap; gap: 10px; }
+.doc-barra .boton { flex: 1 1 14em; }
+
+.doc { --d-tinta: #0a0a0a; --d-gris: #4f5151; --d-suave: #ededed; --d-linea: #cfcfcf; --d-verde: #2ed901;
+  color-scheme: light; color: var(--d-tinta); font-family: "Outfit", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 14px; line-height: 1.45; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.doc *, .doc *::before, .doc *::after { box-sizing: border-box; min-width: 0; }
+.doc h1, .doc h2, .doc h3, .doc p, .doc ul { margin: 0; }
+.doc .d-esp { font-family: "Instrument Serif", Georgia, serif; font-style: italic; font-weight: 400; letter-spacing: -.01em; }
+.doc .d-ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.doc .d-dato { font-weight: 500; }
+.doc .d-raya { display: inline-block; width: var(--w, 8em); max-width: 100%; min-height: 1.2em; border-bottom: 1.5px solid var(--d-linea); vertical-align: bottom; }
+.doc .d-caja { display: inline-block; width: 15px; height: 15px; border: 2px solid var(--d-tinta); border-radius: 4px; vertical-align: -2px; }
+
+/* hoja y encabezado negro (verde solo sobre negro) */
+.doc .d-hoja, .doc-recibo { background: #fff; border-radius: 8px; box-shadow: 0 18px 50px rgba(0,0,0,.14); padding: clamp(14px, 5vw, .55in); margin: 0 0 18px; }
+.doc .d-cabeza { position: relative; overflow: hidden; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center;
+  background: #000; color: #fff; border-radius: 18px; padding: 14px 18px; }
+.doc .d-cabeza::after { content: ""; position: absolute; right: -110px; bottom: -150px; width: 330px; height: 280px; border-radius: 50%; background: radial-gradient(closest-side, rgba(46,217,1,.32), rgba(46,217,1,0)); }
+.doc .d-logo { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: #000; color: var(--d-verde); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
+.doc .d-logo svg { width: 28px; height: 28px; }
+.doc .d-cabeza h1 { font-weight: 500; font-size: clamp(22px, 4.2vw, 32px); line-height: 1.02; letter-spacing: -.035em; color: #fff; }
+.doc .d-cabeza h1 .d-esp { color: var(--d-verde); }
+.doc .d-sub { margin-top: 3px; color: #b8b8b8; font-size: 13px; }
+.doc .d-num { position: relative; z-index: 1; display: grid; gap: 5px; justify-items: end; font-size: 12.5px; color: #b8b8b8; }
+.doc .d-num .d-dato { color: #fff; }
+.doc .d-num .d-raya { border-bottom-color: rgba(255,255,255,.45); }
+.doc .d-grande { color: #fff; font-size: 20px; font-weight: 600; letter-spacing: .02em; }
+.doc .d-copia { display: inline-block; padding: 2px 10px; border-radius: 999px; background: rgba(255,255,255,.12); color: #fff; font-size: 12px; }
+
+/* en pocas palabras */
+.doc .d-resumen { margin-top: 14px; background: var(--d-suave); border-radius: 18px; padding: 14px; }
+.doc .d-resumen > p { margin-bottom: 10px; font-size: 18px; font-weight: 500; letter-spacing: -.02em; }
+.doc .d-resumen ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.doc .d-resumen--cuatro ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.doc .d-resumen li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 9px; align-items: start; background: #fff; border-radius: 14px; padding: 10px; font-size: 13px; line-height: 1.35; }
+.doc .d-icono { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #000; color: var(--d-verde); }
+.doc .d-icono .d-ic { width: 19px; height: 19px; }
+
+/* secciones y datos */
+.doc h2 { display: flex; align-items: center; gap: 9px; margin: 20px 0 8px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: var(--d-tinta); }
+.doc h2::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: #000; box-shadow: 0 0 0 3px var(--d-verde); flex: none; }
+.doc .d-partes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.doc .d-parte { border: 1.5px solid var(--d-linea); border-radius: 16px; padding: 10px 14px 12px; display: grid; gap: 5px; }
+.doc .d-parte h3 { font-size: 14.5px; font-weight: 600; }
+.doc .d-parte h3 small { font-weight: 400; color: var(--d-gris); }
+.doc .d-campo { display: grid; grid-template-columns: 10.5em minmax(0, 1fr); gap: 8px; align-items: end; font-size: 13.5px; }
+.doc .d-campo > span:first-child { font-size: 12px; color: var(--d-gris); }
+.doc .d-campo .d-dato { border-bottom: 1.5px solid var(--d-linea); padding-bottom: 1px; }
+.doc .d-ancho { margin-top: 8px; grid-template-columns: 15em minmax(0, 1fr); }
+.doc .d-nota { margin-top: 8px; font-size: 12.5px; color: var(--d-gris); }
+
+/* el plan elegido */
+.doc .d-plan-elegido { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 14px; align-items: center; }
+.doc .d-plan-caja { display: grid; gap: 2px; background: #000; color: #fff; border-radius: 16px; padding: 12px 16px; }
+.doc .d-plan-caja b { font-weight: 600; }
+.doc .d-precio { font-size: 24px; font-weight: 600; letter-spacing: -.03em; color: var(--d-verde); }
+.doc .d-precio small { font-size: 13px; font-weight: 400; color: #b8b8b8; }
+.doc .d-plan-caja > span:last-child { font-size: 12.5px; color: #b8b8b8; }
+.doc .d-plan-datos { display: grid; gap: 6px; }
+.doc .d-plan-datos .d-campo { grid-template-columns: 11em minmax(0, 1fr); }
+.doc .d-formas { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--d-gris); }
+.doc .d-formas span { color: var(--d-tinta); }
+.doc .d-incluye { margin-top: 8px; font-size: 13px; color: var(--d-gris); }
+
+/* cláusulas en dos columnas */
+.doc .d-clausulas { columns: 2 18em; column-gap: 24px; }
+.doc .d-cl { break-inside: avoid; margin-bottom: 10px; }
+.doc .d-cl h3 { margin-bottom: 2px; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.doc .d-cl h3 span { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 6px; border-radius: 6px; background: #000; color: var(--d-verde); font-size: 11.5px; vertical-align: 1px; }
+.doc .d-cl p, .doc .d-cl li { margin-bottom: 3px; font-size: 12.8px; line-height: 1.42; color: #1d1d1d; }
+.doc .d-cl ul { padding-left: 1.1em; }
+.doc .d-cl li::marker { color: #8a8a8a; }
+
+/* tabla del equipo */
+.doc .d-tabla { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.doc .d-tabla th { text-align: left; font-size: 12px; font-weight: 600; color: var(--d-gris); padding: 0 8px 5px; border-bottom: 2px solid #000; }
+.doc .d-tabla td { padding: 6px 8px; border-bottom: 1.5px solid var(--d-linea); vertical-align: top; height: 2.2em; }
+.doc .d-tabla td:first-child { font-weight: 500; }
+.doc .d-tabla small { display: block; font-weight: 400; color: var(--d-gris); font-size: 12px; }
+
+/* firmas y actas */
+.doc .d-lugar { margin-top: 14px; font-size: 13.5px; }
+.doc .d-firmas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 10px; }
+.doc .d-firma { display: grid; gap: 3px; font-size: 12.5px; color: var(--d-gris); }
+.doc .d-firma b { color: var(--d-tinta); font-size: 13.5px; }
+.doc .d-linea { position: relative; height: 52px; border-bottom: 2px solid #000; }
+.doc .d-sello { position: absolute; right: 0; bottom: 6px; width: 66px; height: 66px; border-radius: 50%; border: 1.5px dashed #b5b5b5; display: grid; place-items: center; padding: 6px; text-align: center; line-height: 1.2; font-size: 10.5px; color: #9a9a9a; }
+.doc .d-acta { margin-top: 12px; border: 1.5px dashed #b5b5b5; border-radius: 16px; padding: 10px 14px; }
+.doc .d-acta h3 { font-size: 14px; font-weight: 600; }
+.doc .d-acta p { font-size: 13px; margin-top: 2px; }
+.doc .d-firmas--chicas { gap: 18px; margin-top: 4px; }
+.doc .d-firmas--chicas .d-linea { height: 32px; }
+.doc .d-pie { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 16px; padding-top: 8px; border-top: 1.5px solid var(--d-suave); font-size: 11.5px; color: #8a8a8a; }
+
+/* recibo */
+.doc-recibo .d-recibo { display: grid; gap: 12px; }
+.doc .d-cuerpo { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px 20px; align-items: start; }
+.doc .d-col { display: grid; gap: 8px; }
+.doc .d-col .d-campo { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.doc .d-dos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.doc .d-total { display: grid; gap: 3px; background: #000; color: #fff; border-radius: 18px; padding: 12px 16px 14px; }
+.doc .d-et { font-size: 12px; color: var(--d-gris); }
+.doc .d-total .d-et { color: #b8b8b8; }
+.doc .d-monto { font-size: 36px; font-weight: 600; letter-spacing: -.03em; line-height: 1.1; }
+.doc .d-monto span { color: var(--d-verde); font-size: 26px; margin-right: 8px; }
+.doc .d-letras { font-size: 13px; color: #e6e6e6; border-top: 1.5px solid rgba(255,255,255,.3); padding-top: 4px; min-height: 2.4em; }
+.doc .d-concepto { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; background: var(--d-suave); border-radius: 14px; padding: 9px 14px; }
+.doc .d-item { font-size: 14px; font-weight: 500; }
+.doc .d-item + .d-item::before { content: "·"; margin-right: 10px; color: var(--d-gris); }
+.doc .d-pie-recibo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: end; }
+.doc .d-pie-recibo .d-linea { height: 36px; }
+.doc .d-aviso { display: grid; gap: 2px; font-size: 12.5px; color: var(--d-gris); }
+.doc .d-aviso strong { color: var(--d-tinta); font-weight: 600; }
+.doc .d-corte { display: flex; align-items: center; gap: 10px; margin: 18px 0; color: #9a9a9a; font-size: 12px; }
+.doc .d-corte::before, .doc .d-corte::after { content: ""; flex: 1; border-top: 1.5px dashed #bdbdbd; }
+
+@media (max-width: 640px) {
+  .doc .d-cabeza { grid-template-columns: auto minmax(0, 1fr); }
+  .doc .d-num { grid-column: 1 / -1; justify-items: start; }
+  .doc .d-resumen ul, .doc .d-resumen--cuatro ul, .doc .d-partes, .doc .d-firmas, .doc .d-plan-elegido, .doc .d-cuerpo, .doc .d-pie-recibo { grid-template-columns: minmax(0, 1fr); }
+  .doc .d-clausulas { columns: 1; }
+  .doc .d-campo, .doc .d-ancho { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .doc .d-concepto { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .doc .d-item + .d-item::before { content: none; }
+}
+
+/* ---------- Impresión: solo el documento, en tamaño carta ---------- */
+.doc-contrato { page: contrato; }
+.doc-recibo { page: recibo; }
+@page contrato { size: letter; margin: .5in .55in .6in;
+  @bottom-left { content: "Iniciales:  BloK ______   Cliente ______"; font: 8.5pt "Outfit", sans-serif; color: #8a8a8a; }
+  @bottom-right { content: "Página " counter(page) " de " counter(pages); font: 8.5pt "Outfit", sans-serif; color: #8a8a8a; } }
+@page recibo { size: letter; margin: .35in .45in; }
+@media print {
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+  .cuentas { position: static !important; inset: auto !important; overflow: visible !important; padding: 0 !important; background: #fff !important; }
+  .cuentas-dentro { max-width: none !important; margin: 0 !important; padding: 0 !important; display: block !important; animation: none !important; transform: none !important; }
+  body.con-doc .cuentas-dentro > :not(.doc), body.con-doc .nota { display: none !important; }
+  .doc { font-size: 10.5pt; }
+  .doc .d-hoja, .doc-recibo { box-shadow: none; border-radius: 0; padding: 0; margin: 0; }
+  .doc .d-hoja + .d-hoja { break-before: page; }
+  .doc h2 { break-after: avoid; font-size: 12.5pt; margin: 13px 0 6px; }
+  .doc .d-parte, .doc .d-firmas, .doc .d-acta, .doc .d-tabla, .doc .d-plan-elegido { break-inside: avoid; }
+  .doc .d-cabeza { padding: 12px 16px; } .doc .d-cabeza h1 { font-size: 24pt; }
+  .doc .d-resumen { padding: 11px 12px 12px; } .doc .d-resumen > p { font-size: 13.5pt; margin-bottom: 7px; }
+  .doc .d-resumen li { font-size: 9.2pt; padding: 8px; }
+  .doc .d-campo { font-size: 10pt; }
+  .doc .d-cl p, .doc .d-cl li { font-size: 9.1pt; line-height: 1.37; margin-bottom: 2px; }
+  .doc .d-cl h3 { font-size: 10.3pt; }
+  .doc .d-clausulas { columns: 2; column-gap: 20px; }
+  .doc-recibo .d-recibo { height: 4.95in; align-content: start; gap: 9px; }
+  .doc .d-corte { margin: .08in 0 .1in; }
+}
