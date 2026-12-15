@@ -14,7 +14,7 @@
   const dato = (v, ancho = '9em') => (v === undefined || v === null || String(v).trim() === ''
     ? `<span class="d-raya" style="--w:${ancho}"></span>`
     : `<span class="d-dato">${esc(v)}</span>`);
-  const num4 = (n) => (n ? String(n).padStart(4, '0') : '');
+  const num4 = (n) => (!n ? '' : /^\d+$/.test(String(n)) ? String(n).padStart(4, '0') : String(n));
   const lempiras = (n) => `L ${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   /* ---------- Cantidad en letras (lempiras) ---------- */
@@ -277,5 +277,117 @@
     return `<div class="doc doc-recibo">${uno('Original · para el cliente')}<div class="d-corte">${ic('tijera')}Cortar aquí</div>${uno('Copia · para BloK')}</div>`;
   }
 
-  window.BlokDocs = { contrato, recibo, letras };
+  /* ---------- Recibo como imagen (para mandarlo por WhatsApp): uno solo, sin copia ni línea para cortar ---------- */
+  // Se dibuja en un lienzo (no depende de librerías y sale igual en iPhone y Android). 1080 px de ancho.
+  const ESCUDO = 'M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z';
+  async function reciboImagen(d) {
+    const p = d.proveedor || {}, c = d.cliente || {};
+    if (document.fonts && document.fonts.load) {
+      await Promise.all(['500 40px Outfit', '600 40px Outfit', '400 40px Outfit', 'italic 64px "Instrument Serif"']
+        .map((f) => document.fonts.load(f).catch(() => null)));
+    }
+    const W = 1080, M = 56, A = W - 2 * M;
+    const lienzo = document.createElement('canvas');
+    lienzo.width = W; lienzo.height = 2400;
+    const x = lienzo.getContext('2d');
+    const OUT = (peso, tam) => `${peso} ${tam}px Outfit, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
+    const caja = (X, Y, w, h, r) => {
+      x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r);
+      x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath();
+    };
+    const lineas = (texto, ancho) => {
+      const out = [];
+      let linea = '';
+      for (const palabra of String(texto).split(/\s+/).filter(Boolean)) {
+        const prueba = linea ? linea + ' ' + palabra : palabra;
+        if (linea && x.measureText(prueba).width > ancho) { out.push(linea); linea = palabra; } else linea = prueba;
+      }
+      if (linea) out.push(linea);
+      return out;
+    };
+    const texto = (t, X, Y, fuente, color, alinear = 'left') => { x.font = fuente; x.fillStyle = color; x.textAlign = alinear; x.fillText(t, X, Y); };
+    x.fillStyle = '#fff'; x.fillRect(0, 0, W, lienzo.height);
+    x.textBaseline = 'alphabetic';
+    let y = M;
+
+    // encabezado negro con el logo, «Recibo de pago», el número y la fecha
+    const hH = 214;
+    caja(M, y, A, hH, 40); x.fillStyle = '#000'; x.fill();
+    x.save(); caja(M, y, A, hH, 40); x.clip();
+    const g = x.createRadialGradient(W - M - 40, y + hH + 30, 0, W - M - 40, y + hH + 30, 340);
+    g.addColorStop(0, 'rgba(46,217,1,0.36)'); g.addColorStop(1, 'rgba(46,217,1,0)');
+    x.fillStyle = g; x.fillRect(M, y, A, hH); x.restore();
+    const L = 100, lx = M + 34, ly = y + (hH - L) / 2;
+    caja(lx, ly, L, L, 25); x.fillStyle = '#000'; x.fill(); x.strokeStyle = 'rgba(255,255,255,0.2)'; x.lineWidth = 2; x.stroke();
+    x.save(); x.translate(lx + L / 2 - 30, ly + L / 2 - 30); x.scale(60 / 24, 60 / 24);
+    x.fillStyle = '#2ed901'; x.fill(new Path2D(ESCUDO));
+    x.strokeStyle = '#000'; x.lineWidth = 2.4; x.lineCap = 'round'; x.lineJoin = 'round'; x.stroke(new Path2D('m9 12 2 2 4-4')); x.restore();
+    const tx = lx + L + 28;
+    texto('Recibo de', tx, y + 112, OUT(500, 58), '#fff');
+    const tw = x.measureText('Recibo de ').width;
+    texto('pago', tx + tw, y + 112, 'italic 66px "Instrument Serif", Georgia, serif', '#2ed901');
+    texto('Comprobante de pago', tx, y + 156, OUT(400, 26), '#b8b8b8');
+    const der = W - M - 34;
+    if (d.numero) {
+      texto(num4(d.numero), der, y + 98, OUT(600, 46), '#fff', 'right');
+      const nw = x.measureText(num4(d.numero)).width;
+      texto('N.º', der - nw - 12, y + 98, OUT(400, 26), '#b8b8b8', 'right');
+    }
+    if (d.fecha) texto(d.fecha, der, y + 150, OUT(500, 28), '#fff', 'right');
+    y += hH + 26;
+
+    // el total, protagonista
+    x.font = OUT(400, 30);
+    const enLetras = lineas(letras(d.monto), A - 80);
+    const tH = 70 + 130 + 24 + enLetras.length * 42 + 30;
+    caja(M, y, A, tH, 40); x.fillStyle = '#000'; x.fill();
+    texto('Total recibido', M + 40, y + 58, OUT(400, 28), '#b8b8b8');
+    texto('L', M + 40, y + 182, OUT(600, 70), '#2ed901');
+    const lw = x.measureText('L ').width;
+    texto(Number(d.monto || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), M + 40 + lw + 6, y + 182, OUT(600, 118), '#fff');
+    x.fillStyle = 'rgba(255,255,255,0.3)'; x.fillRect(M + 40, y + 212, A - 80, 2);
+    enLetras.forEach((l, i) => texto(l, M + 40, y + 256 + i * 42, OUT(400, 30), '#e6e6e6'));
+    y += tH + 34;
+
+    // los datos: solo los que tienen algo (en la imagen no se deja nada para llenar a mano)
+    const campo = (rotulo, valor, X, ancho) => {
+      texto(rotulo, X, y + 28, OUT(400, 26), '#4f5151');
+      x.font = OUT(500, 36);
+      const ls = lineas(valor, ancho);
+      ls.forEach((l, i) => texto(l, X, y + 76 + i * 44, OUT(500, 36), '#0a0a0a'));
+      return 76 + (ls.length - 1) * 44;
+    };
+    const raya = (alto) => { x.fillStyle = '#e2e2e2'; x.fillRect(M, y + alto + 18, A, 2); };
+    let alto = campo('Recibí de', c.nombre || '—', M, A); raya(alto); y += alto + 40;
+    const dos = [['DNI', c.dni], ['Contrato N.º', num4(d.contrato)]].filter(([, v]) => v);
+    if (dos.length) {
+      const media = (A - 30) / 2;
+      alto = Math.max(...dos.map(([r, v], i) => campo(r, v, M + i * (media + 30), media)));
+      raya(alto); y += alto + 40;
+    }
+    const forma = [d.metodo, d.referencia].filter(Boolean).join(' · ');
+    if (forma) { alto = campo('Forma de pago', forma, M, A); raya(alto); y += alto + 40; }
+
+    // por concepto de
+    x.font = OUT(500, 34);
+    const conceptos = lineas((d.conceptos || []).join(' · ') || '—', A - 72);
+    const cH = 56 + conceptos.length * 46 + 26;
+    caja(M, y, A, cH, 30); x.fillStyle = '#ededed'; x.fill();
+    texto('Por concepto de', M + 36, y + 46, OUT(400, 26), '#4f5151');
+    conceptos.forEach((l, i) => texto(l, M + 36, y + 96 + i * 46, OUT(500, 34), '#0a0a0a'));
+    y += cH + 36;
+
+    // pie: próximo pago, quién recibió y el aviso
+    if (d.proximo) { texto('Próximo pago:', M, y + 30, OUT(600, 30), '#0a0a0a'); const pw = x.measureText('Próximo pago: ').width; texto(d.proximo, M + pw, y + 30, OUT(400, 30), '#0a0a0a'); y += 48; }
+    texto(['Recibió: BloK', p.nombre].filter(Boolean).join(' · '), M, y + 30, OUT(400, 28), '#4f5151'); y += 44;
+    if (p.telefono) { texto('WhatsApp de BloK: ' + p.telefono, M, y + 30, OUT(400, 28), '#4f5151'); y += 44; }
+    texto('Comprobante de pago. No es factura.', M, y + 30, OUT(400, 24), '#8a8a8a'); y += 30 + M;
+
+    const final = document.createElement('canvas');
+    final.width = W; final.height = Math.ceil(y);
+    final.getContext('2d').drawImage(lienzo, 0, 0);
+    return new Promise((ok, mal) => final.toBlob((b) => (b ? ok(b) : mal(new Error('No se pudo hacer la imagen'))), 'image/png'));
+  }
+
+  window.BlokDocs = { contrato, recibo, reciboImagen, letras };
 })();

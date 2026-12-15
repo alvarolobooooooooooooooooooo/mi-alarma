@@ -357,6 +357,7 @@
   }
 
   async function abrirCasa(id) {
+    if (admin.recibo) { guardarCambiosRecibo(); admin.recibo = null; }
     if (profundidad === null || profundidad < 0) pantallaCargando('Abriendo la casa…');  // navegando: la pantalla de ahora se queda hasta que llegan los datos
     try {
       const ref = db.doc('casas/' + id);
@@ -682,6 +683,19 @@
     pantallaDocumento(`Contrato N.º ${d.numero ? num4(d.numero) : '—'}`, 'Servicio y comodato · 5 páginas tamaño carta', window.BlokDocs.contrato(d), faltan);
   }
 
+  /* El recibo (pedido del usuario, 2026-12-15): «Para enviar» es una imagen para mandarla por WhatsApp desde el
+     teléfono; «Para imprimir», el original y la copia en una hoja con la línea para cortar. Antes se puede completar o
+     corregir (DNI, referencia…): el recibo cambia mientras se escribe y queda así guardado en el pago (reciboDatos). */
+  const CAMPOS_RECIBO = [['nombre', 'Recibí de'], ['dni', 'DNI del cliente'], ['contrato', 'Contrato N.º'], ['metodo', 'Forma de pago'],
+                         ['referencia', 'Referencia o banco'], ['concepto', 'Por concepto de'], ['proximo', 'Próximo pago']];
+  const valoresRecibo = (d) => ({ nombre: d.cliente.nombre || '', dni: d.cliente.dni || '', contrato: d.contrato ? num4(d.contrato) : '',
+                                  metodo: d.metodo || '', referencia: d.referencia || '', concepto: (d.conceptos || []).join(' · '),
+                                  proximo: d.proximo || '' });
+  const conCambios = (base, v) => ({ ...base, cliente: { ...base.cliente, nombre: v.nombre, dni: v.dni }, contrato: v.contrato,
+                                     metodo: v.metodo, referencia: v.referencia, conceptos: v.concepto ? [v.concepto] : [], proximo: v.proximo });
+  const MODO_RECIBO = 'blok-admin-modo-recibo';
+  const modoGuardado = () => { try { return localStorage.getItem(MODO_RECIBO) === 'imprimir' ? 'imprimir' : 'virtual'; } catch (e) { return 'virtual'; } };
+
   async function verRecibo(id) {
     const c = admin.casa;
     let p = admin.pagos.find((x) => x.id === id);
@@ -690,10 +704,114 @@
       const n = await ponerNumero('ultimoRecibo', db.doc(`casas/${c.id}/pagos/${id}`), 'recibo');
       if (n) { p = { ...p, recibo: n }; admin.pagos = admin.pagos.map((x) => (x.id === id ? p : x)); }
     }
-    const d = datosRecibo(c, p);
-    const faltan = [[!d.cliente.nombre, 'el nombre del cliente'], [!d.proveedor.nombre, 'tu nombre'], [!d.proveedor.telefono, 'tu WhatsApp']]
+    const base = datosRecibo(c, p);
+    const valores = { ...valoresRecibo(base), ...(p.reciboDatos || {}) };
+    admin.recibo = { id, pago: p, base, valores, d: conCambios(base, valores), modo: modoGuardado(), archivo: null, url: '', cambiado: false };
+    pantallaRecibo();
+  }
+
+  function pantallaRecibo() {
+    const r = admin.recibo, virtual = r.modo === 'virtual', pv = proveedor();
+    const faltan = [[!r.valores.nombre, 'el nombre del cliente'], [!pv.nombre, 'tu nombre'], [!pv.telefono, 'tu WhatsApp']]
       .filter(([f]) => f).map(([, t]) => t);
-    pantallaDocumento(`Recibo N.º ${d.numero ? num4(d.numero) : '—'}`, `${lempiras(p.monto)} · ${conceptoCorto(p)} · original y copia en una hoja`, window.BlokDocs.recibo(d), faltan);
+    mostrar(`${volver('ver-casa-actual', esc(admin.casa.nombre || 'La casa'))}
+      ${titular(`Recibo N.º ${r.d.numero ? num4(r.d.numero) : '—'}`, esc(`${lempiras(r.pago.monto)} · ${conceptoCorto(r.pago)}`))}
+      <div class="segmentos" role="radiogroup" aria-label="Cómo vas a dar el recibo" style="--n: 2">
+        <label class="segmento"><input type="radio" name="modoRecibo" value="virtual"${virtual ? ' checked' : ''}><span>Para enviar</span></label>
+        <label class="segmento"><input type="radio" name="modoRecibo" value="imprimir"${virtual ? '' : ' checked'}><span>Para imprimir</span></label>
+      </div>
+      <p class="ayuda-lista">${virtual ? 'Una imagen del recibo para mandarla por WhatsApp u otra app.' : 'El original para el cliente y la copia para ti, en una hoja carta con una línea para cortar.'}</p>
+      <details class="recibo-editar"${faltan.length || r.abierto ? ' open' : ''}>
+        <summary>${icono('letra', 'ic--20')}<span>Completar o corregir el recibo</span></summary>
+        <form class="formulario" data-form="recibo" novalidate>
+          ${CAMPOS_RECIBO.map(([k, et]) => campo('r_' + k, et, `maxlength="120" autocomplete="off" data-k="${k}" value="${esc(r.valores[k] || '')}"`)).join('')}
+          <p class="campo-ayuda">El recibo cambia mientras escribes y queda así guardado en este pago. El monto es el del pago registrado.</p>
+        </form>
+      </details>
+      ${faltan.length ? `<p class="ayuda-lista">Falta: ${esc(faltan.join(', '))}.${!pv.nombre || !pv.telefono ? ' Tus datos se ponen en «Tus datos para contratos y recibos».' : ''}</p>` : ''}
+      ${!admin.perfil || !admin.perfil.existe ? '<p class="ayuda-lista">Sin número: entra una vez a la app BloK con esta misma cuenta y vuelve a abrirlo.</p>' : ''}
+      <div id="reciboVista">${virtual ? '<img class="recibo-imagen" alt="El recibo, como imagen para enviar">' : window.BlokDocs.recibo(r.d)}</div>
+      <div class="doc-barra doc-barra--fija">${virtual ? btn('compartir-recibo', 'Compartir por WhatsApp u otra app', 'fuerte', 'enviar') : btn('imprimir', 'Imprimir o guardar PDF', 'fuerte', 'imprimir')}</div>`, 2);
+    if (virtual) prepararImagen();
+  }
+
+  function cambiarRecibo(form) {
+    const r = admin.recibo;
+    if (!r) return;
+    form.querySelectorAll('input[data-k]').forEach((i) => { r.valores[i.dataset.k] = i.value.trim(); });
+    r.d = conCambios(r.base, r.valores);
+    r.cambiado = true;
+    r.abierto = true;
+    if (r.modo === 'virtual') prepararImagen();
+    else { const v = capa.querySelector('#reciboVista'); if (v) v.innerHTML = window.BlokDocs.recibo(r.d); }
+  }
+
+  function cambiarModoRecibo(modo) {
+    const r = admin.recibo;
+    if (!r) return;
+    r.modo = modo === 'imprimir' ? 'imprimir' : 'virtual';
+    try { localStorage.setItem(MODO_RECIBO, r.modo); } catch (e) { /* sin almacenamiento: no se recuerda */ }
+    pantallaRecibo();
+  }
+
+  // La imagen se prepara apenas cambia algo: así «Compartir» la manda al instante (el iPhone solo deja compartir
+  // justo después del toque, sin esperas de por medio)
+  let imagenTimer = 0, imagenVuelta = 0;
+  const nombreArchivo = (r) => `Recibo BloK${r.d.numero ? ' ' + num4(r.d.numero) : ''}.png`;
+  function prepararImagen() {
+    const r = admin.recibo;
+    r.archivo = null;
+    clearTimeout(imagenTimer);
+    const vuelta = ++imagenVuelta;
+    imagenTimer = setTimeout(async () => {
+      try {
+        const blob = await window.BlokDocs.reciboImagen(r.d);
+        if (vuelta !== imagenVuelta || admin.recibo !== r) return;
+        if (r.url) URL.revokeObjectURL(r.url);
+        r.url = URL.createObjectURL(blob);
+        r.archivo = new File([blob], nombreArchivo(r), { type: 'image/png' });
+        const img = capa.querySelector('.recibo-imagen');
+        if (img) img.src = r.url;
+      } catch (e) {
+        nota('No se pudo preparar la imagen del recibo.', 'error');
+      }
+    }, 200);
+  }
+
+  async function compartirRecibo() {
+    const r = admin.recibo;
+    if (!r) return;
+    guardarCambiosRecibo();
+    if (!r.archivo) {
+      const blob = await window.BlokDocs.reciboImagen(r.d);
+      r.archivo = new File([blob], nombreArchivo(r), { type: 'image/png' });
+      if (!r.url) r.url = URL.createObjectURL(blob);
+    }
+    if (navigator.canShare && navigator.canShare({ files: [r.archivo] })) {
+      try { await navigator.share({ files: [r.archivo] }); } catch (e) {
+        if (e && e.name !== 'AbortError') nota('No se pudo compartir. Vuelve a probar.', 'error');
+      }
+      return;
+    }
+    // En una computadora sin «Compartir»: se descarga la imagen para adjuntarla en WhatsApp
+    const a = document.createElement('a');
+    a.href = r.url;
+    a.download = r.archivo.name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    nota('Se descargó la imagen del recibo: adjúntala en WhatsApp.');
+  }
+
+  // Lo que se completó en el recibo se guarda en el pago (al compartir, imprimir o volver)
+  function guardarCambiosRecibo() {
+    const r = admin.recibo;
+    if (!r || !r.cambiado) return;
+    r.cambiado = false;
+    const datos = { ...r.valores };
+    db.doc(`casas/${admin.casa.id}/pagos/${r.id}`).update({ reciboDatos: datos })
+      .then(() => { admin.pagos = admin.pagos.map((x) => (x.id === r.id ? { ...x, reciboDatos: datos } : x)); })
+      .catch(() => { r.cambiado = true; });
   }
 
   function pantallaDatosDocs() {
@@ -1008,13 +1126,14 @@
     'admin-inicio': () => abrirAdmin(),
     'nueva-casa': () => { admin.pila = ['inicio', 'nueva']; pantallaCasaForm(null); },
     'ver-casa': (b) => abrirCasa(b.dataset.id),
-    'ver-casa-actual': () => abrirCasa(admin.casa.id),
+    'ver-casa-actual': () => { guardarCambiosRecibo(); admin.recibo = null; return abrirCasa(admin.casa.id); },
     'editar-casa': () => { admin.pila = ['inicio', 'casa', 'editar']; pantallaCasaForm(admin.casa); },
     'nuevo-pago': () => pantallaPagoForm(),
     'ver-contrato': () => verContrato(),
     'ver-recibo': (b) => verRecibo(b.dataset.id),
     'datos-docs': () => pantallaDatosDocs(),
-    imprimir: () => window.print(),
+    imprimir: () => { if (admin.recibo) guardarCambiosRecibo(); window.print(); },
+    'compartir-recibo': () => compartirRecibo(),
     'nueva-camara': () => {
       const lleno = planLleno();
       if (lleno) { nota(`El plan ${lleno.nombre} es de ${lleno.camaras} ${lleno.camaras === 1 ? 'cámara' : 'cámaras'}: cámbiale el plan primero.`, 'error'); return; }
@@ -1064,6 +1183,7 @@
     casa: (f) => guardarCasa(f),
     pago: (f) => guardarPago(f),
     docs: (f) => guardarDatosDocs(f),
+    recibo: () => {},  // Enter en un campo del recibo: no hace nada (el recibo ya cambia mientras se escribe)
     camara: (f) => guardarCamara(f),
   };
 
@@ -1079,6 +1199,11 @@
     });
     capa.addEventListener('change', (e) => {
       if (e.target.id === 'pConcepto') ajustarPago(e.target.form);
+      if (e.target.name === 'modoRecibo') cambiarModoRecibo(e.target.value);
+    });
+    capa.addEventListener('input', (e) => {
+      const f = e.target.closest('form[data-form="recibo"]');
+      if (f) cambiarRecibo(f);
     });
     capa.addEventListener('submit', (e) => {
       e.preventDefault();
