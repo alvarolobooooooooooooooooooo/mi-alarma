@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '123'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '124'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -151,9 +151,10 @@
       // pero la sirena no suena: para probar de noche sin despertar a la familia, pedido del usuario 2026-12-10) ·
       // pausa_juntas: «Pausar juntas», para cámaras que miran el mismo lugar: si una lo reconoce, todas quedan en pausa
       // y pitan una sola vez (pedido del usuario 2026-12-12 y 12-13; apagado, cámaras en lugares distintos, una adelante
-      // y otra atrás: cada una tiene que reconocerlo)
+      // y otra atrás: cada una tiene que reconocerlo) · guardar_familia: «Guardar los videos de la familia» (pedido del
+      // usuario 2026-12-15: «que las alertas, aunque se desactive con Face ID, se guarden»; para toda la casa)
       ajustes: { familiares: false, sirena: true, saludo: true, gracia_s: 10, pausa_s: 30, sirena_s: 120, sirena_prueba: false,
-                 pausa_juntas: false, zona: null },
+                 pausa_juntas: false, guardar_familia: false, zona: null },
       zonaEdicion: null,   // {puntos: [[x, y], ...]} mientras se marca la zona en la pantalla «Zona de vigilancia»
       perfiles: {},        // {id: blob:} fotos de la familia compartidas (camara/perfil-<id>, cifradas)
       dispositivo: null,   // estado y ajustes de la cámara que publica la PC (camara/dispositivo)
@@ -1359,7 +1360,8 @@
         if (a) cam.ajustes = { familiares: !!a.familiares, gracia_s: GRACIAS.includes(a.gracia_s) ? a.gracia_s : 10,
                                pausa_s: PAUSAS.includes(a.pausa_s) ? a.pausa_s : 30, sirena_s: DURACIONES.includes(a.sirena_s) ? a.sirena_s : 120,
                                sirena: a.sirena !== false, saludo: a.saludo !== false, sirena_prueba: a.sirena_prueba === true,
-                               pausa_juntas: a.pausa_juntas === true, zona: zonaValida(a.zona) };
+                               pausa_juntas: a.pausa_juntas === true, guardar_familia: a.guardar_familia === true,
+                               zona: zonaValida(a.zona) };
         break;
       }
       case 'registro': recibirRegistro(jsonDe(datos)); return;
@@ -2828,7 +2830,8 @@
     }
     if (v.hd) return; // el de 1080p nunca por MQTT
     const tema = temaDe(c) + 'video/' + v.id;
-    const b = { id: v.id, cam: c.id, t: v.t, s: v.s, tema, partes: [], total: v.partes, llegaron: 0, timer: 0 };
+    const b = { id: v.id, cam: c.id, t: v.t, s: v.s, tema, partes: [], total: v.partes, llegaron: 0, timer: 0,
+      familia: v.familia || '' };
     videosBajando.set(v.id, b);
     const cli = cliente;
     cli.subscribe(tema, { qos: 1 }, (err) => {
@@ -2843,7 +2846,7 @@
     const pase = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
     const ctrl = new AbortController();
     const b = { id: v.id, cam: c.id, t: v.t, s: v.s, total: v.n, llegaron: 0, hub: true, timer: 0,
-      hd: !!v.hd, de: v.de || '', manual: !!v.manual };
+      hd: !!v.hd, de: v.de || '', manual: !!v.manual, familia: v.familia || '' };
     const vigilar = () => {
       clearTimeout(b.timer);
       b.timer = setTimeout(() => ctrl.abort(), HUB_ESPERA_MS);
@@ -2954,6 +2957,7 @@
         await claveVideos(), todo.slice(12));
       const { mp4, foto, cara } = b.hd ? { mp4: descifrado } : separarFotos(descifrado);
       const meta = { id: b.id, cam: b.cam, casa: prefs.codigo, t: b.t, s: b.s, bytes: mp4.byteLength };
+      if (b.familia) meta.familia = String(b.familia).slice(0, 60);  // «Guardar los videos de la familia»
       if (b.hd) Object.assign(meta, { hd: true, de: b.de || '', manual: !!b.manual });
       else Object.assign(meta, { fotos: !!foto, cara: !!cara });
       await guardarVideoLocal(meta, mp4, foto ? { foto, cara } : null);
@@ -3086,6 +3090,7 @@
         : videosBorrados().includes(ev.v) ? 'Lo borraste de este celular'
           : videoEnLaPc(ev.v) ? 'Llega solo cuando BloK tenga internet'
             : 'No llegó a este celular';
+    if (ev.familia) return { titulo: `Video: era ${ev.familia}`, sub: `${largoVideo(ev.s)} · ${estado}`, icono: 'camara', tono: 'ok' };
     return { titulo: 'Video de la alarma', sub: `${largoVideo(ev.s)} · ${estado}`, icono: 'camara', tono: 'peligro' };
   }
 
@@ -3190,14 +3195,14 @@
     const hd = hdDe(m.id);
     const hdBajando = !hd && videosBajando.get(m.id + '-hd');
     const enHd = !!(hd || m.hd);
-    const dice = ['Ver el video', m.manual && 'que grabaste', nombre && `de ${nombre}`, hora && `de las ${hora}`, largoVideo(m.s),
+    const dice = ['Ver el video', m.manual && 'que grabaste', m.familia && `de cuando era ${m.familia}`, nombre && `de ${nombre}`, hora && `de las ${hora}`, largoVideo(m.s),
       enHd && 'también en 1080p', m.fotos && 'con la foto del intruso', m.visto ? '' : 'nuevo', m.galeria ? 'ya lo guardaste' : ''].filter(Boolean).join(', ');
     if (seleccion) {
       const elegido = seleccion.has(m.id);
       return `<button type="button" class="video-tarjeta${elegido ? ' video-tarjeta--elegida' : ''}" data-accion="elegir-video" data-video="${esc(m.id)}" aria-pressed="${elegido}" aria-label="${esc(dice.replace(/^Ver el video/, 'Elegir el video'))}">
       <span class="video-ventana${url ? '' : ' video-ventana--sin-portada'}">${url ? `<img class="video-portada" src="${url}" alt="">` : ''}<span class="video-check">${icono('check')}</span></span>
       <span class="video-pie">
-        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}${enHd ? '<span class="video-hd">1080p</span>' : ''}${m.manual ? '<span class="video-manual">Manual</span>' : ''}</span>
+        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}${enHd ? '<span class="video-hd">1080p</span>' : ''}${m.manual ? '<span class="video-manual">Manual</span>' : ''}${m.familia ? `<span class="video-manual video-familia">${esc('Era ' + m.familia)}</span>` : ''}</span>
         <span class="video-sub">${esc((nombre ? nombre + ' · ' : '') + largoVideo(m.s))}</span>
         ${m.galeria ? `<span class="video-guardado">${icono('check')}Ya lo guardaste</span>` : ''}
       </span>
@@ -3206,7 +3211,7 @@
     return `<button type="button" class="video-tarjeta" data-accion="ver-video" data-video="${esc(m.id)}" aria-label="${esc(dice)}">
       <span class="video-ventana${url ? '' : ' video-ventana--sin-portada'}">${url ? `<img class="video-portada" src="${url}" alt="">` : ''}<span class="video-play">${icono('play')}</span></span>
       <span class="video-pie">
-        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}${enHd ? '<span class="video-hd">1080p</span>' : ''}${m.manual ? '<span class="video-manual">Manual</span>' : ''}</span>
+        <span class="video-titulo">${esc(hora || 'Video')}${m.visto ? '' : '<span class="video-nuevo">Nuevo</span>'}${enHd ? '<span class="video-hd">1080p</span>' : ''}${m.manual ? '<span class="video-manual">Manual</span>' : ''}${m.familia ? `<span class="video-manual video-familia">${esc('Era ' + m.familia)}</span>` : ''}</span>
         <span class="video-sub">${esc((nombre ? nombre + ' · ' : '') + largoVideo(m.s))}</span>
         ${hdBajando ? `<span class="video-sub" data-progreso-texto="${esc(m.id + '-hd')}">1080p: llegando… ${hdBajando.total ? Math.round((100 * hdBajando.llegaron) / hdBajando.total) : 0} %</span>` : ''}
         ${m.galeria ? `<span class="video-guardado">${icono('check')}Ya lo guardaste</span>` : ''}
@@ -4497,6 +4502,15 @@
       : 'Apagado, para cámaras en lugares distintos (adelante y atrás): cada una tiene que reconocer tu cara.';
   }
 
+  // «Guardar los videos de la familia» (el usuario, 2026-12-15): encendido, si la cámara reconoce a alguien de la familia
+  // o alguien usa Face ID, el video no se borra: llega a «Videos» de todos los celulares de la casa, con quién era
+  // (sin aviso: no pasó nada). Es de la casa: lo cambia para todos
+  function textoGuardarFamilia() {
+    return casa().ajustes.guardar_familia
+      ? 'Activado para toda la casa: aunque la cámara te reconozca o uses Face ID, el video llega a «Videos» de todos, con quién era.'
+      : 'Apagado: si la cámara reconoce a alguien de la familia o usan Face ID, el video se borra. Es para toda la casa.';
+  }
+
   function seccionCamara() {
     if (prefs.modo !== 'real') return '';
     const deshabilitado = camaraEnLinea() ? '' : ' disabled';
@@ -4543,6 +4557,11 @@
             <span class="fila-texto"><span class="fila-titulo">Pausar juntas</span><span class="fila-sub">${textoPausaJuntas()}</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swPausaJuntas"${casa().ajustes.pausa_juntas ? ' checked' : ''}${deshabilitado}>
           </label>` : ''}
+          <label class="fila" for="swGuardarFamilia">
+            <span class="fila-icono">${icono('pelicula')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Guardar los videos de la familia</span><span class="fila-sub">${textoGuardarFamilia()}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swGuardarFamilia"${casa().ajustes.guardar_familia ? ' checked' : ''}${deshabilitado}>
+          </label>
           <button type="button" class="fila" data-accion="quien-soy">
             <span class="fila-icono">${icono('escanear')}</span>
             <span class="fila-texto"><span class="fila-titulo">Face ID en este teléfono</span><span class="fila-sub">${prefs.quienSoy ? 'De ' + esc(prefs.quienSoy) + ': así sale en el historial' : 'Todavía no se ha usado'}</span></span>
@@ -4761,7 +4780,9 @@
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
     { id: 'videos', ic: 'pelicula', titulo: 'El video de la alarma', sub: 'Lo que pasó, en tu celular', pasos: [
       { ic: 'camara', texto: 'Cuando suena la sirena, la cámara <strong>graba un video</strong>: desde un poco antes del pitido hasta que ya no ve a nadie.' },
-      { ic: 'escanear', texto: 'Si era <strong>alguien de tu familia</strong> y la cámara lo reconoce, el video <strong>se borra</strong> y no le llega a nadie.' },
+      { ic: 'escanear', texto: () => (casa().ajustes.guardar_familia
+        ? 'Si era <strong>alguien de tu familia</strong> (la cámara lo reconoce o usa Face ID), el video <strong>se guarda igual</strong>, con la marca <strong>«Era …»</strong>. Lo cambias en <strong>Ajustes</strong>, en «Guardar los videos de la familia».'
+        : 'Si era <strong>alguien de tu familia</strong> y la cámara lo reconoce (o usa Face ID), el video <strong>se borra</strong> y no le llega a nadie. Para guardarlo igual, activa <strong>«Guardar los videos de la familia»</strong> en <strong>Ajustes</strong>.') },
       { ic: 'descargar', texto: 'El video <strong>llega solo a tu celular</strong> cuando BloK tiene internet. La PC no lo guarda: solo lo pasa, cifrado.' },
       { ic: 'pelicula', texto: 'Se guarda <strong>solo</strong> en <strong>Videos</strong>, abajo en la pantalla, como en una galería: cada video con una <strong>foto de lo que pasó</strong>. El número rojo dice cuántos <strong>no has visto</strong>.' },
       { ic: 'play', texto: 'Toca un video y empieza solo. Ahí decides: <strong>«Guardar en la galería»</strong> lo pasa a las fotos de tu celular, y <strong>«Borrar de este celular»</strong> lo quita. Los que ya guardaste dicen <strong>«Ya lo guardaste»</strong>.' },
@@ -6341,6 +6362,15 @@
       if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
       else nota(e.target.checked ? 'Listo: si una cámara te reconoce, todas quedan en pausa.'
         : 'Listo: cada cámara tiene que reconocer tu cara.');
+      render();
+      return;
+    }
+
+    if (e.target.id === 'swGuardarFamilia') {
+      casa().ajustes.guardar_familia = e.target.checked;
+      if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
+      else nota(e.target.checked ? 'Listo: los videos de la familia se guardan en todos los celulares de la casa.'
+        : 'Listo: si la cámara reconoce a la familia, el video se borra.');
       render();
       return;
     }

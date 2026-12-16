@@ -866,6 +866,8 @@ button.video-tarjeta:active .video-ventana { transform: scale(.97); }
   font-size: var(--t-14);
   font-weight: 600;
 }
+/* «Guardar los videos de la familia»: «Era Lela», en verde suave (no pasó nada) */
+.video-manual.video-familia { background: var(--verde-suave); color: var(--verde-texto); }
 .video-sub {
   overflow: hidden;
   font-size: var(--t-14);
