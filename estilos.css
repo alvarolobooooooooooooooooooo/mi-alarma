@@ -1020,8 +1020,11 @@ button.fila, label.fila { cursor: pointer; }
 .pestanas-dentro.liquido { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: var(--lg-sombra); }
 .pestanas-dentro.liquido::after { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none;
   background: var(--lg-fondo-liquido); box-shadow: var(--lg-brillo); }
-.vidrio-fondo { position: absolute; inset: 0; z-index: 0; border-radius: inherit; overflow: hidden; pointer-events: none; background: var(--fondo); }
-.vidrio-copia { position: static; background: var(--fondo); color: var(--tinta); font-size: var(--t-16); line-height: 1.5;   /* quieta: el fondo se desplaza (app.js) */
+/* el marco recorta a la píldora el fondo, que es 40 px más grande por cada lado (ORLA en app.js): Safari deja sin dibujar una
+   franja de abajo del filtro que dobla la orilla, y así cae fuera de lo que se ve */
+.vidrio-marco { position: absolute; inset: 0; z-index: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
+.vidrio-fondo { position: absolute; inset: -40px; overflow: hidden; pointer-events: none; background: var(--fondo); }
+.vidrio-copia { position: static; box-sizing: content-box; padding: 40px; background: var(--fondo); color: var(--tinta); font-size: var(--t-16); line-height: 1.5;   /* quieta: el fondo se desplaza (app.js) */
   text-align: left; }
 .vidrio-copia *, .vidrio-copia *::before, .vidrio-copia *::after { animation: none !important; transition: none !important;
   /* nada en la copia puede ir en una capa aparte (Safari deja el vidrio vacío): sin desenfoques propios, filtros ni 3D */
@@ -1649,7 +1652,7 @@ button.fila, label.fila { cursor: pointer; }
 /* «Ayuda» de vidrio: adentro la copia con el filtro (app.js), encima el tinte y el brillo de la orilla, y encima de
    todo el círculo verde y el texto (isolation + z-index −1: el texto suelto no se puede subir de capa) */
 .chip-cuerpo.liquido { position: relative; isolation: isolate; background: transparent; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
-.chip-cuerpo.liquido > .vidrio-fondo { z-index: -1; }
+.chip-cuerpo.liquido > .vidrio-marco { z-index: -1; }
 .chip-cuerpo.liquido::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
   -webkit-backdrop-filter: blur(1.6px) saturate(190%); backdrop-filter: blur(1.6px) saturate(190%); }
 .chip-cuerpo.liquido::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;

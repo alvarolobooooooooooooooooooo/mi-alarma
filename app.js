@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '127'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '128'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -6575,10 +6575,13 @@
     pintar(img.data); g.putImageData(img, 0, 0); return c.toDataURL();
   };
   // en la orilla, cada punto toma la imagen de más adentro (fuerte en el borde, nada pasado el bisel); R = x, G = y, 128 = quieto
-  const mapa = (W, H, r, bisel, fuerza, S) => lienzo(W, H, (d) => {
-    const sdf = sdfPildora(W / 2, H / 2, r);
-    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-      const x = i + 0.5 - W / 2, y = j + 0.5 - H / 2, k = (j * W + i) * 4, sd = sdf(x, y);
+  // ORLA: el fondo del vidrio es ORLA px más grande que la píldora por cada lado (el marco lo recorta). Con el paso que dobla la
+  // orilla, Safari deja sin dibujar una franja de abajo del filtro; así cae fuera de lo que se ve
+  const ORLA = 40;
+  const mapa = (W, H, r, bisel, fuerza, S) => lienzo(W + 2 * ORLA, H + 2 * ORLA, (d) => {
+    const sdf = sdfPildora(W / 2, H / 2, r), WW = W + 2 * ORLA, HH = H + 2 * ORLA;
+    for (let j = 0; j < HH; j++) for (let i = 0; i < WW; i++) {
+      const x = i + 0.5 - WW / 2, y = j + 0.5 - HH / 2, k = (j * WW + i) * 4, sd = sdf(x, y);
       let dx = 0, dy = 0;
       if (sd < 0 && -sd < bisel) {
         const nx = sdf(x + 0.5, y) - sdf(x - 0.5, y), ny = sdf(x, y + 0.5) - sdf(x, y - 0.5), nl = Math.hypot(nx, ny) || 1;
@@ -6590,10 +6593,10 @@
       d[k + 2] = 128; d[k + 3] = 255;
     }
   });
-  const mascara = (W, H, r, bisel) => lienzo(W, H, (d) => {
-    const sdf = sdfPildora(W / 2, H / 2, r);
-    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-      const t = Math.min(1, Math.max(0, (-sdf(i + 0.5 - W / 2, j + 0.5 - H / 2) - bisel * 0.55) / (bisel * 0.45))), k = (j * W + i) * 4;
+  const mascara = (W, H, r, bisel) => lienzo(W + 2 * ORLA, H + 2 * ORLA, (d) => {
+    const sdf = sdfPildora(W / 2, H / 2, r), WW = W + 2 * ORLA, HH = H + 2 * ORLA;
+    for (let j = 0; j < HH; j++) for (let i = 0; i < WW; i++) {
+      const t = Math.min(1, Math.max(0, (-sdf(i + 0.5 - WW / 2, j + 0.5 - HH / 2) - bisel * 0.55) / (bisel * 0.45))), k = (j * WW + i) * 4;
       d[k] = d[k + 1] = d[k + 2] = 255; d[k + 3] = Math.round(255 * t * t * (3 - 2 * t));
     }
   });
@@ -6603,11 +6606,14 @@
   let n = 0;
   const nuevoVidrio = (el, { bisel, fuerza, blur = 0.4, centro = 1.6 }) => {
     if (!el) return;
+    const marco = document.createElement('div');     // recorta el fondo (más grande, ver ORLA) a la píldora
+    marco.className = 'vidrio-marco';
+    marco.setAttribute('aria-hidden', 'true');
     const fondo = document.createElement('div');
     fondo.className = 'vidrio-fondo';
-    fondo.setAttribute('aria-hidden', 'true');
-    el.insertBefore(fondo, el.firstChild);
-    const v = { el, fondo, copia: null, medida: '', bisel, fuerza, blur, centro };
+    marco.appendChild(fondo);
+    el.insertBefore(marco, el.firstChild);
+    const v = { el, marco, fondo, copia: null, piezas: [], banda: null, medida: '', bisel, fuerza, blur, centro };
     vidrios.push(v);
     armar(v);
   };
@@ -6640,7 +6646,7 @@
     nueva.className = 'vidrio-copia';
     nueva.setAttribute('inert', '');
     for (const nodo of desplazable.children) nueva.appendChild(nodo.cloneNode(true));
-    nueva.querySelectorAll('.vidrio-fondo').forEach((e) => e.remove());
+    nueva.querySelectorAll('.vidrio-marco').forEach((e) => e.remove());
     nueva.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
     nueva.querySelectorAll('[for], [name]').forEach((e) => { e.removeAttribute('for'); e.removeAttribute('name'); });
     // videos, lienzos y marcos: Safari los pone en una capa aparte de la tarjeta gráfica, y con una sola adentro el vidrio
@@ -6672,13 +6678,30 @@
     const d = desplazable.getBoundingClientRect();
     for (const v of vidrios) {
       if (!v.copia) continue;
-      const f = v.fondo.getBoundingClientRect();
+      const f = v.marco.getBoundingClientRect();          // la píldora que se ve
       // el fondo del vidrio es una ventanita que se DESPLAZA por dentro hasta lo que queda detrás (la copia va quieta, en su
       // lugar normal). Si en vez de eso se corre la copia, Safari mide la copia ENTERA para el filtro y, pasados 16 384 px
       // de alto (en el iPhone, a 3×, desde ~5 400 px de contenido: «Videos» con muchos videos), no la dibuja: v126 transparente.
+      // Con la copia ORLA px corrida (su margen) y el fondo ORLA px más grande, las cuentas quedan igual
       v.copia.style.width = desplazable.clientWidth + 'px';
       v.fondo.scrollLeft = f.left - d.left;
       v.fondo.scrollTop = f.top - d.top + desplazable.scrollTop;
+      podar(v, f.top - d.top + desplazable.scrollTop + ORLA, f.height);
+    }
+  };
+  // Safari cuenta para el filtro TODO lo que va en la copia, aunque quede recortado (lo que va posicionado: las tarjetas de
+  // «Videos»), y pasado un tope de área no dibuja el vidrio (v127, arriba de una lista larga). Por eso en la copia solo se ve lo
+  // que está a menos de CERCA px de la píldora; se vuelve a mirar cada vez que la ventanita se corre MOVER px
+  const CERCA = 600, MOVER = 250;
+  const podar = (v, wy, alto) => {
+    if (v.banda !== null && Math.abs(wy - v.banda) < MOVER) return;
+    v.banda = wy;
+    const a = wy - CERCA, b = wy + alto + CERCA;
+    for (const p of v.piezas) {
+      const lejos = p[2] < a || p[1] > b;
+      if (lejos === p[4]) continue;
+      p[4] = lejos;
+      p[0].style.visibility = lejos ? 'hidden' : p[3] ? 'visible' : '';   // «visible» explícito: si no, lo de adentro heredaría lo escondido
     }
   };
   const copiar = () => {
@@ -6686,8 +6709,13 @@
     for (const v of vidrios) {
       if (!v.el.offsetParent) continue;                    // escondido (vigilancia en vivo, guía): no hace falta
       const nueva = clonar();
+      nueva.style.width = desplazable.clientWidth + 'px';  // ya a su medida: así lo de adentro se mide donde va a quedar
       if (v.copia) v.copia.replaceWith(nueva); else v.fondo.appendChild(nueva);
       v.copia = nueva;
+      const c0 = nueva.getBoundingClientRect().top;       // cada pieza, con su alto dentro de la copia (una sola medida)
+      v.piezas = [...nueva.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect();
+        return [e, r.top - c0, r.bottom - c0, getComputedStyle(e).visibility === 'visible', null]; });
+      v.banda = null;
     }
     colocar();
   };
@@ -6695,7 +6723,7 @@
   const pedirColocar = () => { if (!cuadro) cuadro = requestAnimationFrame(colocar); };
   // lo que cambia DENTRO de un vidrio (su propia copia) no cuenta: si contara, se copiaría sin fin
   new MutationObserver((cambios) => {
-    if (cambios.some((c) => !(c.target.closest ? c.target : c.target.parentElement)?.closest('.vidrio-fondo'))) pedirCopia();
+    if (cambios.some((c) => !(c.target.closest ? c.target : c.target.parentElement)?.closest('.vidrio-marco'))) pedirCopia();
   }).observe(desplazable, { childList: true, subtree: true, characterData: true, attributes: true,
     attributeFilter: ['class', 'style', 'hidden', 'src', 'open', 'aria-expanded'] });
   desplazable.addEventListener('scroll', pedirColocar, { passive: true });
