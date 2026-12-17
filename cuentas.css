@@ -182,6 +182,7 @@ html.con-cuentas, html.con-cuentas body { overflow: hidden; }
 
 /* Mientras arranca con cuentas, la app de atrás no se asoma (index.html pone la clase antes de dibujar nada) */
 html.cuentas-arrancando .barra,
+html.cuentas-arrancando .ayuda-flotante,
 html.cuentas-arrancando .contenido,
 html.cuentas-arrancando .pestanas { visibility: hidden; }
 

@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '124'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '125'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -5332,6 +5332,28 @@
   let camaraMirada = '';
   let miradaDesde = 0;
 
+  // La gota de vidrio de las pestañas (2026-12-17, pedido del usuario): viaja a la pestaña elegida con un rebote suave y,
+  // en el camino, se estira como líquido (más estirada cuanto más lejos va). Solo se anima cuando cambia la pestaña.
+  let pestanaIndicador = null;
+  function moverIndicador(i) {
+    if (i === pestanaIndicador) return;
+    const ind = $('#indicador'), antes = pestanaIndicador;
+    pestanaIndicador = i;
+    const destino = `translateX(${i * 100}%)`;
+    ind.style.transform = destino;
+    const quieto = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (antes === null || !ind.classList.contains('listo') || quieto || !ind.animate) return;
+    const lejos = Math.min(3, Math.abs(i - antes)), dur = 380 + 60 * lejos;
+    ind.animate([{ transform: `translateX(${antes * 100}%)` }, { transform: destino }],
+      { duration: dur, easing: 'cubic-bezier(.3, 1.3, .5, 1)' });
+    ind.querySelector('.indicador-pastilla').animate([
+      { transform: 'scale(1, 1)' },
+      { transform: `scale(${1.14 + 0.1 * lejos}, .86)`, offset: .32 },
+      { transform: 'scale(.95, 1.05)', offset: .7 },
+      { transform: 'scale(1, 1)' },
+    ], { duration: dur, easing: 'ease-out' });
+  }
+
   function render() {
     if (seleccion && st.vista !== 'videos') seleccion = null; // salió de Videos: se deja de elegir
     const mirando = st.vista === 'camara' ? camVista().id : '';
@@ -5350,7 +5372,7 @@
       if (p.dataset.vista === pestana) p.setAttribute('aria-current', 'page');
       else p.removeAttribute('aria-current');
     });
-    $('#indicador').style.transform = `translateX(${VISTAS.indexOf(pestana) * 100}%)`;
+    moverIndicador(VISTAS.indexOf(pestana));
 
     const html =
       st.vista === 'historial' ? vistaHistorial() :
@@ -6526,4 +6548,138 @@
     });
     if (navigator.serviceWorker.startMessages) navigator.serviceWorker.startMessages();
   }
+})();
+
+/* Vidrio líquido del menú y del botón «Ayuda» (2026-12-17, pedido del usuario): la orilla dobla lo que pasa por detrás,
+   como el vidrio de iOS 26, IGUAL en el iPhone, la Mac, Android y Chrome. Safari no deja deformar lo que hay DETRÁS de un
+   elemento (backdrop-filter con filtros SVG solo existe en Chrome), pero sí lo que va DENTRO: por eso adentro de cada vidrio
+   va una COPIA de lo que queda detrás (el contenido que se desplaza), alineada con la de verdad, y a esa copia se le pone el
+   filtro (orilla casi nítida que dobla; el centro casi sin desenfoque: «tiene que ser algo que no se note»). La copia es
+   inerte (sin ids, sin foco, sin videos cargando, sin otros vidrios adentro), se rehace cuando la app cambia
+   la pantalla y se corre sola al desplazar (con «top»: una capa aparte, Safari no la mete en el filtro). */
+(() => {
+  const desplazable = document.getElementById('desplazable');
+  if (!desplazable) return;
+  if (window.matchMedia && matchMedia('(prefers-reduced-transparency: reduce)').matches) return;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.setAttribute('aria-hidden', 'true');
+  svg.style.cssText = 'position:absolute; width:0; height:0; overflow:hidden';
+  document.body.appendChild(svg);
+
+  const sdfPildora = (hw, hh, r) => (x, y) => { const qx = Math.abs(x) - (hw - r), qy = Math.abs(y) - (hh - r);
+    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r; };
+  const lienzo = (W, H, pintar) => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'), img = g.createImageData(W, H);
+    pintar(img.data); g.putImageData(img, 0, 0); return c.toDataURL();
+  };
+  // en la orilla, cada punto toma la imagen de más adentro (fuerte en el borde, nada pasado el bisel); R = x, G = y, 128 = quieto
+  const mapa = (W, H, r, bisel, fuerza, S) => lienzo(W, H, (d) => {
+    const sdf = sdfPildora(W / 2, H / 2, r);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const x = i + 0.5 - W / 2, y = j + 0.5 - H / 2, k = (j * W + i) * 4, sd = sdf(x, y);
+      let dx = 0, dy = 0;
+      if (sd < 0 && -sd < bisel) {
+        const nx = sdf(x + 0.5, y) - sdf(x - 0.5, y), ny = sdf(x, y + 0.5) - sdf(x, y - 0.5), nl = Math.hypot(nx, ny) || 1;
+        const m = fuerza * Math.pow(1 + sd / bisel, 2.2);
+        dx = -nx / nl * m; dy = -ny / nl * m;
+      }
+      d[k] = Math.round(255 * Math.min(1, Math.max(0, 0.5 + dx / S)));
+      d[k + 1] = Math.round(255 * Math.min(1, Math.max(0, 0.5 + dy / S)));
+      d[k + 2] = 128; d[k + 3] = 255;
+    }
+  });
+  const mascara = (W, H, r, bisel) => lienzo(W, H, (d) => {
+    const sdf = sdfPildora(W / 2, H / 2, r);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const t = Math.min(1, Math.max(0, (-sdf(i + 0.5 - W / 2, j + 0.5 - H / 2) - bisel * 0.55) / (bisel * 0.45))), k = (j * W + i) * 4;
+      d[k] = d[k + 1] = d[k + 2] = 255; d[k + 3] = Math.round(255 * t * t * (3 - 2 * t));
+    }
+  });
+
+  // cada vidrio: el elemento, su clase «liquido», y la medida de su orilla (bisel y fuerza en px)
+  const vidrios = [];
+  let n = 0;
+  const nuevoVidrio = (el, { bisel, fuerza, blur = 0.4, centro = 1.6 }) => {
+    if (!el) return;
+    const fondo = document.createElement('div');
+    fondo.className = 'vidrio-fondo';
+    fondo.setAttribute('aria-hidden', 'true');
+    el.insertBefore(fondo, el.firstChild);
+    const v = { el, fondo, copia: null, medida: '', bisel, fuerza, blur, centro };
+    vidrios.push(v);
+    armar(v);
+  };
+  const armar = (v) => {
+    const W = v.el.offsetWidth, H = v.el.offsetHeight;
+    if (!W || !H || v.medida === W + 'x' + H) return;
+    v.medida = W + 'x' + H;
+    const r = H / 2, bisel = Math.min(v.bisel, r - 2), S = 2 * v.fuerza + 4, id = 'vidrio-' + (++n);
+    let f = document.getElementById(v.filtro);
+    if (f) f.remove();
+    v.filtro = id;
+    // la zona del filtro, en proporción a la caja (Safari mide las coordenadas de página distinto que Chrome); los mapas la llenan solos
+    svg.insertAdjacentHTML('beforeend', `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">` +
+      `<feGaussianBlur in="SourceGraphic" stdDeviation="${v.blur}" edgeMode="duplicate" result="b"/>` +
+      `<feImage href="${mapa(W, H, r, bisel, v.fuerza, S)}" preserveAspectRatio="none" result="m"/>` +
+      `<feDisplacementMap in="b" in2="m" scale="${S}" xChannelSelector="R" yChannelSelector="G" result="d"/>` +
+      `<feGaussianBlur in="SourceGraphic" stdDeviation="${v.centro}" edgeMode="duplicate" result="e"/>` +
+      `<feImage href="${mascara(W, H, r, bisel)}" preserveAspectRatio="none" result="k"/>` +
+      `<feComposite in="e" in2="k" operator="in" result="c"/>` +
+      `<feMerge result="t"><feMergeNode in="d"/><feMergeNode in="c"/></feMerge>` +
+      `<feColorMatrix in="t" type="saturate" values="1.9"/></filter>`);
+    v.fondo.style.filter = `url(#${id})`;
+    v.el.classList.add('liquido');
+    pedirCopia(); pedirColocar();
+  };
+
+  // la copia de lo que queda detrás: todo lo que se desplaza (el logo incluido; «Ayuda» y el menú van aparte, encima)
+  const clonar = () => {
+    const nueva = document.createElement('div');
+    nueva.className = 'vidrio-copia';
+    nueva.setAttribute('inert', '');
+    for (const nodo of desplazable.children) nueva.appendChild(nodo.cloneNode(true));
+    nueva.querySelectorAll('.vidrio-fondo').forEach((e) => e.remove());
+    nueva.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+    nueva.querySelectorAll('[for], [name]').forEach((e) => { e.removeAttribute('for'); e.removeAttribute('name'); });
+    nueva.querySelectorAll('video, audio, source').forEach((e) => { e.removeAttribute('src'); e.removeAttribute('autoplay'); e.preload = 'none'; });
+    nueva.querySelectorAll('iframe').forEach((e) => e.setAttribute('src', 'about:blank'));
+    return nueva;
+  };
+  let espera = 0, cuadro = 0;
+  const colocar = () => {
+    cuadro = 0;
+    const d = desplazable.getBoundingClientRect();
+    for (const v of vidrios) {
+      if (!v.copia) continue;
+      const f = v.fondo.getBoundingClientRect();
+      v.copia.style.width = desplazable.clientWidth + 'px';
+      v.copia.style.left = (d.left - f.left) + 'px';
+      v.copia.style.top = (d.top - f.top - desplazable.scrollTop) + 'px';
+    }
+  };
+  const copiar = () => {
+    espera = 0;
+    for (const v of vidrios) {
+      if (!v.el.offsetParent) continue;                    // escondido (vigilancia en vivo, guía): no hace falta
+      const nueva = clonar();
+      if (v.copia) v.copia.replaceWith(nueva); else v.fondo.appendChild(nueva);
+      v.copia = nueva;
+    }
+    colocar();
+  };
+  const pedirCopia = () => { if (!espera) espera = setTimeout(copiar, 60); };
+  const pedirColocar = () => { if (!cuadro) cuadro = requestAnimationFrame(colocar); };
+  // lo que cambia DENTRO de un vidrio (su propia copia) no cuenta: si contara, se copiaría sin fin
+  new MutationObserver((cambios) => {
+    if (cambios.some((c) => !(c.target.closest ? c.target : c.target.parentElement)?.closest('.vidrio-fondo'))) pedirCopia();
+  }).observe(desplazable, { childList: true, subtree: true, characterData: true, attributes: true,
+    attributeFilter: ['class', 'style', 'hidden', 'src', 'open', 'aria-expanded'] });
+  desplazable.addEventListener('scroll', pedirColocar, { passive: true });
+  addEventListener('resize', () => { vidrios.forEach(armar); pedirCopia(); pedirColocar(); });
+  if ('ResizeObserver' in window) { const ro = new ResizeObserver(() => vidrios.forEach(armar)); setTimeout(() => vidrios.forEach((v) => ro.observe(v.el)), 0); }
+
+  nuevoVidrio(document.querySelector('.pestanas-dentro'), { bisel: 22, fuerza: 13 });
+  nuevoVidrio(document.querySelector('.chip--ayuda .chip-cuerpo'), { bisel: 15, fuerza: 8 });
 })();

@@ -235,6 +235,12 @@ h1, h2, h3 { text-wrap: balance; }
 /* ---------- Arriba: la marca y la conexión ---------- */
 
 .barra { padding-top: env(safe-area-inset-top, 0px); }
+/* «Ayuda» flota arriba en su propia capa (index.html), anclada al body como el menú de abajo, en el
+   mismo lugar exacto que tenía en el encabezado; el logo se va con el contenido como siempre */
+.ayuda-flotante { position: absolute; top: 0; left: 0; right: 0; z-index: 28; padding-top: env(safe-area-inset-top, 0px); pointer-events: none; }
+.ayuda-flotante-dentro { max-width: var(--columna); margin: 0 auto; height: 72px; display: flex; align-items: center; justify-content: flex-end;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.ayuda-flotante .chip { pointer-events: auto; }
 
 .barra-dentro {
   max-width: var(--columna);
@@ -973,7 +979,51 @@ button.fila, label.fila { cursor: pointer; }
   pointer-events: none;
 }
 
-/* Material translúcido: el contenido pasa por debajo, borroso */
+/* Vidrio líquido (2026-12-17, pedido del usuario): vidrio claro de día y oscuro de noche, con la orilla encendida (luz
+   arriba a la izquierda, reflejo abajo a la derecha); el contenido pasa por debajo, borroso. La pestaña elegida es una gota
+   de vidrio que se estira como líquido al cambiar (app.js, moverIndicador). Solo CSS: igual en el iPhone y en Android. */
+:root {
+  --lg-fondo: linear-gradient(150deg, rgba(255, 255, 255, .76), rgba(255, 255, 255, .5) 55%, rgba(255, 255, 255, .66));
+  --lg-brillo: inset 0 0 0 1px rgba(255, 255, 255, .7), inset 2px 3px 1.5px -1.5px #fff, inset -2px -3px 2px -1.5px rgba(255, 255, 255, .6);
+  --lg-sombra: 0 0 0 .5px rgba(0, 0, 0, .06), 0 10px 30px rgba(0, 0, 0, .16);
+  --lg-orilla: var(--lg-brillo), var(--lg-sombra);
+  --lg-gota: linear-gradient(150deg, rgba(255, 255, 255, .96), rgba(255, 255, 255, .66) 60%, rgba(255, 255, 255, .86));
+  --lg-gota-orilla: inset 0 0 0 1px rgba(255, 255, 255, .9), inset 1.5px 2px 1px -1px #fff, inset -1.5px -2px 1.5px -1px rgba(0, 0, 0, .05),
+    0 4px 12px rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --lg-fondo: linear-gradient(150deg, rgba(64, 64, 64, .66), rgba(24, 24, 24, .56) 55%, rgba(48, 48, 48, .62));
+    --lg-brillo: inset 0 0 0 1px rgba(255, 255, 255, .14), inset 2px 3px 1.5px -1.5px rgba(255, 255, 255, .5), inset -2px -3px 2px -1.5px rgba(255, 255, 255, .18);
+    --lg-sombra: 0 10px 30px rgba(0, 0, 0, .5);
+    --lg-orilla: var(--lg-brillo), var(--lg-sombra);
+    --lg-gota: linear-gradient(150deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, .10) 60%, rgba(255, 255, 255, .18));
+    --lg-gota-orilla: inset 0 0 0 1px rgba(255, 255, 255, .22), inset 1.5px 2px 1px -1px rgba(255, 255, 255, .6), inset -1.5px -2px 1.5px -1px rgba(255, 255, 255, .12),
+      0 4px 12px rgba(0, 0, 0, .35);
+  }
+}
+:root[data-theme="dark"] {
+  --lg-fondo: linear-gradient(150deg, rgba(64, 64, 64, .66), rgba(24, 24, 24, .56) 55%, rgba(48, 48, 48, .62));
+  --lg-brillo: inset 0 0 0 1px rgba(255, 255, 255, .14), inset 2px 3px 1.5px -1.5px rgba(255, 255, 255, .5), inset -2px -3px 2px -1.5px rgba(255, 255, 255, .18);
+  --lg-sombra: 0 10px 30px rgba(0, 0, 0, .5);
+  --lg-orilla: var(--lg-brillo), var(--lg-sombra);
+  --lg-gota: linear-gradient(150deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, .10) 60%, rgba(255, 255, 255, .18));
+  --lg-gota-orilla: inset 0 0 0 1px rgba(255, 255, 255, .22), inset 1.5px 2px 1px -1px rgba(255, 255, 255, .6), inset -1.5px -2px 1.5px -1px rgba(255, 255, 255, .12),
+    0 4px 12px rgba(0, 0, 0, .35);
+}
+/* con la orilla que dobla (Chrome/Android, app.js): el vidrio más transparente, para que se vea lo que dobla */
+:root { --lg-fondo-liquido: linear-gradient(150deg, rgba(255, 255, 255, .46), rgba(255, 255, 255, .22) 55%, rgba(255, 255, 255, .38)); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --lg-fondo-liquido: linear-gradient(150deg, rgba(64, 64, 64, .46), rgba(24, 24, 24, .34) 55%, rgba(48, 48, 48, .42)); } }
+:root[data-theme="dark"] { --lg-fondo-liquido: linear-gradient(150deg, rgba(64, 64, 64, .46), rgba(24, 24, 24, .34) 55%, rgba(48, 48, 48, .42)); }
+/* la copia de lo que queda detrás (app.js) va en .vidrio-fondo, con el filtro que dobla la orilla; encima, el tinte y el
+   brillo de la orilla (::after); encima de todo, la gota y las pestañas */
+.pestanas-dentro.liquido { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: var(--lg-sombra); }
+.pestanas-dentro.liquido::after { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none;
+  background: var(--lg-fondo-liquido); box-shadow: var(--lg-brillo); }
+.vidrio-fondo { position: absolute; inset: 0; z-index: 0; border-radius: inherit; overflow: hidden; pointer-events: none; background: var(--fondo); }
+.vidrio-copia { position: absolute; left: 0; top: 0; background: var(--fondo); color: var(--tinta); font-size: var(--t-16); line-height: 1.5;
+  text-align: left; }
+.vidrio-copia *, .vidrio-copia *::before, .vidrio-copia *::after { animation: none !important; transition: none !important; }
 .pestanas-dentro {
   position: relative;
   max-width: 400px;
@@ -983,10 +1033,10 @@ button.fila, label.fila { cursor: pointer; }
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   border-radius: var(--pildora);
-  background: var(--material);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  backdrop-filter: blur(20px) saturate(180%);
-  box-shadow: var(--sombra-alta);
+  background: var(--lg-fondo);
+  -webkit-backdrop-filter: blur(14px) saturate(190%);
+  backdrop-filter: blur(14px) saturate(190%);
+  box-shadow: var(--lg-orilla);
   pointer-events: auto;
 }
 
@@ -994,6 +1044,7 @@ button.fila, label.fila { cursor: pointer; }
    Copia la forma de una pestaña para quedar justo detrás del ícono. */
 .indicador {
   position: absolute;
+  z-index: 1;
   top: var(--e-1);
   bottom: var(--e-1);
   left: var(--e-1);
@@ -1005,13 +1056,14 @@ button.fila, label.fila { cursor: pointer; }
   gap: 2px;
   pointer-events: none;
 }
-.indicador.listo { transition: transform 250ms var(--ease-in-out); }
+/* (el viaje lo anima app.js con la gota que se estira; una transición de CSS taparía esa animación) */
 
 .indicador-pastilla {
-  width: 56px;
-  height: 36px;
+  position: absolute;
+  inset: 0;
   border-radius: var(--pildora);
-  background: var(--primario);
+  background: var(--lg-gota);
+  box-shadow: var(--lg-gota-orilla);
 }
 
 .indicador-rotulo {
@@ -1053,7 +1105,7 @@ button.fila, label.fila { cursor: pointer; }
 }
 
 .pestana[aria-current="page"] { color: var(--tinta); }
-.pestana[aria-current="page"] .pestana-icono { color: var(--sobre-primario); }
+.pestana[aria-current="page"] .pestana-icono { color: var(--tinta); }
 .pestana[aria-current="page"] .pestana-rotulo { font-weight: 600; }
 
 .insignia {
@@ -1349,7 +1401,10 @@ button.fila, label.fila { cursor: pointer; }
 /* ---------- Reducir transparencia: el vidrio se vuelve sólido ---------- */
 
 @media (prefers-reduced-transparency: reduce) {
-  .pestanas-dentro { background: var(--superficie); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .pestanas-dentro { background: var(--superficie); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: var(--sombra-alta); }
+  /* sin vidrio, la pestaña elegida vuelve a ser la pastilla sólida de siempre */
+  .indicador-pastilla { inset: auto; left: 50%; top: 0; width: 56px; height: 36px; margin-left: -28px; background: var(--primario); box-shadow: none; }
+  .pestana[aria-current="page"] .pestana-icono { color: var(--sobre-primario); }
   .pastilla-vidrio { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
@@ -1584,6 +1639,12 @@ button.fila, label.fila { cursor: pointer; }
    pantalla. El botón de arriba a la derecha reemplaza al indicador de cámaras (el estado ya está en Inicio). */
 .chip--ayuda { text-decoration: none; color: inherit; }
 .chip--ayuda .chip-cuerpo { padding-left: var(--e-2); }
+/* «Ayuda» de vidrio: adentro la copia con el filtro (app.js), encima el tinte y el brillo de la orilla, y encima de
+   todo el círculo verde y el texto (isolation + z-index −1: el texto suelto no se puede subir de capa) */
+.chip-cuerpo.liquido { position: relative; isolation: isolate; background: transparent; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
+.chip-cuerpo.liquido > .vidrio-fondo { z-index: -1; }
+.chip-cuerpo.liquido::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: var(--lg-fondo-liquido); box-shadow: var(--lg-brillo); }
 .chip-ayuda {
   width: 28px;
   height: 28px;

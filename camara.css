@@ -589,6 +589,7 @@ a.fila { color: inherit; text-decoration: none; }
 html.modo-vigilancia,
 html.modo-vigilancia body { background: #050505; }
 html.modo-vigilancia .barra,
+html.modo-vigilancia .ayuda-flotante,
 html.modo-vigilancia .pestanas { display: none; }
 html.modo-vigilancia .contenido { padding-block: 0 calc(env(safe-area-inset-bottom, 0px) + var(--e-8)); }
 .vigilancia {
