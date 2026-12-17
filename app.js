@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '126'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '127'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -6673,9 +6673,12 @@
     for (const v of vidrios) {
       if (!v.copia) continue;
       const f = v.fondo.getBoundingClientRect();
+      // el fondo del vidrio es una ventanita que se DESPLAZA por dentro hasta lo que queda detrás (la copia va quieta, en su
+      // lugar normal). Si en vez de eso se corre la copia, Safari mide la copia ENTERA para el filtro y, pasados 16 384 px
+      // de alto (en el iPhone, a 3×, desde ~5 400 px de contenido: «Videos» con muchos videos), no la dibuja: v126 transparente.
       v.copia.style.width = desplazable.clientWidth + 'px';
-      v.copia.style.left = (d.left - f.left) + 'px';
-      v.copia.style.top = (d.top - f.top - desplazable.scrollTop) + 'px';
+      v.fondo.scrollLeft = f.left - d.left;
+      v.fondo.scrollTop = f.top - d.top + desplazable.scrollTop;
     }
   };
   const copiar = () => {

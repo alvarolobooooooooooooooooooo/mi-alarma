@@ -1021,7 +1021,7 @@ button.fila, label.fila { cursor: pointer; }
 .pestanas-dentro.liquido::after { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none;
   background: var(--lg-fondo-liquido); box-shadow: var(--lg-brillo); }
 .vidrio-fondo { position: absolute; inset: 0; z-index: 0; border-radius: inherit; overflow: hidden; pointer-events: none; background: var(--fondo); }
-.vidrio-copia { position: absolute; left: 0; top: 0; background: var(--fondo); color: var(--tinta); font-size: var(--t-16); line-height: 1.5;
+.vidrio-copia { position: static; background: var(--fondo); color: var(--tinta); font-size: var(--t-16); line-height: 1.5;   /* quieta: el fondo se desplaza (app.js) */
   text-align: left; }
 .vidrio-copia *, .vidrio-copia *::before, .vidrio-copia *::after { animation: none !important; transition: none !important;
   /* nada en la copia puede ir en una capa aparte (Safari deja el vidrio vacío): sin desenfoques propios, filtros ni 3D */
