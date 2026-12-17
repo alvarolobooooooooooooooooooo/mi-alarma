@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '128'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '129'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -6641,6 +6641,7 @@
   };
 
   // la copia de lo que queda detrás: todo lo que se desplaza (el logo incluido; «Ayuda» y el menú van aparte, encima)
+  const cuadros = new WeakMap();
   const clonar = () => {
     const nueva = document.createElement('div');
     nueva.className = 'vidrio-copia';
@@ -6662,9 +6663,12 @@
       img.style.width = o.offsetWidth + 'px'; img.style.height = o.offsetHeight + 'px';
       if (img.style.display === 'inline') img.style.display = 'block';
       try {
-        if (o.tagName === 'VIDEO' && o.videoWidth) {
+        const guardado = cuadros.get(o);
+        if (o.tagName === 'VIDEO' && o.videoWidth && guardado && guardado[0] === o.currentTime) img.src = guardado[1];
+        else if (o.tagName === 'VIDEO' && o.videoWidth) {
           const k = document.createElement('canvas'); k.width = Math.min(480, o.videoWidth); k.height = Math.max(1, Math.round(k.width * o.videoHeight / o.videoWidth));
           k.getContext('2d').drawImage(o, 0, 0, k.width, k.height); img.src = k.toDataURL('image/jpeg', 0.7);
+          cuadros.set(o, [o.currentTime, img.src]);         // si el video no avanzó, la próxima copia usa esta misma imagen
         } else if (o.tagName === 'VIDEO' && o.poster) img.src = o.poster;
         else if (o.tagName === 'CANVAS' && o.width && o.height) img.src = o.toDataURL('image/jpeg', 0.7);
       } catch (e) { /* sin cuadro (contenido de otro sitio): queda el hueco del mismo tamaño */ }
@@ -6673,48 +6677,74 @@
     return nueva;
   };
   let espera = 0, cuadro = 0;
+  let movio = 0, antes = -1;
   const colocar = () => {
     cuadro = 0;
-    const d = desplazable.getBoundingClientRect();
-    for (const v of vidrios) {
-      if (!v.copia) continue;
-      const f = v.marco.getBoundingClientRect();          // la píldora que se ve
+    // primero se lee todo, después se escribe (si se mezclan, el navegador recalcula la página a cada paso)
+    const d = desplazable.getBoundingClientRect(), y = desplazable.scrollTop, ancho = desplazable.clientWidth;
+    if (y !== antes) { antes = y; movio = performance.now(); }
+    const cajas = vidrios.map((v) => (v.copia ? v.marco.getBoundingClientRect() : null));
+    vidrios.forEach((v, i) => {
+      const f = cajas[i];
+      if (!f) return;
       // el fondo del vidrio es una ventanita que se DESPLAZA por dentro hasta lo que queda detrás (la copia va quieta, en su
       // lugar normal). Si en vez de eso se corre la copia, Safari mide la copia ENTERA para el filtro y, pasados 16 384 px
       // de alto (en el iPhone, a 3×, desde ~5 400 px de contenido: «Videos» con muchos videos), no la dibuja: v126 transparente.
       // Con la copia ORLA px corrida (su margen) y el fondo ORLA px más grande, las cuentas quedan igual
-      v.copia.style.width = desplazable.clientWidth + 'px';
+      if (v.ancho !== ancho) { v.ancho = ancho; v.copia.style.width = ancho + 'px'; }
       v.fondo.scrollLeft = f.left - d.left;
-      v.fondo.scrollTop = f.top - d.top + desplazable.scrollTop;
-      podar(v, f.top - d.top + desplazable.scrollTop + ORLA, f.height);
-    }
+      v.fondo.scrollTop = f.top - d.top + y;
+      podar(v, f.top - d.top + y + ORLA, f.height);
+    });
   };
-  // Safari cuenta para el filtro TODO lo que va en la copia, aunque quede recortado (lo que va posicionado: las tarjetas de
-  // «Videos»), y pasado un tope de área no dibuja el vidrio (v127, arriba de una lista larga). Por eso en la copia solo se ve lo
-  // que está a menos de CERCA px de la píldora; se vuelve a mirar cada vez que la ventanita se corre MOVER px
-  const CERCA = 600, MOVER = 250;
+  // Safari pasa por el filtro TODO lo que va visible en la copia, aunque quede recortado (lo que va posicionado: las tarjetas de
+  // «Videos», los interruptores de «Ajustes»). Con mucho, no dibuja el vidrio (v127, arriba de una lista larga) o lo dibuja lento
+  // (v128 con 600 px: cada cuadro tardaba ~100 ms en Ajustes, «se ve demasiado lagueado»). Por eso en la copia solo se ve lo que
+  // está a menos de CERCA px de la píldora, y se vuelve a mirar cada vez que la ventanita se corre MOVER px. Cada pieza lleva el
+  // alto de todo lo que tiene adentro: se esconde solo si todo eso queda lejos (así nada de adentro tiene que volver a verse)
+  const CERCA = 60, MOVER = 20;
   const podar = (v, wy, alto) => {
     if (v.banda !== null && Math.abs(wy - v.banda) < MOVER) return;
     v.banda = wy;
-    const a = wy - CERCA, b = wy + alto + CERCA;
-    for (const p of v.piezas) {
-      const lejos = p[2] < a || p[1] > b;
-      if (lejos === p[4]) continue;
-      p[4] = lejos;
-      p[0].style.visibility = lejos ? 'hidden' : p[3] ? 'visible' : '';   // «visible» explícito: si no, lo de adentro heredaría lo escondido
+    const a = wy - CERCA, b = wy + alto + CERCA, ps = v.piezas;
+    for (const p of ps) {                                // en orden: el de afuera antes que lo de adentro
+      p[5] = p[2] < a || p[1] > b;
+      const quiero = p[5] && !(p[3] >= 0 && ps[p[3]][5]) ? 'hidden' : p[6];   // si el de afuera ya está escondido, basta con eso
+      if (p[4] !== quiero) { p[4] = quiero; p[0].style.visibility = quiero; }
     }
+  };
+  // [elemento, arriba, abajo (de todo lo que tiene adentro), índice del de afuera, visibilidad puesta, lejos, la suya]
+  const medirPiezas = (copia) => {
+    const els = copia.querySelectorAll('*'), c0 = copia.getBoundingClientRect().top, indice = new Map(), ps = [];
+    for (let i = 0; i < els.length; i++) {
+      const e = els[i], r = e.getBoundingClientRect(), vacia = !r.width && !r.height;   // escondida (otra pestaña): no cuenta
+      indice.set(e, i);
+      const propia = e.style.visibility;
+      ps.push([e, vacia ? Infinity : r.top - c0, vacia ? -Infinity : r.bottom - c0, indice.has(e.parentElement) ? indice.get(e.parentElement) : -1, propia, false, propia]);
+    }
+    for (let i = ps.length - 1; i >= 0; i--) {         // de adentro hacia afuera: cada uno agranda al de afuera
+      const p = ps[i];
+      if (p[3] < 0) continue;
+      const q = ps[p[3]];
+      if (p[1] < q[1]) q[1] = p[1];
+      if (p[2] > q[2]) q[2] = p[2];
+    }
+    return ps;
   };
   const copiar = () => {
     espera = 0;
+    // mientras se desliza no se rehace (sería un tirón): espera a que se quede quieta un momento
+    if (vidrios.some((v) => v.copia) && performance.now() - movio < 180) { espera = setTimeout(copiar, 120); return; }
+    let primera = null;
     for (const v of vidrios) {
       if (!v.el.offsetParent) continue;                    // escondido (vigilancia en vivo, guía): no hace falta
-      const nueva = clonar();
+      const nueva = primera ? primera.cloneNode(true) : clonar();   // la segunda, copia de la primera (ya lista)
+      primera = primera || nueva;
       nueva.style.width = desplazable.clientWidth + 'px';  // ya a su medida: así lo de adentro se mide donde va a quedar
+      v.ancho = desplazable.clientWidth;
       if (v.copia) v.copia.replaceWith(nueva); else v.fondo.appendChild(nueva);
       v.copia = nueva;
-      const c0 = nueva.getBoundingClientRect().top;       // cada pieza, con su alto dentro de la copia (una sola medida)
-      v.piezas = [...nueva.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect();
-        return [e, r.top - c0, r.bottom - c0, getComputedStyle(e).visibility === 'visible', null]; });
+      v.piezas = medirPiezas(nueva);
       v.banda = null;
     }
     colocar();
