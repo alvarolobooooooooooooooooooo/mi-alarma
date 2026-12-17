@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '125'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '126'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -6643,8 +6643,27 @@
     nueva.querySelectorAll('.vidrio-fondo').forEach((e) => e.remove());
     nueva.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
     nueva.querySelectorAll('[for], [name]').forEach((e) => { e.removeAttribute('for'); e.removeAttribute('name'); });
-    nueva.querySelectorAll('video, audio, source').forEach((e) => { e.removeAttribute('src'); e.removeAttribute('autoplay'); e.preload = 'none'; });
-    nueva.querySelectorAll('iframe').forEach((e) => e.setAttribute('src', 'about:blank'));
+    // videos, lienzos y marcos: Safari los pone en una capa aparte de la tarjeta gráfica, y con una sola adentro el vidrio
+    // entero sale vacío (transparente, v125 en el iPhone). En la copia van como imagen de su cuadro actual, del mismo tamaño.
+    const originales = desplazable.querySelectorAll('video, canvas, iframe'), copias = nueva.querySelectorAll('video, canvas, iframe');
+    originales.forEach((o, i) => {
+      const c = copias[i];
+      if (!c) return;
+      const cs = getComputedStyle(o), img = document.createElement('img');
+      img.alt = ''; img.className = c.className;
+      for (const p of ['position', 'top', 'left', 'right', 'bottom', 'margin', 'display', 'opacity', 'z-index', 'object-fit', 'object-position', 'border-radius'])
+        img.style.setProperty(p, cs.getPropertyValue(p));
+      img.style.width = o.offsetWidth + 'px'; img.style.height = o.offsetHeight + 'px';
+      if (img.style.display === 'inline') img.style.display = 'block';
+      try {
+        if (o.tagName === 'VIDEO' && o.videoWidth) {
+          const k = document.createElement('canvas'); k.width = Math.min(480, o.videoWidth); k.height = Math.max(1, Math.round(k.width * o.videoHeight / o.videoWidth));
+          k.getContext('2d').drawImage(o, 0, 0, k.width, k.height); img.src = k.toDataURL('image/jpeg', 0.7);
+        } else if (o.tagName === 'VIDEO' && o.poster) img.src = o.poster;
+        else if (o.tagName === 'CANVAS' && o.width && o.height) img.src = o.toDataURL('image/jpeg', 0.7);
+      } catch (e) { /* sin cuadro (contenido de otro sitio): queda el hueco del mismo tamaño */ }
+      c.replaceWith(img);
+    });
     return nueva;
   };
   let espera = 0, cuadro = 0;

@@ -1023,7 +1023,14 @@ button.fila, label.fila { cursor: pointer; }
 .vidrio-fondo { position: absolute; inset: 0; z-index: 0; border-radius: inherit; overflow: hidden; pointer-events: none; background: var(--fondo); }
 .vidrio-copia { position: absolute; left: 0; top: 0; background: var(--fondo); color: var(--tinta); font-size: var(--t-16); line-height: 1.5;
   text-align: left; }
-.vidrio-copia *, .vidrio-copia *::before, .vidrio-copia *::after { animation: none !important; transition: none !important; }
+.vidrio-copia *, .vidrio-copia *::before, .vidrio-copia *::after { animation: none !important; transition: none !important;
+  /* nada en la copia puede ir en una capa aparte (Safari deja el vidrio vacío): sin desenfoques propios, filtros ni 3D */
+  will-change: auto !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; filter: none !important;
+  mix-blend-mode: normal !important; transform-style: flat !important; perspective: none !important; }
+/* el respaldo: un vidrio casi sin desenfoque DEBAJO de la copia; si algún teléfono no dibuja la copia, se ve este y nunca
+   queda transparente */
+.pestanas-dentro.liquido::before { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none;
+  -webkit-backdrop-filter: blur(1.6px) saturate(190%); backdrop-filter: blur(1.6px) saturate(190%); }
 .pestanas-dentro {
   position: relative;
   max-width: 400px;
@@ -1643,6 +1650,8 @@ button.fila, label.fila { cursor: pointer; }
    todo el círculo verde y el texto (isolation + z-index −1: el texto suelto no se puede subir de capa) */
 .chip-cuerpo.liquido { position: relative; isolation: isolate; background: transparent; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
 .chip-cuerpo.liquido > .vidrio-fondo { z-index: -1; }
+.chip-cuerpo.liquido::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  -webkit-backdrop-filter: blur(1.6px) saturate(190%); backdrop-filter: blur(1.6px) saturate(190%); }
 .chip-cuerpo.liquido::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
   background: var(--lg-fondo-liquido); box-shadow: var(--lg-brillo); }
 .chip-ayuda {
