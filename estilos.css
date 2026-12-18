@@ -1026,6 +1026,15 @@ button.fila, label.fila { cursor: pointer; }
 .vidrio-fondo { position: absolute; inset: -40px; overflow: hidden; pointer-events: none; background: var(--fondo); }
 .vidrio-copia { position: static; box-sizing: content-box; padding: 40px; background: var(--fondo); color: var(--tinta); font-size: var(--t-16); line-height: 1.5;   /* quieta: el fondo se desplaza (app.js) */
   text-align: left; }
+/* en la copia, la tarjeta de video sin piezas posicionadas ni sombras: Safari pasa cada pieza posicionada por el filtro en cada
+   cuadro, y en «Videos» (miniatura, botón de play y recuadro por tarjeta) se deslizaba lento. Todo en la misma celda de una
+   cuadrícula, en el mismo lugar que tiene en la página */
+.vidrio-copia .video-ventana { position: static !important; display: grid; grid-template: 100% / 100%; box-shadow: none !important; transform: none !important; }
+.vidrio-copia .video-ventana > * { position: static !important; grid-area: 1 / 1; min-width: 0; min-height: 0; box-shadow: none !important; }
+.vidrio-copia .video-play { align-self: end; justify-self: start; margin: 0 0 8px 8px; }
+.vidrio-copia .video-ventana--sin-portada .video-play { align-self: center; justify-self: center; margin: 0; }
+.vidrio-copia .video-check { align-self: start; justify-self: end; margin: 8px 8px 0 0; }
+.vidrio-copia .video-barra { align-self: end; justify-self: stretch; margin: 0 12px 10px; }
 .vidrio-copia *, .vidrio-copia *::before, .vidrio-copia *::after { animation: none !important; transition: none !important;
   /* nada en la copia puede ir en una capa aparte (Safari deja el vidrio vacío): sin desenfoques propios, filtros ni 3D */
   will-change: auto !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; filter: none !important;

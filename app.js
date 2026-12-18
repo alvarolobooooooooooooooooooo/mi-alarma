@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '133'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '134'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -6716,7 +6716,17 @@
       p[5] = p[2] < a || p[1] > b;
       const quiero = p[5] && !(p[3] >= 0 && ps[p[3]][5]) ? 'hidden' : p[6];   // si el de afuera ya está escondido, basta con eso
       if (p[4] !== quiero) { p[4] = quiero; p[0].style.visibility = quiero; }
+      if (p[7] && p[10] !== p[5]) quitarCapa(p, p[5]);
     }
+  };
+  // Safari pasa por el filtro cada pieza POSICIONADA de la copia aunque esté escondida (en «Videos», tres por tarjeta: cada
+  // cuadro tardaba el triple). Lo posicionado que queda lejos deja de estarlo sin moverse nada: lo «absolute» no ocupa lugar
+  // (se quita), lo «relative» va normal. Cuando vuelve a estar cerca, se le devuelve lo suyo
+  const quitarCapa = (p, quitar) => {
+    p[10] = quitar;
+    const e = p[0];
+    if (p[7] === 'absolute' || p[7] === 'fixed') e.style.display = quitar ? 'none' : p[9];
+    else e.style.position = quitar ? 'static' : p[8];
   };
   // [elemento, arriba, abajo (de todo lo que tiene adentro), índice del de afuera, visibilidad puesta, lejos, la suya]
   // (al volver a medir la misma copia, «la suya» sale de la medida anterior: si no, lo que estaba escondido por lejos se
@@ -6727,7 +6737,10 @@
       const e = els[i], r = e.getBoundingClientRect(), vacia = !r.width && !r.height;   // escondida (otra pestaña): no cuenta
       indice.set(e, i);
       const previa = antes && antes.de && antes.de.get(e), propia = previa ? previa[6] : e.style.visibility;
-      ps.push([e, vacia ? Infinity : r.top - c0, vacia ? -Infinity : r.bottom - c0, indice.has(e.parentElement) ? indice.get(e.parentElement) : -1, e.style.visibility, false, propia]);
+      // cómo se posiciona (lo suyo, no lo que se le puso por estar lejos) y su posición y display propios
+      const pos = previa ? previa[7] : (vacia ? '' : getComputedStyle(e).position);
+      ps.push([e, vacia ? Infinity : r.top - c0, vacia ? -Infinity : r.bottom - c0, indice.has(e.parentElement) ? indice.get(e.parentElement) : -1, e.style.visibility, false, propia,
+        pos === 'static' ? '' : pos, previa ? previa[8] : e.style.position, previa ? previa[9] : e.style.display, previa ? previa[10] : false]);
       de.set(e, ps[i]);
     }
     ps.de = de;
@@ -6803,7 +6816,11 @@
           const n = m.attributeName;
           if (e.hasAttribute(n)) k.setAttribute(n, e.getAttribute(n)); else k.removeAttribute(n);
           const pz = n === 'style' && v.piezas.de && v.piezas.de.get(k);   // lo escondido por estar lejos, sigue escondido
-          if (pz) { pz[6] = k.style.visibility; if (pz[4] === 'hidden') k.style.visibility = 'hidden'; else pz[4] = pz[6]; }
+          if (pz) {
+            pz[6] = k.style.visibility; pz[8] = k.style.position; pz[9] = k.style.display;
+            if (pz[4] === 'hidden') k.style.visibility = 'hidden'; else pz[4] = pz[6];
+            if (pz[10]) quitarCapa(pz, true);
+          }
         }
         medir = true;
       }
@@ -6816,7 +6833,6 @@
   addEventListener('resize', () => { vidrios.forEach(armar); pedirCopia(); pedirColocar(); });
   if ('ResizeObserver' in window) { const ro = new ResizeObserver(() => vidrios.forEach(armar)); setTimeout(() => vidrios.forEach((v) => ro.observe(v.el)), 0); }
 
-  // un poco más de desenfoque en el centro (usuario, 2026-12-17: «no es muy visible el contenido del menú»); antes 1.6
-  nuevoVidrio(document.querySelector('.pestanas-dentro'), { bisel: 22, fuerza: 13, centro: 4 });
-  nuevoVidrio(document.querySelector('.chip--ayuda .chip-cuerpo'), { bisel: 15, fuerza: 8, centro: 3 });
+  nuevoVidrio(document.querySelector('.pestanas-dentro'), { bisel: 22, fuerza: 13 });
+  nuevoVidrio(document.querySelector('.chip--ayuda .chip-cuerpo'), { bisel: 15, fuerza: 8 });
 })();
