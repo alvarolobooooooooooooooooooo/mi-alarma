@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '135'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '136'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -6721,12 +6721,12 @@
   };
   // Safari pasa por el filtro cada pieza POSICIONADA de la copia aunque esté escondida (en «Videos», tres por tarjeta: cada
   // cuadro tardaba el triple). Lo posicionado que queda lejos deja de estarlo sin moverse nada: lo «absolute» no ocupa lugar
-  // (se quita), lo «relative» va normal. Cuando vuelve a estar cerca, se le devuelve lo suyo
+  // (se quita). Lo «relative» no se toca: un ::before/::after suyo (la luz del borde) se estiraría sobre toda la copia y Safari
+  // dejaría el vidrio vacío. Cuando vuelve a estar cerca, se le devuelve lo suyo
   const quitarCapa = (p, quitar) => {
     p[10] = quitar;
     const e = p[0];
-    if (p[7] === 'absolute' || p[7] === 'fixed') e.style.display = quitar ? 'none' : p[9];
-    else e.style.position = quitar ? 'static' : p[8];
+    e.style.display = quitar ? 'none' : p[9];
   };
   // [elemento, arriba, abajo (de todo lo que tiene adentro), índice del de afuera, visibilidad puesta, lejos, la suya]
   // (al volver a medir la misma copia, «la suya» sale de la medida anterior: si no, lo que estaba escondido por lejos se
@@ -6740,7 +6740,7 @@
       // cómo se posiciona (lo suyo, no lo que se le puso por estar lejos) y su posición y display propios
       const pos = previa ? previa[7] : (vacia ? '' : getComputedStyle(e).position);
       ps.push([e, vacia ? Infinity : r.top - c0, vacia ? -Infinity : r.bottom - c0, indice.has(e.parentElement) ? indice.get(e.parentElement) : -1, e.style.visibility, false, propia,
-        pos === 'static' ? '' : pos, previa ? previa[8] : e.style.position, previa ? previa[9] : e.style.display, previa ? previa[10] : false]);
+        pos === 'absolute' || pos === 'fixed' ? pos : '', previa ? previa[8] : e.style.position, previa ? previa[9] : e.style.display, previa ? previa[10] : false]);
       de.set(e, ps[i]);
     }
     ps.de = de;

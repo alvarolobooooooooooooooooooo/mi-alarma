@@ -1119,11 +1119,11 @@ button.fila, label.fila { cursor: pointer; }
 /* sobre el vidrio oscuro, las letras y los íconos del menú llevan una sombra fina pegada: se leen aunque pase algo claro por
    detrás (usuario, en «Videos» con las miniaturas: «casi no puedo ver el contenido»; sin más desenfoque, que no le gustó) */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .liquido .pestana-rotulo, :root:not([data-theme="light"]) .chip-cuerpo.liquido { text-shadow: 0 0 1px rgba(0, 0, 0, .7), 0 1px 3px rgba(0, 0, 0, .6), 0 0 8px rgba(0, 0, 0, .35); }
-  :root:not([data-theme="light"]) .liquido .pestana-icono .ic { filter: drop-shadow(0 0 1px rgba(0, 0, 0, .7)) drop-shadow(0 1px 3px rgba(0, 0, 0, .55)); }
+  :root:not([data-theme="light"]) .liquido .pestana-rotulo, :root:not([data-theme="light"]) .chip-cuerpo.liquido { text-shadow: 0 0 2px rgba(0, 0, 0, .9), 0 1px 5px rgba(0, 0, 0, .85), 0 0 14px rgba(0, 0, 0, .8), 0 0 28px rgba(0, 0, 0, .6); }
+  :root:not([data-theme="light"]) .liquido .pestana-icono .ic { filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9)) drop-shadow(0 1px 5px rgba(0, 0, 0, .8)) drop-shadow(0 0 16px rgba(0, 0, 0, .7)); }
 }
-:root[data-theme="dark"] .liquido .pestana-rotulo, :root[data-theme="dark"] .chip-cuerpo.liquido { text-shadow: 0 0 1px rgba(0, 0, 0, .7), 0 1px 3px rgba(0, 0, 0, .6), 0 0 8px rgba(0, 0, 0, .35); }
-:root[data-theme="dark"] .liquido .pestana-icono .ic { filter: drop-shadow(0 0 1px rgba(0, 0, 0, .7)) drop-shadow(0 1px 3px rgba(0, 0, 0, .55)); }
+:root[data-theme="dark"] .liquido .pestana-rotulo, :root[data-theme="dark"] .chip-cuerpo.liquido { text-shadow: 0 0 2px rgba(0, 0, 0, .9), 0 1px 5px rgba(0, 0, 0, .85), 0 0 14px rgba(0, 0, 0, .8), 0 0 28px rgba(0, 0, 0, .6); }
+:root[data-theme="dark"] .liquido .pestana-icono .ic { filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9)) drop-shadow(0 1px 5px rgba(0, 0, 0, .8)) drop-shadow(0 0 16px rgba(0, 0, 0, .7)); }
 /* Excepción del curso (y de iOS): el rótulo bajo el ícono va en 11 */
 .pestana-rotulo {
   font-size: .6875rem;
