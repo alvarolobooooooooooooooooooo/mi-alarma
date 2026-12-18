@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '137'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '138'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -5010,7 +5010,7 @@
         </div>
       </section>
 
-      <p class="pie">BloK · versión ${VERSION}</p>`;
+      <p class="pie">BloK · versión ${VERSION}${window.__vidrio ? ' · vidrio ' + window.__vidrio : ''}</p>`;
   }
 
   /* ---------- Hojas (lo que se llena sube desde abajo) ---------- */
@@ -6560,7 +6560,29 @@
 (() => {
   const desplazable = document.getElementById('desplazable');
   if (!desplazable) return;
-  if (window.matchMedia && matchMedia('(prefers-reduced-transparency: reduce)').matches) return;
+  if (window.matchMedia && matchMedia('(prefers-reduced-transparency: reduce)').matches) { window.__vidrio = 'esmerilado'; return; }
+  // Solo si ESTE teléfono lo mueve fluido (usuario: «que se analice el celular del cliente… iPhone 12, Android»): mientras se
+  // desliza se mide cada cuánto se pone al día el vidrio; si va a menos de ~40 cuadros por segundo, el menú y «Ayuda» pasan
+  // solos al vidrio esmerilado (lo mueve la tarjeta gráfica: siempre fluido). Se recuerda 3 días y después se vuelve a medir
+  // (en modo de ahorro de batería el iPhone va a 30: que no se quede sin vidrio para siempre por eso)
+  const CLAVE_LENTO = 'mi-alarma:vidrio-lento', DIAS_LENTO = 3, MAX_MS = 24;
+  try { const hasta = Number(localStorage.getItem(CLAVE_LENTO)); if (hasta && Date.now() < hasta) { window.__vidrio = 'esmerilado (este teléfono iba lento)'; return; } } catch (e) { /* sin guardar */ }
+  window.__vidrio = 'líquido';
+  let apagado = false, ultimoCuadro = 0, muestras = [];
+  const apagar = () => {
+    apagado = true;
+    window.__vidrio = 'esmerilado (este teléfono iba lento)';
+    for (const v of vidrios) { v.el.classList.remove('liquido'); v.marco.remove(); v.copia = null; }
+    try { localStorage.setItem(CLAVE_LENTO, String(Date.now() + DIAS_LENTO * 864e5)); } catch (e) { /* sin guardar */ }
+  };
+  const medirFluidez = (t) => {                          // en cada cuadro en que el contenido se movió
+    if (t - ultimoCuadro < 250) muestras.push(t - ultimoCuadro);   // (una pausa no cuenta)
+    ultimoCuadro = t;
+    if (muestras.length < 60) return;
+    const orden = muestras.slice().sort((a, b) => a - b), mediana = orden[orden.length >> 1];
+    muestras = [];
+    if (mediana > MAX_MS) apagar();
+  };
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.setAttribute('aria-hidden', 'true');
@@ -6618,6 +6640,7 @@
     armar(v);
   };
   const armar = (v) => {
+    if (apagado) return;
     const W = v.el.offsetWidth, H = v.el.offsetHeight;
     if (!W || !H || v.medida === W + 'x' + H) return;
     v.medida = W + 'x' + H;
@@ -6685,9 +6708,10 @@
   let movio = 0, antes = -1;
   const colocar = () => {
     cuadro = 0;
+    if (apagado) return;
     // primero se lee todo, después se escribe (si se mezclan, el navegador recalcula la página a cada paso)
     const d = desplazable.getBoundingClientRect(), y = desplazable.scrollTop, ancho = desplazable.clientWidth;
-    if (y !== antes) { antes = y; movio = performance.now(); }
+    if (y !== antes) { antes = y; movio = performance.now(); medirFluidez(movio); if (apagado) return; }
     const cajas = vidrios.map((v) => (v.copia ? v.marco.getBoundingClientRect() : null));
     vidrios.forEach((v, i) => {
       const f = cajas[i];
@@ -6756,6 +6780,7 @@
   let ultimaCopia = 0;
   const copiar = () => {
     clearTimeout(espera); espera = 0;
+    if (apagado) return;
     ultimaCopia = performance.now();
     let primera = null;
     for (const v of vidrios) {
@@ -6800,6 +6825,7 @@
   // estilo o texto (la barrita de «llegando… 40 %», un botón elegido) se pasa a la copia sin rehacerla (en «Videos» se rehacía
   // la copia entera a cada rato: «sigue lagueado»); lo que cambia de contenido (otra pestaña) rehace la copia en el acto
   new MutationObserver((cambios) => {
+    if (apagado) return;
     let rehacer = false, medir = false;
     for (const m of cambios) {
       const e = m.target.nodeType === 1 ? m.target : m.target.parentElement;
