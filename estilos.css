@@ -1594,7 +1594,8 @@ button.fila, label.fila { cursor: pointer; }
 /* Inicio: la cámara en línea, verde; la que no, rojo (pedido del usuario, 2026-12-07); con algo pasando, naranja (2026-12-08).
    El fondo es un degradado de malla hecho como el tutorial de Figma que pasó el usuario (2026-12-17: «ese es un gradient de
    calidad… la forma correcta»): figuras de color sólido encimadas que bajan del borde de arriba, de la luz casi blanca al
-   color de la marca y a uno oscuro que se funde con la tarjeta, cada una con su desenfoque; encima, el ruido fino del plugin
+   color de la marca y a uno profundo y saturado que se funde con el NEGRO (en tema oscuro: con el gris de la tarjeta el verde
+   se ensuciaba, «el problema radica en el oscuro» → eligió negro), cada una con su desenfoque; encima, el ruido fino del plugin
    Noise & Texture en Overlay (un mosaico aparte, a la medida de los píxeles del teléfono: comprimido junto al degradado se
    borraba y volvían los escalones). Las imágenes las hace landing/herramientas/mesh/exportar.py (en la carpeta de la PC), una por estado y tema */
 .tarjeta--en-linea, .tarjeta--fuera, .tarjeta--atencion {
