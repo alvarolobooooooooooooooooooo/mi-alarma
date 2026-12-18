@@ -994,8 +994,8 @@ button.fila, label.fila { cursor: pointer; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --lg-fondo: linear-gradient(150deg, rgba(64, 64, 64, .66), rgba(24, 24, 24, .56) 55%, rgba(48, 48, 48, .62));
-    --lg-brillo: inset 0 0 0 1px rgba(255, 255, 255, .06), inset 2px 3px 1.5px -1.5px rgba(255, 255, 255, .2), inset -2px -3px 2px -1.5px rgba(255, 255, 255, .07);   /* orilla blanca sutil (usuario: antes «contrasta mucho», sin nada le faltaba el detalle) */
-    --lg-sombra: 0 10px 30px rgba(0, 0, 0, .5);
+    --lg-brillo: inset 0 0 0 1px rgba(255, 255, 255, .1), inset 2px 3px 1.5px -1.5px rgba(255, 255, 255, .2), inset -2px -3px 2px -1.5px rgba(255, 255, 255, .07);   /* orilla blanca sutil (usuario: antes «contrasta mucho», sin nada le faltaba el detalle) */
+    --lg-sombra: 0 0 0 1px rgba(0, 0, 0, .6), 0 10px 30px rgba(0, 0, 0, .5);   /* borde fino oscuro por fuera: se ve sobre lo claro (miniaturas de Videos) */
     --lg-orilla: var(--lg-brillo), var(--lg-sombra);
     --lg-gota: linear-gradient(150deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, .10) 60%, rgba(255, 255, 255, .18));
     --lg-gota-orilla: inset 0 0 0 1px rgba(255, 255, 255, .08), inset 1.5px 2px 1px -1px rgba(255, 255, 255, .22), inset -1.5px -2px 1.5px -1px rgba(255, 255, 255, .05),
@@ -1004,8 +1004,8 @@ button.fila, label.fila { cursor: pointer; }
 }
 :root[data-theme="dark"] {
   --lg-fondo: linear-gradient(150deg, rgba(64, 64, 64, .66), rgba(24, 24, 24, .56) 55%, rgba(48, 48, 48, .62));
-  --lg-brillo: inset 0 0 0 1px rgba(255, 255, 255, .06), inset 2px 3px 1.5px -1.5px rgba(255, 255, 255, .2), inset -2px -3px 2px -1.5px rgba(255, 255, 255, .07);   /* orilla blanca sutil (usuario: antes «contrasta mucho», sin nada le faltaba el detalle) */
-  --lg-sombra: 0 10px 30px rgba(0, 0, 0, .5);
+  --lg-brillo: inset 0 0 0 1px rgba(255, 255, 255, .1), inset 2px 3px 1.5px -1.5px rgba(255, 255, 255, .2), inset -2px -3px 2px -1.5px rgba(255, 255, 255, .07);   /* orilla blanca sutil (usuario: antes «contrasta mucho», sin nada le faltaba el detalle) */
+  --lg-sombra: 0 0 0 1px rgba(0, 0, 0, .6), 0 10px 30px rgba(0, 0, 0, .5);   /* borde fino oscuro por fuera: se ve sobre lo claro (miniaturas de Videos) */
   --lg-orilla: var(--lg-brillo), var(--lg-sombra);
   --lg-gota: linear-gradient(150deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, .10) 60%, rgba(255, 255, 255, .18));
   --lg-gota-orilla: inset 0 0 0 1px rgba(255, 255, 255, .08), inset 1.5px 2px 1px -1px rgba(255, 255, 255, .22), inset -1.5px -2px 1.5px -1px rgba(255, 255, 255, .05),
@@ -1669,6 +1669,8 @@ button.fila, label.fila { cursor: pointer; }
 /* «Ayuda» de vidrio: adentro la copia con el filtro (app.js), encima el tinte y el brillo de la orilla, y encima de
    todo el círculo verde y el texto (isolation + z-index −1: el texto suelto no se puede subir de capa) */
 .chip-cuerpo.liquido { position: relative; isolation: isolate; background: transparent; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chip-cuerpo.liquido { box-shadow: 0 0 0 1px rgba(0, 0, 0, .6), 0 4px 14px rgba(0, 0, 0, .3); } }
+:root[data-theme="dark"] .chip-cuerpo.liquido { box-shadow: 0 0 0 1px rgba(0, 0, 0, .6), 0 4px 14px rgba(0, 0, 0, .3); }
 .chip-cuerpo.liquido > .vidrio-marco { z-index: -1; }
 .chip-cuerpo.liquido::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
   -webkit-backdrop-filter: blur(1.6px) saturate(190%); backdrop-filter: blur(1.6px) saturate(190%); }
