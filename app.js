@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '144'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '145'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -515,7 +515,6 @@
       case 'faceid': return { titulo: `${ev.nombre || 'Alguien'} la desactivó con Face ID`, icono: 'escanear', tono: 'ok' };
       case 'sirena_falla': return { titulo: 'La sirena no respondía', icono: 'volumenX', tono: 'peligro' };
       case 'sirena_ok': return { titulo: 'La sirena volvió a funcionar', icono: 'volumen', tono: 'ok' };
-      case 'muestras': return { titulo: `Tómale muestras otra vez a ${ev.nombre || 'alguien de la familia'}`, icono: 'camara', tono: '' };
       case 'firmware': return { titulo: `Firmware ${ev.version || ''} sin probar en BloK`, icono: 'info', tono: 'peligro' };
       case 'manipulada': return { titulo: 'Taparon o movieron la cámara', icono: 'escudoAlerta', tono: 'peligro' };
       // Pitó por el sensor de la cámara y la IA no vio a nadie: ya no pasa (desde el 2026-12-08 suena la sirena igual,
@@ -1250,8 +1249,6 @@
   function textoFamilia() {
     if (!cam.familia) return camaraEnLinea() ? 'Cargando…' : 'La PC de la cámara no está conectada';
     const n = cam.familia.length;
-    const renovar = cam.familia.filter((p) => p.renovar);  // «tómale muestras otra vez» (la PC: muestras_cambio.py)
-    if (renovar.length) return `Tómale muestras otra vez a ${renovar.map((p) => p.nombre).join(' y ')}`;
     return n ? `${n} ${n === 1 ? 'persona' : 'personas'}` : 'Nadie todavía: escanéalos';
   }
 
@@ -3705,11 +3702,9 @@
   function filaFamiliar(p) {
     const n = (p.color || 0) + (p.nocturna || 0) + (p.otras || 0);
     const detalle = `${n} ${n === 1 ? 'muestra' : 'muestras'}${p.nocturna ? ` · ${p.nocturna} de noche` : ''}`;
-    const sub = p.renovar ? '<span class="fila-sub fila-sub--aviso">Tómale muestras otra vez</span>'
-      : `<span class="fila-sub">${detalle}</span>`;
     return `<a class="fila" href="#perfil=${encodeURIComponent(p.id)}">
       ${avatar(p)}
-      <span class="fila-texto"><span class="fila-titulo">${esc(p.nombre)}</span>${sub}</span>
+      <span class="fila-texto"><span class="fila-titulo">${esc(p.nombre)}</span><span class="fila-sub">${detalle}</span></span>
       ${icono('derecha', 'ic--20 fila-flecha')}
     </a>`;
   }
@@ -3791,16 +3786,9 @@
     const textoNoche = noche
       ? `${noche} ${noche === 1 ? 'muestra' : 'muestras'} · lo puede reconocer a oscuras`
       : 'Ninguna: a oscuras la cámara ve en blanco y negro y no lo va a reconocer';
-    // La PC avisa cuando su cara cambió desde sus muestras (crece, barba…): BloK ya no puede seguir aprendiéndola
-    const deNoche = Array.isArray(p.renovar) && p.renovar.length === 1 && p.renovar[0] === 1 ? ' de noche' : '';
-    const cambio = p.renovar ? `<div class="fila">
-            <span class="fila-icono fila-icono--aviso">${icono('info')}</span>
-            <span class="fila-texto"><span class="fila-titulo">Su cara cambió</span><span class="fila-sub">Sus muestras ya no se parecen a cómo se ve hoy en la cámara${deNoche}. Tómale muestras otra vez con el botón de abajo.</span></span>
-          </div>` : '';
     return `<section class="grupo">
         <h2 class="rotulo-seccion">Cómo lo reconoce la cámara</h2>
         <div class="lista">
-          ${cambio}
           <div class="fila">
             <span class="fila-icono${dia >= 30 ? ' fila-icono--ok' : ''}">${icono(dia >= 30 ? 'check' : 'info')}</span>
             <span class="fila-texto"><span class="fila-titulo">De día</span><span class="fila-sub">${textoDia}</span></span>
@@ -4769,15 +4757,6 @@
       { ic: 'usuarios', texto: 'BloK aprende la <strong>cara de tu familia</strong>, para que la sirena no suene cuando llegan.' },
       { ic: 'camara', texto: 'Para agregar a alguien, ve a <strong>Ajustes → Familia</strong> y toca <strong>«Agregar a un familiar»</strong>. La persona se pone <strong>frente a la cámara</strong> y la cámara toma fotos de su cara.' },
       { ic: 'volumen', texto: 'Cuando reconoce a alguien de la familia, la cámara puede <strong>saludarlo</strong>: «Te he reconocido. Bienvenido.»' },
-    ], probar: { texto: 'Ver la familia', href: '#familia', ic: 'usuarios' } },
-    /* Pedido del usuario (2026-12-18), «y con lo de que va creciendo?»: la PC avisa cuando la cara de alguien cambió
-       desde sus muestras (muestras_cambio.py) y aquí se explica qué hacer. */
-    { id: 'muestras', ic: 'camara', titulo: 'Si alguien cambia', sub: 'Los niños crecen: tomarle muestras otra vez', pasos: [
-      { ic: 'usuarios', texto: 'La cámara reconoce a tu familia por sus <strong>muestras</strong>: fotos de su cara que tomó la misma cámara.' },
-      { ic: 'persona', texto: 'La gente cambia: los <strong>niños crecen</strong>, alguien se deja la <strong>barba</strong>. Con el tiempo, sus muestras ya no se parecen.' },
-      { ic: 'campana', texto: 'BloK <strong>se da cuenta solo</strong> y te avisa: <strong>«Tómale muestras otra vez a…»</strong>. También sale en su perfil.' },
-      { ic: 'camara', texto: 'Ve a <strong>Ajustes → Familia</strong>, toca a esa persona y luego <strong>«Tomar muestras con la cámara»</strong>. La persona se pone frente a la cámara, mirándola.' },
-      { ic: 'reloj', texto: 'Si la cámara le <strong>pita a alguien de la familia</strong>, haz lo mismo. Para que lo reconozca <strong>de noche</strong>, tómale muestras también de noche.' },
     ], probar: { texto: 'Ver la familia', href: '#familia', ic: 'usuarios' } },
     { id: 'llamar', ic: 'telefono', titulo: 'Pedir ayuda', sub: 'Llamar a la caseta o al 911', pasos: [
       { ic: 'escudoAlerta', texto: 'Si la cámara ve a un <strong>desconocido</strong>, en Inicio aparece un <strong>recuadro rojo</strong>. Toca <strong>«Ver la foto y llamar»</strong>.' },

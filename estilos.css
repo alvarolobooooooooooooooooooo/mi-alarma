@@ -868,8 +868,6 @@ button.fila, label.fila { cursor: pointer; }
 }
 .fila-icono .ic { width: 20px; height: 20px; }
 .fila-icono--ok { background: var(--verde); color: var(--negro); }
-.fila-icono--aviso { background: var(--aviso-suave); color: var(--aviso-texto); }
-.fila-sub--aviso { color: var(--aviso-texto); font-weight: 600; }  /* «Tómale muestras otra vez» */
 .fila-icono--peligro { background: var(--rojo-suave); color: var(--rojo-texto); }
 
 .fila-texto {
