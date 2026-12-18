@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '130'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '131'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -6719,13 +6719,15 @@
     }
   };
   // [elemento, arriba, abajo (de todo lo que tiene adentro), índice del de afuera, visibilidad puesta, lejos, la suya]
-  const medirPiezas = (copia) => {
+  // (al volver a medir la misma copia, «la suya» sale de la medida anterior: si no, lo que estaba escondido por lejos se
+  // tomaba como suyo y ya no volvía a verse)
+  const medirPiezas = (copia, antes) => {
     const els = copia.querySelectorAll('*'), c0 = copia.getBoundingClientRect().top, indice = new Map(), ps = [], de = new Map();
     for (let i = 0; i < els.length; i++) {
       const e = els[i], r = e.getBoundingClientRect(), vacia = !r.width && !r.height;   // escondida (otra pestaña): no cuenta
       indice.set(e, i);
-      const propia = e.style.visibility;
-      ps.push([e, vacia ? Infinity : r.top - c0, vacia ? -Infinity : r.bottom - c0, indice.has(e.parentElement) ? indice.get(e.parentElement) : -1, propia, false, propia]);
+      const previa = antes && antes.de && antes.de.get(e), propia = previa ? previa[6] : e.style.visibility;
+      ps.push([e, vacia ? Infinity : r.top - c0, vacia ? -Infinity : r.bottom - c0, indice.has(e.parentElement) ? indice.get(e.parentElement) : -1, e.style.visibility, false, propia]);
       de.set(e, ps[i]);
     }
     ps.de = de;
@@ -6778,7 +6780,7 @@
   let esperaMedida = 0;
   const pedirMedida = () => {                            // algo cambió de tamaño o de lugar: se vuelve a medir (no se rehace)
     if (esperaMedida) return;
-    esperaMedida = setTimeout(() => { esperaMedida = 0; for (const v of vidrios) if (v.copia) { v.piezas = medirPiezas(v.copia); v.banda = null; } colocar(); }, 150);
+    esperaMedida = setTimeout(() => { esperaMedida = 0; for (const v of vidrios) if (v.copia) { v.piezas = medirPiezas(v.copia, v.piezas); v.banda = null; } colocar(); }, 150);
   };
   const pedirColocar = () => { if (!cuadro) cuadro = requestAnimationFrame(colocar); };
   // lo que cambia DENTRO de un vidrio (su propia copia) no cuenta: si contara, se copiaría sin fin. Lo que cambia de clase,
