@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '146'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '147'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -4061,6 +4061,9 @@
     sin_cara: 'La cámara no ve una cara: párate de frente, a 1 o 2 metros, con la cara despejada.',
     varias: 'Hay más de una persona cerca de la cámara: que solo esté quien se registra.',
     lejos: 'Acércate más a la cámara: a 1 o 2 metros.',
+    // La cara es grande pero no se ve clara (de lado, a contraluz o con el sol de frente): antes la PC decía «lejos»
+    // y la persona se acercaba más, quedando debajo de la cámara (el usuario, 2026-12-18)
+    mira: 'La cámara te ve, pero no clara la cara: mírala de frente. Si te da el sol en la cara, ponte en la sombra.',
     gira: 'Bien. Mueve la cabeza despacio: a un lado, al otro, arriba y abajo.',
     muestra: 'Bien. Mueve la cabeza despacio: a un lado, al otro, arriba y abajo.',
     otra_persona: 'Esa cara no se parece a las anteriores: que solo se registre una persona.',
@@ -4236,7 +4239,7 @@
         ${parado ? `<button type="button" class="monitor-play muestras-play" data-accion="vivo-reanudar" aria-label="Ver la cámara en vivo">${icono('play')}</button>` : ''}
         ${caja}
       </div>
-      <p class="ayuda-lista">${viendo ? 'Es la cámara en vivo: muévete despacio.' : 'La imagen llega con un poco de atraso: muévete despacio.'} La alarma queda en pausa mientras tanto.</p>
+      <p class="ayuda-lista">${viendo ? 'Es la cámara en vivo: muévete despacio.' : 'La imagen llega con un poco de atraso: muévete despacio.'} Mejor en la sombra: con el sol de frente, a la cámara le cuesta ver la cara. La alarma queda en pausa mientras tanto.</p>
       <div class="escaner-botones">
         <button type="button" class="enlace" data-accion="muestras-cancelar">Cancelar</button>
       </div>
@@ -4787,6 +4790,7 @@
     { id: 'familia', ic: 'usuarios', titulo: 'Tu familia', sub: 'Para que BloK los reconozca', pasos: [
       { ic: 'usuarios', texto: 'BloK aprende la <strong>cara de tu familia</strong>, para que la sirena no suene cuando llegan.' },
       { ic: 'camara', texto: 'Para agregar a alguien, ve a <strong>Ajustes → Familia</strong> y toca <strong>«Agregar a un familiar»</strong>. La persona se pone <strong>frente a la cámara</strong> y la cámara toma fotos de su cara.' },
+      { ic: 'info', texto: 'Hazlo <strong>en la sombra</strong>: con el <strong>sol de frente</strong> en la cara, a la cámara le cuesta verla. Y tómale fotos también <strong>de noche</strong>, para que la reconozca a oscuras.' },
       { ic: 'volumen', texto: 'Cuando reconoce a alguien de la familia, la cámara puede <strong>saludarlo</strong>: «Te he reconocido. Bienvenido.»' },
     ], probar: { texto: 'Ver la familia', href: '#familia', ic: 'usuarios' } },
     { id: 'llamar', ic: 'telefono', titulo: 'Pedir ayuda', sub: 'Llamar a la caseta o al 911', pasos: [
