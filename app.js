@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '142'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '143'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -511,7 +511,7 @@
       case 'desconocido': return { titulo: ev.n > 1 ? `${ev.n} personas desconocidas` : 'Persona desconocida', icono: 'persona', tono: 'peligro' };
       case 'vista': return { titulo: 'Persona desconocida · revisada', icono: 'persona', tono: '' };
       case 'era_familia': return { titulo: `Cámara: era ${nombres || 'alguien de la familia'}`, icono: 'escudoCheck', tono: 'ok' };
-      case 'familia': return { titulo: `${ev.nombre || 'Alguien de la familia'} llegó`, icono: 'casa', tono: '' };
+      case 'familia': return { titulo: `La cámara vio a ${ev.nombre || 'alguien de la familia'}`, icono: 'casa', tono: '' };
       case 'faceid': return { titulo: `${ev.nombre || 'Alguien'} la desactivó con Face ID`, icono: 'escanear', tono: 'ok' };
       case 'sirena_falla': return { titulo: 'La sirena no respondía', icono: 'volumenX', tono: 'peligro' };
       case 'sirena_ok': return { titulo: 'La sirena volvió a funcionar', icono: 'volumen', tono: 'ok' };
@@ -3737,7 +3737,7 @@
         <div class="heroe-texto">
           <h1 class="heroe-titulo">${esc(p.nombre)}</h1>
           <p class="heroe-sub">${n} ${n === 1 ? 'muestra' : 'muestras'} de su cara · ${p.nocturna ? `${p.nocturna} de noche` : 'ninguna de noche'}<br>
-            ${llego ? 'Llegó por última vez: ' + cuando(llego.t) : 'La cámara todavía no lo ha visto llegar'}</p>
+            ${llego ? 'La cámara lo vio por última vez: ' + cuando(llego.t) : 'La cámara todavía no lo ha visto'}</p>
         </div>
         <div class="heroe-acciones">
           <label class="accion" for="inFotoCamara">
@@ -4575,7 +4575,7 @@
             <input type="checkbox" role="switch" class="interruptor" id="swAvisoPitido"${prefs.avisoPitido && prefs.avisosCamara ? ' checked' : ''}${prefs.avisosCamara ? '' : ' disabled'}>
           </label>` : ''}
           <label class="fila" for="swFamiliares">
-            <span class="fila-texto"><span class="fila-titulo">Avisar cuando llega alguien de la familia</span><span class="fila-sub">Por ejemplo: «Faby está en casa».</span></span>
+            <span class="fila-texto"><span class="fila-titulo">Avisar cuando la cámara ve a alguien de la familia</span><span class="fila-sub">Por ejemplo: «La cámara vio a Faby».</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swFamiliares"${cam.ajustes.familiares ? ' checked' : ''}${deshabilitado}>
           </label>
         </div>
@@ -4756,7 +4756,7 @@
     { id: 'familia', ic: 'usuarios', titulo: 'Tu familia', sub: 'Para que BloK los reconozca', pasos: [
       { ic: 'usuarios', texto: 'BloK aprende la <strong>cara de tu familia</strong>, para que la sirena no suene cuando llegan.' },
       { ic: 'escanear', texto: 'Para agregar a alguien, ve a <strong>Ajustes → Familia</strong> y escanea su cara con el celular.' },
-      { ic: 'volumen', texto: 'Cuando llega alguien de la familia, la cámara puede <strong>saludarlo</strong>: «Te he reconocido. Bienvenido.»' },
+      { ic: 'volumen', texto: 'Cuando reconoce a alguien de la familia, la cámara puede <strong>saludarlo</strong>: «Te he reconocido. Bienvenido.»' },
     ], probar: { texto: 'Ver la familia', href: '#familia', ic: 'usuarios' } },
     { id: 'llamar', ic: 'telefono', titulo: 'Pedir ayuda', sub: 'Llamar a la caseta o al 911', pasos: [
       { ic: 'escudoAlerta', texto: 'Si la cámara ve a un <strong>desconocido</strong>, en Inicio aparece un <strong>recuadro rojo</strong>. Toca <strong>«Ver la foto y llamar»</strong>.' },
@@ -4774,9 +4774,9 @@
       { ic: 'lapiz', texto: () => `Ve a <strong>Ajustes → Tu casa</strong> y toca <strong>«Nombre»</strong>${variasCamaras() ? ' o <strong>«Nombres de las cámaras»</strong>' : ''}. Escribe el nuevo y toca <strong>«Guardar»</strong>.` },
       { ic: 'usuarios', texto: 'El nombre nuevo es para <strong>toda tu familia</strong>. Los avisos lo usan en <strong>menos de un minuto</strong>.' },
     ], probar: { texto: 'Ir a Ajustes', href: '#ajustes', ic: 'casa' } },
-    { id: 'historial', ic: 'historial', titulo: 'Ver lo que pasó', sub: 'Quién llegó y a qué hora', pasos: [
+    { id: 'historial', ic: 'historial', titulo: 'Ver lo que pasó', sub: 'A quién vio la cámara y a qué hora', pasos: [
       { ic: 'historial', texto: 'Toca <strong>Historial</strong>, abajo en la pantalla, para ver lo que vio la cámara.' },
-      { ic: 'casa', texto: 'Ahí sale <strong>quién llegó</strong> y <strong>a qué hora</strong>.' },
+      { ic: 'casa', texto: 'Ahí sale <strong>a quién de la familia vio la cámara</strong> y <strong>a qué hora</strong>.' },
       { ic: 'escudoAlerta', texto: 'Lo que sale en <strong>rojo</strong> es importante: un desconocido, o que <strong>taparon o movieron</strong> la cámara.' },
     ], probar: { texto: 'Ver el Historial', href: '#historial', ic: 'historial' } },
     { id: 'videos', ic: 'pelicula', titulo: 'El video de la alarma', sub: 'Lo que pasó, en tu celular', pasos: [
@@ -4921,7 +4921,7 @@
     const cabeza = titular('Historial', variasCamaras() ? 'Lo que han visto tus cámaras' : 'Lo que ha visto tu cámara');
     if (!h.length) {
       return cabeza + vacio('historial', 'Todavía no hay eventos',
-        'Cuando la cámara vea a alguien desconocido o llegue alguien de la familia, va a aparecer aquí.');
+        'Cuando la cámara vea a alguien desconocido o a alguien de la familia, va a aparecer aquí.');
     }
 
     const grupos = [];
@@ -6437,7 +6437,7 @@
       if (!publicarAjustesCamara()) nota('Sin conexión: no se pudo guardar. Inténtalo otra vez.', 'error');
       else if (e.target.id === 'swSirenaCamara') nota(e.target.checked ? 'Sirena activada.' : 'Sirena apagada: la cámara solo te avisa al celular.');
       else if (e.target.id === 'swSaludoCamara') nota(e.target.checked ? 'Listo: la cámara te va a saludar al reconocerte.' : 'Saludo apagado: la cámara reconoce en silencio.');
-      else nota(e.target.checked ? 'Te va a avisar cuando llegue alguien de la familia.' : 'Ya no avisa cuando llega alguien de la familia.');
+      else nota(e.target.checked ? 'Te va a avisar cuando la cámara vea a alguien de la familia.' : 'Ya no avisa cuando la cámara ve a alguien de la familia.');
       render();
       return;
     }
