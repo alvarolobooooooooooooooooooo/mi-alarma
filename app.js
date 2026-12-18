@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '132'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '133'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -6816,6 +6816,7 @@
   addEventListener('resize', () => { vidrios.forEach(armar); pedirCopia(); pedirColocar(); });
   if ('ResizeObserver' in window) { const ro = new ResizeObserver(() => vidrios.forEach(armar)); setTimeout(() => vidrios.forEach((v) => ro.observe(v.el)), 0); }
 
-  nuevoVidrio(document.querySelector('.pestanas-dentro'), { bisel: 22, fuerza: 13 });
-  nuevoVidrio(document.querySelector('.chip--ayuda .chip-cuerpo'), { bisel: 15, fuerza: 8 });
+  // un poco más de desenfoque en el centro (usuario, 2026-12-17: «no es muy visible el contenido del menú»); antes 1.6
+  nuevoVidrio(document.querySelector('.pestanas-dentro'), { bisel: 22, fuerza: 13, centro: 4 });
+  nuevoVidrio(document.querySelector('.chip--ayuda .chip-cuerpo'), { bisel: 15, fuerza: 8, centro: 3 });
 })();
