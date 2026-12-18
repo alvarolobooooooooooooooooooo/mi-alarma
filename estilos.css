@@ -26,6 +26,9 @@
   /* Color: claro */
   --fondo: #DEDEDE;
   --superficie: #FFFFFF;
+  --malla-verde: url("fondos/tarjeta-verde-claro.webp");
+  --malla-rojo: url("fondos/tarjeta-rojo-claro.webp");
+  --malla-naranja: url("fondos/tarjeta-naranja-claro.webp");
   --superficie-2: #EDEDED;
   --tinta: #0A0A0A;
   --tinta-2: #4F5151;
@@ -105,6 +108,9 @@
   :root:not([data-theme="light"]) {
     --fondo: #0B0B0B;
     --superficie: #171717;
+    --malla-verde: url("fondos/tarjeta-verde.webp");
+    --malla-rojo: url("fondos/tarjeta-rojo.webp");
+    --malla-naranja: url("fondos/tarjeta-naranja.webp");
     --superficie-2: #242424;
     --tinta: #F5F5F5;
     --tinta-2: #C4C4C4;
@@ -135,6 +141,9 @@
 :root[data-theme="dark"] {
   --fondo: #0B0B0B;
   --superficie: #171717;
+  --malla-verde: url("fondos/tarjeta-verde.webp");
+  --malla-rojo: url("fondos/tarjeta-rojo.webp");
+  --malla-naranja: url("fondos/tarjeta-naranja.webp");
   --superficie-2: #242424;
   --tinta: #F5F5F5;
   --tinta-2: #C4C4C4;
@@ -1582,25 +1591,32 @@ button.fila, label.fila { cursor: pointer; }
 .tarjeta--negra .tarjeta-icono { background: var(--vidrio); color: var(--sobre-heroe); }
 .tarjeta--negra .tarjeta-sub { color: var(--sobre-heroe-2); }
 
-/* Inicio: la cámara en línea, con un verde sutil; la que no, con un rojo sutil (pedido del usuario, 2026-12-07) */
-/* La verde, igual que la roja (al usuario le gustó la roja, no la negra con brillo) */
+/* Inicio: la cámara en línea, verde; la que no, rojo (pedido del usuario, 2026-12-07); con algo pasando, naranja (2026-12-08).
+   El fondo es un degradado de malla hecho como el tutorial de Figma que pasó el usuario (2026-12-17: «ese es un gradient de
+   calidad… la forma correcta»): figuras de color sólido encimadas que bajan del borde de arriba, de la luz casi blanca al
+   color de la marca y a uno oscuro que se funde con la tarjeta, cada una con su desenfoque; encima, el ruido fino del plugin
+   Noise & Texture en Overlay (un mosaico aparte, a la medida de los píxeles del teléfono: comprimido junto al degradado se
+   borraba y volvían los escalones). Las imágenes las hace landing/herramientas/mesh/exportar.py (en la carpeta de la PC), una por estado y tema */
+.tarjeta--en-linea, .tarjeta--fuera, .tarjeta--atencion {
+  background: url("fondos/ruido.png") 0 0 / 64px 64px, var(--malla) right top / cover no-repeat, var(--superficie);
+  background-blend-mode: overlay, normal;
+}
 .tarjeta--en-linea {
-  background: linear-gradient(rgba(46, 217, 1, .07), rgba(46, 217, 1, .07)), var(--superficie);
-  box-shadow: var(--sombra), inset 0 0 0 1px rgba(46, 217, 1, .38);
+  --malla: var(--malla-verde);
+  box-shadow: var(--sombra), inset 0 0 0 1px rgba(46, 217, 1, .22);
 }
 .tarjeta--en-linea .tarjeta-icono { background: var(--verde-suave); color: var(--verde-texto); }
 .tarjeta--en-linea .tarjeta-sub { color: var(--verde-texto); }
 .tarjeta--fuera {
-  background: linear-gradient(rgba(217, 42, 33, .07), rgba(217, 42, 33, .07)), var(--superficie);
-  box-shadow: var(--sombra), inset 0 0 0 1px rgba(217, 42, 33, .30);
+  --malla: var(--malla-rojo);
+  box-shadow: var(--sombra), inset 0 0 0 1px rgba(217, 42, 33, .26);
 }
 .tarjeta--fuera .tarjeta-icono { background: var(--rojo-suave); color: var(--rojo-texto); }
 .tarjeta--fuera .tarjeta-sub { color: var(--rojo-texto); }
 
-/* Inicio: con el pitido, la sirena sonando o un desconocido, naranja (pedido del usuario, 2026-12-08). Verde = vigila,
-   rojo = sin conexión, naranja = algo está pasando */
+/* Verde = vigila, rojo = sin conexión, naranja = algo está pasando (el pitido, la sirena sonando o un desconocido) */
 .tarjeta--atencion {
-  background: linear-gradient(rgba(255, 138, 31, .13), rgba(255, 138, 31, .13)), var(--superficie);
+  --malla: var(--malla-naranja);
   box-shadow: var(--sombra), inset 0 0 0 1.5px rgba(255, 138, 31, .75);
 }
 .tarjeta--atencion .tarjeta-icono { background: var(--naranja); color: var(--negro); }
@@ -1668,6 +1684,10 @@ button.fila, label.fila { cursor: pointer; }
 .chip--ayuda .chip-cuerpo { padding-left: var(--e-2); }
 /* «Ayuda» de vidrio: adentro la copia con el filtro (app.js), encima el tinte y el brillo de la orilla, y encima de
    todo el círculo verde y el texto (isolation + z-index −1: el texto suelto no se puede subir de capa) */
+/* sin vidrio líquido (apagado en Ajustes o el teléfono iba lento), «Ayuda» es de vidrio esmerilado como el menú, no una tarjeta
+   (usuario, 2026-12-17: «el de ayuda no es vidrio esmerilado») */
+.chip--ayuda .chip-cuerpo:not(.liquido) { background: var(--lg-fondo); -webkit-backdrop-filter: blur(14px) saturate(190%); backdrop-filter: blur(14px) saturate(190%);
+  box-shadow: var(--lg-orilla); }
 .chip-cuerpo.liquido { position: relative; isolation: isolate; background: transparent; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chip-cuerpo.liquido { box-shadow: 0 0 0 1px rgba(0, 0, 0, .6), 0 4px 14px rgba(0, 0, 0, .3); } }
 :root[data-theme="dark"] .chip-cuerpo.liquido { box-shadow: 0 0 0 1px rgba(0, 0, 0, .6), 0 4px 14px rgba(0, 0, 0, .3); }

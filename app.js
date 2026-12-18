@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '138'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '139'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -71,6 +71,7 @@
     videoApagado: '<path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.06A.5.5 0 0 1 22 7.87v8.2"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/>',
     pelicula: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>',
     salir: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
+    gota: '<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>',
     ayuda: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
   };
 
@@ -5007,10 +5008,17 @@
             <span class="fila-texto"><span class="fila-titulo">Letra más grande</span><span class="fila-sub">Agranda toda la app en este teléfono</span></span>
             <input type="checkbox" role="switch" class="interruptor" id="swLetra"${prefs.letraGrande ? ' checked' : ''}>
           </label>
+          ${window.__vidrio ? `<label class="fila" for="swVidrio">
+            <span class="fila-icono">${icono('gota')}</span>
+            <span class="fila-texto"><span class="fila-titulo">Menú de vidrio líquido</span><span class="fila-sub">${window.__vidrio.lento
+              ? 'Se apagó solo porque este teléfono iba lento. Puedes volver a prenderlo'
+              : 'La orilla del menú dobla lo que pasa por detrás. Si la app se siente lenta, apágalo'}</span></span>
+            <input type="checkbox" role="switch" class="interruptor" id="swVidrio"${window.__vidrio.liquido ? ' checked' : ''}>
+          </label>` : ''}
         </div>
       </section>
 
-      <p class="pie">BloK · versión ${VERSION}${window.__vidrio ? ' · vidrio ' + window.__vidrio : ''}</p>`;
+      <p class="pie">BloK · versión ${VERSION}</p>`;
   }
 
   /* ---------- Hojas (lo que se llena sube desde abajo) ---------- */
@@ -5354,6 +5362,7 @@
     ], { duration: dur, easing: 'ease-out' });
   }
 
+  addEventListener('vidrio-listo', () => { if (st.vista === 'ajustes') render(); });
   function render() {
     if (seleccion && st.vista !== 'videos') seleccion = null; // salió de Videos: se deja de elegir
     const mirando = st.vista === 'camara' ? camVista().id : '';
@@ -6291,6 +6300,12 @@
       render();
       return;
     }
+    if (e.target.id === 'swVidrio') {
+      if (window.__vidrio) window.__vidrio.poner(e.target.checked);
+      nota(e.target.checked ? 'Listo: el menú es de vidrio líquido.' : 'Listo: el menú es de vidrio esmerilado, más liviano.');
+      render();
+      return;
+    }
     if (e.target.id === 'swLetra') {
       prefs.letraGrande = e.target.checked;
       guardarPrefs();
@@ -6560,28 +6575,60 @@
 (() => {
   const desplazable = document.getElementById('desplazable');
   if (!desplazable) return;
-  if (window.matchMedia && matchMedia('(prefers-reduced-transparency: reduce)').matches) { window.__vidrio = 'esmerilado'; return; }
-  // Solo si ESTE teléfono lo mueve fluido (usuario: «que se analice el celular del cliente… iPhone 12, Android»): mientras se
-  // desliza se mide cada cuánto se pone al día el vidrio; si va a menos de ~40 cuadros por segundo, el menú y «Ayuda» pasan
-  // solos al vidrio esmerilado (lo mueve la tarjeta gráfica: siempre fluido). Se recuerda 3 días y después se vuelve a medir
-  // (en modo de ahorro de batería el iPhone va a 30: que no se quede sin vidrio para siempre por eso)
-  const CLAVE_LENTO = 'mi-alarma:vidrio-lento', DIAS_LENTO = 3, MAX_MS = 24;
-  try { const hasta = Number(localStorage.getItem(CLAVE_LENTO)); if (hasta && Date.now() < hasta) { window.__vidrio = 'esmerilado (este teléfono iba lento)'; return; } } catch (e) { /* sin guardar */ }
-  window.__vidrio = 'líquido';
-  let apagado = false, ultimoCuadro = 0, muestras = [];
+  if (window.matchMedia && matchMedia('(prefers-reduced-transparency: reduce)').matches) return;   // (sin interruptor en Ajustes)
+  // Ajustes → «Menú de vidrio líquido» (usuario, 2026-12-17: «mejor añade la opción en ajustes»): lo que elija la persona manda.
+  // Si no eligió, se mide si ESTE teléfono lo mueve fluido (usuario: «que se analice el celular del cliente… iPhone 12,
+  // Android»); si no, el menú y «Ayuda» pasan solos al vidrio esmerilado (lo mueve la tarjeta gráfica: siempre fluido) y se
+  // recuerda 3 días. La medida de v138 se equivocaba (su iPhone 16 Pro Max salió «lento» yendo fluido): se olvida
+  const CLAVE_ELEGIDO = 'mi-alarma:vidrio', CLAVE_LENTO = 'mi-alarma:vidrio-lento2', DIAS_LENTO = 3;
+  const leer = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const guardar = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* sin guardar */ } };
+  guardar('mi-alarma:vidrio-lento', null);
+  const elegido = leer(CLAVE_ELEGIDO);                   // 'liquido' | 'esmerilado' | null (no eligió)
+  let apagado = elegido === 'esmerilado' || (!elegido && Number(leer(CLAVE_LENTO)) > Date.now());
+  let medir = !elegido;
+  const estado = window.__vidrio = { liquido: !apagado, lento: !elegido && apagado, poner: null };
   const apagar = () => {
-    apagado = true;
-    window.__vidrio = 'esmerilado (este teléfono iba lento)';
-    for (const v of vidrios) { v.el.classList.remove('liquido'); v.marco.remove(); v.copia = null; }
-    try { localStorage.setItem(CLAVE_LENTO, String(Date.now() + DIAS_LENTO * 864e5)); } catch (e) { /* sin guardar */ }
+    apagado = true; estado.liquido = false;
+    for (const v of vidrios) { v.el.classList.remove('liquido'); if (v.copia) v.copia.remove(); v.copia = null; v.marco.remove(); v.medida = ''; }
   };
-  const medirFluidez = (t) => {                          // en cada cuadro en que el contenido se movió
-    if (t - ultimoCuadro < 250) muestras.push(t - ultimoCuadro);   // (una pausa no cuenta)
-    ultimoCuadro = t;
-    if (muestras.length < 60) return;
-    const orden = muestras.slice().sort((a, b) => a - b), mediana = orden[orden.length >> 1];
-    muestras = [];
-    if (mediana > MAX_MS) apagar();
+  const prender = () => {
+    apagado = false; estado.liquido = true; estado.lento = false;
+    for (const v of vidrios) { if (!v.marco.isConnected) v.el.insertBefore(v.marco, v.el.firstChild); v.medida = ''; armar(v); }
+  };
+  estado.poner = (si) => {                               // el interruptor de Ajustes: se guarda y ya no se mide
+    guardar(CLAVE_ELEGIDO, si ? 'liquido' : 'esmerilado'); guardar(CLAVE_LENTO, null); medir = false; estado.lento = false;
+    if (si && apagado) prender(); else if (!si && !apagado) apagar();
+  };
+  // La medida: mientras se desliza, cada cuánto DIBUJA la app un cuadro (no cada cuánto llega la posición: el iPhone a veces
+  // la pasa cada dos cuadros aunque vaya fluido, y eso era lo que v138 tomaba por lento). Se compara con el ritmo del teléfono
+  // en reposo (en ahorro de batería todo va a 30: eso no es culpa del vidrio). Lento = dos tandas seguidas de 60 cuadros
+  // a menos de 40 por segundo y a menos de 2/3 de su ritmo en reposo
+  let reposo = 1000 / 60, ultimoScroll = 0, latiendo = false, previo = 0, muestras = [], tandasLentas = 0;
+  const mediana = (xs) => xs.slice().sort((a, b) => a - b)[xs.length >> 1];
+  const medirReposo = () => {
+    const ds = []; let a = 0;
+    const paso = (t) => {
+      if (performance.now() - ultimoScroll > 300) { if (a) ds.push(t - a); a = t; } else a = 0;   // solo con todo quieto
+      if (ds.length < 30) requestAnimationFrame(paso); else reposo = mediana(ds);
+    };
+    requestAnimationFrame(paso);
+  };
+  const latido = (t) => {
+    if (apagado || !medir) { latiendo = false; previo = 0; return; }
+    if (previo && t - previo < 250) muestras.push(t - previo);   // (una pausa no cuenta)
+    previo = t;
+    if (muestras.length >= 60) {
+      const m = mediana(muestras); muestras = [];
+      if (m > Math.max(24, reposo * 1.5)) {
+        if (++tandasLentas >= 2) { apagar(); estado.lento = true; guardar(CLAVE_LENTO, String(Date.now() + DIAS_LENTO * 864e5)); }
+      } else tandasLentas = 0;
+    }
+    if (performance.now() - ultimoScroll < 150) requestAnimationFrame(latido); else { latiendo = false; previo = 0; }
+  };
+  const alDeslizar = () => {
+    ultimoScroll = performance.now();
+    if (medir && !apagado && !latiendo) { latiendo = true; requestAnimationFrame(latido); }
   };
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
@@ -6634,7 +6681,7 @@
     const fondo = document.createElement('div');
     fondo.className = 'vidrio-fondo';
     marco.appendChild(fondo);
-    el.insertBefore(marco, el.firstChild);
+    if (!apagado) el.insertBefore(marco, el.firstChild);   // apagado: lo pone prender()
     const v = { el, marco, fondo, copia: null, piezas: [], banda: null, medida: '', bisel, fuerza, blur, centro };
     vidrios.push(v);
     armar(v);
@@ -6711,7 +6758,7 @@
     if (apagado) return;
     // primero se lee todo, después se escribe (si se mezclan, el navegador recalcula la página a cada paso)
     const d = desplazable.getBoundingClientRect(), y = desplazable.scrollTop, ancho = desplazable.clientWidth;
-    if (y !== antes) { antes = y; movio = performance.now(); medirFluidez(movio); if (apagado) return; }
+    if (y !== antes) { antes = y; movio = performance.now(); }
     const cajas = vidrios.map((v) => (v.copia ? v.marco.getBoundingClientRect() : null));
     vidrios.forEach((v, i) => {
       const f = cajas[i];
@@ -6856,9 +6903,12 @@
   }).observe(desplazable, { childList: true, subtree: true, characterData: true, attributes: true,
     attributeFilter: ['class', 'style', 'hidden', 'src', 'open', 'aria-expanded'] });
   desplazable.addEventListener('scroll', pedirColocar, { passive: true });
+  desplazable.addEventListener('scroll', alDeslizar, { passive: true });
   addEventListener('resize', () => { vidrios.forEach(armar); pedirCopia(); pedirColocar(); });
   if ('ResizeObserver' in window) { const ro = new ResizeObserver(() => vidrios.forEach(armar)); setTimeout(() => vidrios.forEach((v) => ro.observe(v.el)), 0); }
 
   nuevoVidrio(document.querySelector('.pestanas-dentro'), { bisel: 22, fuerza: 13 });
   nuevoVidrio(document.querySelector('.chip--ayuda .chip-cuerpo'), { bisel: 15, fuerza: 8 });
+  if (medir) setTimeout(medirReposo, 2500);
+  dispatchEvent(new Event('vidrio-listo'));            // si Ajustes ya estaba abierto, que muestre el interruptor
 })();
