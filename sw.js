@@ -4,7 +4,7 @@
   internet. Los mensajes con la cámara (MQTT) nunca pasan por aquí.
   Al cambiar cualquier archivo de la app, sube el número de CACHE (y el de VERSION en app.js, que es el mismo).
 */
-const CACHE = 'mi-alarma-v140';
+const CACHE = 'mi-alarma-v141';
 
 const ARCHIVOS = [
   './',
@@ -24,13 +24,6 @@ const ARCHIVOS = [
   'iconos/apple-touch-icon.png',
   'iconos/favicon-32.png',
   'iconos/insignia-96.png',
-  'fondos/ruido.png',
-  'fondos/tarjeta-verde.webp',
-  'fondos/tarjeta-rojo.webp',
-  'fondos/tarjeta-naranja.webp',
-  'fondos/tarjeta-verde-claro.webp',
-  'fondos/tarjeta-rojo-claro.webp',
-  'fondos/tarjeta-naranja-claro.webp',
 ];
 
 self.addEventListener('install', (e) => {
