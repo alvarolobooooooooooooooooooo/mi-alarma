@@ -994,21 +994,21 @@ button.fila, label.fila { cursor: pointer; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --lg-fondo: linear-gradient(150deg, rgba(64, 64, 64, .66), rgba(24, 24, 24, .56) 55%, rgba(48, 48, 48, .62));
-    --lg-brillo: inset 0 0 0 1px rgba(255, 255, 255, .14), inset 2px 3px 1.5px -1.5px rgba(255, 255, 255, .5), inset -2px -3px 2px -1.5px rgba(255, 255, 255, .18);
+    --lg-brillo: 0 0 0 0 transparent;   /* sin orilla blanca: la app es oscura (usuario: «lo mejor es que no esté eso blanco») */
     --lg-sombra: 0 10px 30px rgba(0, 0, 0, .5);
     --lg-orilla: var(--lg-brillo), var(--lg-sombra);
     --lg-gota: linear-gradient(150deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, .10) 60%, rgba(255, 255, 255, .18));
-    --lg-gota-orilla: inset 0 0 0 1px rgba(255, 255, 255, .22), inset 1.5px 2px 1px -1px rgba(255, 255, 255, .6), inset -1.5px -2px 1.5px -1px rgba(255, 255, 255, .12),
+    --lg-gota-orilla:
       0 4px 12px rgba(0, 0, 0, .35);
   }
 }
 :root[data-theme="dark"] {
   --lg-fondo: linear-gradient(150deg, rgba(64, 64, 64, .66), rgba(24, 24, 24, .56) 55%, rgba(48, 48, 48, .62));
-  --lg-brillo: inset 0 0 0 1px rgba(255, 255, 255, .14), inset 2px 3px 1.5px -1.5px rgba(255, 255, 255, .5), inset -2px -3px 2px -1.5px rgba(255, 255, 255, .18);
+  --lg-brillo: 0 0 0 0 transparent;   /* sin orilla blanca: la app es oscura (usuario: «lo mejor es que no esté eso blanco») */
   --lg-sombra: 0 10px 30px rgba(0, 0, 0, .5);
   --lg-orilla: var(--lg-brillo), var(--lg-sombra);
   --lg-gota: linear-gradient(150deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, .10) 60%, rgba(255, 255, 255, .18));
-  --lg-gota-orilla: inset 0 0 0 1px rgba(255, 255, 255, .22), inset 1.5px 2px 1px -1px rgba(255, 255, 255, .6), inset -1.5px -2px 1.5px -1px rgba(255, 255, 255, .12),
+  --lg-gota-orilla:
     0 4px 12px rgba(0, 0, 0, .35);
 }
 /* con la orilla que dobla (Chrome/Android, app.js): el vidrio más transparente, para que se vea lo que dobla */

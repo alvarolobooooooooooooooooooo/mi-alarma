@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '129'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '130'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -6647,6 +6647,10 @@
     nueva.className = 'vidrio-copia';
     nueva.setAttribute('inert', '');
     for (const nodo of desplazable.children) nueva.appendChild(nodo.cloneNode(true));
+    // cada elemento de verdad → el suyo en la copia (así lo que cambia de clase, estilo o texto se pasa sin rehacer todo)
+    const mapa = new Map(), ori = desplazable.querySelectorAll('*'), cop = nueva.querySelectorAll('*');
+    for (let i = 0; i < ori.length && i < cop.length; i++) mapa.set(ori[i], cop[i]);
+    nueva.__mapa = mapa;
     nueva.querySelectorAll('.vidrio-marco').forEach((e) => e.remove());
     nueva.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
     nueva.querySelectorAll('[for], [name]').forEach((e) => { e.removeAttribute('for'); e.removeAttribute('name'); });
@@ -6673,6 +6677,7 @@
         else if (o.tagName === 'CANVAS' && o.width && o.height) img.src = o.toDataURL('image/jpeg', 0.7);
       } catch (e) { /* sin cuadro (contenido de otro sitio): queda el hueco del mismo tamaño */ }
       c.replaceWith(img);
+      mapa.set(o, img);
     });
     return nueva;
   };
@@ -6715,13 +6720,15 @@
   };
   // [elemento, arriba, abajo (de todo lo que tiene adentro), índice del de afuera, visibilidad puesta, lejos, la suya]
   const medirPiezas = (copia) => {
-    const els = copia.querySelectorAll('*'), c0 = copia.getBoundingClientRect().top, indice = new Map(), ps = [];
+    const els = copia.querySelectorAll('*'), c0 = copia.getBoundingClientRect().top, indice = new Map(), ps = [], de = new Map();
     for (let i = 0; i < els.length; i++) {
       const e = els[i], r = e.getBoundingClientRect(), vacia = !r.width && !r.height;   // escondida (otra pestaña): no cuenta
       indice.set(e, i);
       const propia = e.style.visibility;
       ps.push([e, vacia ? Infinity : r.top - c0, vacia ? -Infinity : r.bottom - c0, indice.has(e.parentElement) ? indice.get(e.parentElement) : -1, propia, false, propia]);
+      de.set(e, ps[i]);
     }
+    ps.de = de;
     for (let i = ps.length - 1; i >= 0; i--) {         // de adentro hacia afuera: cada uno agranda al de afuera
       const p = ps[i];
       if (p[3] < 0) continue;
@@ -6731,29 +6738,76 @@
     }
     return ps;
   };
+  let ultimaCopia = 0;
   const copiar = () => {
-    espera = 0;
-    // mientras se desliza no se rehace (sería un tirón): espera a que se quede quieta un momento
-    if (vidrios.some((v) => v.copia) && performance.now() - movio < 180) { espera = setTimeout(copiar, 120); return; }
+    clearTimeout(espera); espera = 0;
+    ultimaCopia = performance.now();
     let primera = null;
     for (const v of vidrios) {
       if (!v.el.offsetParent) continue;                    // escondido (vigilancia en vivo, guía): no hace falta
-      const nueva = primera ? primera.cloneNode(true) : clonar();   // la segunda, copia de la primera (ya lista)
-      primera = primera || nueva;
+      let nueva;
+      if (!primera) nueva = primera = clonar();
+      else {                                               // la segunda, copia de la primera (ya lista), con su propio mapa
+        nueva = primera.cloneNode(true);
+        const a = primera.querySelectorAll('*'), b = nueva.querySelectorAll('*'), par = new Map(), mapa = new Map();
+        for (let i = 0; i < a.length; i++) par.set(a[i], b[i]);
+        for (const [o, c] of primera.__mapa) mapa.set(o, par.get(c));
+        nueva.__mapa = mapa;
+      }
       nueva.style.width = desplazable.clientWidth + 'px';  // ya a su medida: así lo de adentro se mide donde va a quedar
       v.ancho = desplazable.clientWidth;
       if (v.copia) v.copia.replaceWith(nueva); else v.fondo.appendChild(nueva);
       v.copia = nueva;
+      v.mapa = nueva.__mapa;
       v.piezas = medirPiezas(nueva);
       v.banda = null;
     }
     colocar();
   };
   const pedirCopia = () => { if (!espera) espera = setTimeout(copiar, 60); };
+  // contenido nuevo (otra pestaña, otra lista): la copia YA, en el mismo cuadro (si esperaba, se veía la página de antes),
+  // pero no más de una vez cada 120 ms (mientras llegan videos o se hacen las portadas se redibuja seguido)
+  let vistaNueva = false;                                // otra pestaña: sin esperar nada
+  addEventListener('hashchange', () => { vistaNueva = true; });
+  const copiarYa = () => {
+    const falta = vistaNueva ? 0 : 120 - (performance.now() - ultimaCopia);
+    vistaNueva = false;
+    if (falta > 0) { if (!espera) espera = setTimeout(copiar, falta); return; }
+    copiar();
+  };
+  let esperaMedida = 0;
+  const pedirMedida = () => {                            // algo cambió de tamaño o de lugar: se vuelve a medir (no se rehace)
+    if (esperaMedida) return;
+    esperaMedida = setTimeout(() => { esperaMedida = 0; for (const v of vidrios) if (v.copia) { v.piezas = medirPiezas(v.copia); v.banda = null; } colocar(); }, 150);
+  };
   const pedirColocar = () => { if (!cuadro) cuadro = requestAnimationFrame(colocar); };
-  // lo que cambia DENTRO de un vidrio (su propia copia) no cuenta: si contara, se copiaría sin fin
+  // lo que cambia DENTRO de un vidrio (su propia copia) no cuenta: si contara, se copiaría sin fin. Lo que cambia de clase,
+  // estilo o texto (la barrita de «llegando… 40 %», un botón elegido) se pasa a la copia sin rehacerla (en «Videos» se rehacía
+  // la copia entera a cada rato: «sigue lagueado»); lo que cambia de contenido (otra pestaña) rehace la copia en el acto
   new MutationObserver((cambios) => {
-    if (cambios.some((c) => !(c.target.closest ? c.target : c.target.parentElement)?.closest('.vidrio-marco'))) pedirCopia();
+    let rehacer = false, medir = false;
+    for (const m of cambios) {
+      const e = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+      if (!e || e.closest('.vidrio-marco')) continue;
+      if (m.type === 'childList') { rehacer = true; break; }
+      for (const v of vidrios) {
+        if (!v.copia || !v.mapa) continue;
+        const k = v.mapa.get(e);
+        if (!k || !k.isConnected) { rehacer = true; break; }
+        if (m.type === 'characterData') {
+          const t = k.childNodes[[...e.childNodes].indexOf(m.target)];
+          if (t && t.nodeType === 3) t.data = m.target.data; else { rehacer = true; break; }
+        } else if (!(k.tagName === 'IMG' && e.tagName !== 'IMG')) {   // (un video o un lienzo va como imagen: se queda)
+          const n = m.attributeName;
+          if (e.hasAttribute(n)) k.setAttribute(n, e.getAttribute(n)); else k.removeAttribute(n);
+          const pz = n === 'style' && v.piezas.de && v.piezas.de.get(k);   // lo escondido por estar lejos, sigue escondido
+          if (pz) { pz[6] = k.style.visibility; if (pz[4] === 'hidden') k.style.visibility = 'hidden'; else pz[4] = pz[6]; }
+        }
+        medir = true;
+      }
+      if (rehacer) break;
+    }
+    if (rehacer) copiarYa(); else if (medir) pedirMedida();
   }).observe(desplazable, { childList: true, subtree: true, characterData: true, attributes: true,
     attributeFilter: ['class', 'style', 'hidden', 'src', 'open', 'aria-expanded'] });
   desplazable.addEventListener('scroll', pedirColocar, { passive: true });
