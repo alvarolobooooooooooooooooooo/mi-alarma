@@ -384,10 +384,14 @@ a.fila { color: inherit; text-decoration: none; }
   display: grid;
   place-items: center;
 }
-.muestras-imagen { width: 100%; height: 100%; object-fit: cover; }
-.muestras-espera { color: rgba(255, 255, 255, .7); font-size: var(--t-14, 14px); }
+/* De abajo arriba: el video en vivo, la foto (mientras llega el video, o si no llega), el ▶ y el recuadro de la cara */
+.muestras-video { object-fit: cover; }
+.muestras-imagen { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; }
+.muestras-espera { position: relative; z-index: 1; color: rgba(255, 255, 255, .7); font-size: var(--t-14, 14px); }
+.muestras-play { position: relative; z-index: 3; }
 .muestras-cara {
   position: absolute;
+  z-index: 2;
   border: 3px solid rgba(255, 255, 255, .85);
   border-radius: 12px;
   transition: border-color 250ms var(--ease-out);

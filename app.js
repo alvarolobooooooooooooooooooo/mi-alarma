@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '145'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '146'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -1808,7 +1808,7 @@
       desde: Date.now(), bloqueado: false, pausas: [] };
     vivo.ses[c.id] = s;
     if (!camDe(vivo.sel)) vivo.sel = c.id;
-    anotarVivo(c.id, 'pide', vivo.sola ? 'sola' : 'grilla');
+    anotarVivo(c.id, 'pide', st.vista === 'muestras' ? 'muestras' : vivo.sola ? 'sola' : 'grilla');
     render();
     let pc;
     try {
@@ -1872,7 +1872,7 @@
     Object.entries(vivo.ses).forEach(([id, s]) => {
       const v = videoDe(id);
       if (!v || !s.stream) return;
-      v.muted = !(vivo.sonido && id === vivo.sel);
+      v.muted = !(vivo.sonido && id === vivo.sel && st.vista === 'envivo'); // en las muestras, siempre sin sonido
       if (v.srcObject !== s.stream) {
         v.srcObject = s.stream;
         reproducir(id, s, v);
@@ -2043,18 +2043,20 @@
   }
 
   // Un corte pasajero (el servidor de video a veces corta la primera conexión, más con dos cámaras a la vez): en la
-  // pantalla de vigilancia se reintenta solo, hasta 2 veces, mostrando «Conectando…»; después queda el error con su ▶
+  // pantalla de vigilancia se reintenta solo, hasta 2 veces, mostrando «Conectando…»; después queda el error con su ▶.
+  // Tomando muestras, igual (mientras tanto, y si no se puede, siguen las fotos)
   function fallarVivo(id, texto) {
     anotarVivo(id, 'falla', texto);
     cerrarVivo(id, 'error', texto);
     const n = vivo.reintentos[id] || 0;
     const s = sesionDe(id);
-    if (s && vivo.auto && st.vista === 'envivo' && n < 2) {
+    const sigue = () => (vivo.auto && st.vista === 'envivo') || (vivoMuestrasActivo() && muestrasCam.camId === id);
+    if (s && sigue() && n < 2) {
       vivo.reintentos[id] = n + 1;
       s.reintento = true;
       setTimeout(() => {
         const c = camDe(id);
-        if (sesionDe(id) === s && vivo.auto && st.vista === 'envivo' && puedeVerse(c)) verEnVivo(c);
+        if (sesionDe(id) === s && sigue() && puedeVerse(c)) verEnVivo(c);
         else if (sesionDe(id) === s) { s.reintento = false; render(); }
       }, 1500 * (n + 1));
     }
@@ -4093,19 +4095,40 @@
       total: 30, cara: null, foto: '', error: '' });
     ordenMuestras('empezar');
     esperarMuestras(15000, 'La cámara no respondió. Revisa que la PC esté vigilando e inténtalo otra vez.');
-    // La foto de la cámara, a cada rato, para que la persona vea cómo se está viendo
+    // La foto de la cámara, a cada rato, mientras llega el video en vivo (o si este celular no puede verlo): con el
+    // video ya no se piden (cada foto pasa por el servidor MQTT, que tiene su límite al mes)
     clearInterval(muestrasCam.fotos);
     muestrasCam.fotos = setInterval(() => {
       const cc = camDe(muestrasCam.camId);
       if (!['esperando_pc', 'capturando'].includes(muestrasCam.estado)) { clearInterval(muestrasCam.fotos); return; }
+      if (cc && vivoMuestrasViendo(cc)) return;
       if (cc && !cc.instantaneaPedida && cliente && cliente.connected) {
         cliente.publish(temaDe(cc) + 'cmd', 'instantanea', { qos: 1 });
         cc.instantaneaPedida = Date.now();
         setTimeout(() => { if (cc.instantaneaPedida && Date.now() - cc.instantaneaPedida >= 5000) cc.instantaneaPedida = 0; }, 5000);
       }
     }, 1200);
-    if (location.hash !== '#muestras') location.hash = '#muestras';
-    else render();
+    vivo.reintentos = {};
+    if (location.hash !== '#muestras') location.hash = '#muestras'; // el video se pide al entrar (hashchange)
+    else { render(); abrirVivoMuestras(); }
+  }
+
+  /* El video EN VIVO de la cámara mientras se toman las muestras (el usuario, 2026-12-18: «el video de añadir es
+     demasiado retraso»). Antes eran fotos pedidas por el servidor MQTT cada 1.2 s: medido ese día en la Entrada, cada
+     foto tardaba 0.3-1.4 s en llegar y ya venía 2-3 s vieja (la hora de la cámara impresa en ella), así que lo que se
+     veía iba 2-5 s atrasado y cambiaba cada 2-3 s. Ahora es el mismo video de «Ver en vivo» (go2rtc en Oracle, sin
+     pasar por la PC). Las muestras no cambian: la PC las toma del video grande de la cámara, no de lo que ve el
+     celular. Si el video no llega (o el celular no puede), siguen las fotos como antes. */
+  const vivoMuestrasActivo = () => st.vista === 'muestras' && ['esperando_pc', 'capturando'].includes(muestrasCam.estado);
+  function vivoMuestrasViendo(c) {
+    const s = sesionDe(c.id);
+    return !!s && s.estado === 'en_vivo' && !s.bloqueado && !!s.pc;
+  }
+  function abrirVivoMuestras() {
+    const c = camDe(muestrasCam.camId);
+    if (!vivoMuestrasActivo() || !c || !window.RTCPeerConnection || !cliente || !cliente.connected || !puedeVerse(c)) return;
+    if (abierta(sesionDe(c.id))) return;
+    verEnVivo(c);
   }
 
   function esperarMuestras(ms, error) {
@@ -4194,6 +4217,11 @@
       return partes.join('');
     }
     const texto = m.estado === 'esperando_pc' ? 'Conectando con la cámara…' : TEXTOS_MUESTRAS[m.codigo] || TEXTOS_MUESTRAS.empezo;
+    // El video en vivo encima de la foto: la foto se ve hasta que llega el video (y si no llega, sigue la foto)
+    const sv = sesionDe(c.id);
+    const conVivo = abierta(sv);
+    const viendo = conVivo && vivoMuestrasViendo(c);
+    const parado = conVivo && !!sv.bloqueado; // el iPhone no lo dejó arrancar solo: ▶ encima (mientras, la foto)
     const caja = m.cara ? `<span class="muestras-cara${m.codigo === 'muestra' || m.codigo === 'gira' ? ' muestras-cara--bien' : ''}" style="left:${(m.cara[0] * 100).toFixed(1)}%;top:${(m.cara[1] * 100).toFixed(1)}%;width:${(m.cara[2] * 100).toFixed(1)}%;height:${(m.cara[3] * 100).toFixed(1)}%" aria-hidden="true"></span>` : '';
     partes.push(titular(`Muestras de ${m.nombre}`, `${variasCamaras() ? `Con «${esc(nombreCamara(c))}». ` : ''}A 1 o 2 metros, de frente, solo esa persona cerca`));
     partes.push(`<section class="escaner">
@@ -4202,10 +4230,13 @@
         <span class="progreso-barra" style="width: ${Math.round((100 * m.n) / m.total)}%"></span>
       </div>
       <div class="muestras-marco">
-        ${c.instantaneaUrl ? `<img class="muestras-imagen" src="${c.instantaneaUrl}" alt="Lo que ve la cámara ahora">` : '<span class="muestras-espera">Pidiendo la imagen de la cámara…</span>'}
+        ${conVivo ? `<video data-vivo="${esc(c.id)}" class="vivo-video muestras-video" playsinline autoplay muted></video>${VIVO_LIENZO
+          ? `<canvas data-lienzo="${esc(c.id)}" class="vivo-lienzo" width="640" height="360" aria-hidden="true"></canvas>` : ''}` : ''}
+        ${viendo ? '' : c.instantaneaUrl ? `<img class="muestras-imagen" src="${c.instantaneaUrl}" alt="Lo que ve la cámara ahora">` : '<span class="muestras-espera">Pidiendo la imagen de la cámara…</span>'}
+        ${parado ? `<button type="button" class="monitor-play muestras-play" data-accion="vivo-reanudar" aria-label="Ver la cámara en vivo">${icono('play')}</button>` : ''}
         ${caja}
       </div>
-      <p class="ayuda-lista">La imagen llega con un poco de atraso: muévete despacio. La alarma queda en pausa mientras tanto.</p>
+      <p class="ayuda-lista">${viendo ? 'Es la cámara en vivo: muévete despacio.' : 'La imagen llega con un poco de atraso: muévete despacio.'} La alarma queda en pausa mientras tanto.</p>
       <div class="escaner-botones">
         <button type="button" class="enlace" data-accion="muestras-cancelar">Cancelar</button>
       </div>
@@ -5427,7 +5458,7 @@
       if (!m.dataset.normal) m.dataset.normal = m.content;
       m.content = st.vista === 'envivo' ? '#050505' : m.dataset.normal;
     });
-    if (st.vista === 'envivo') montarVivo();
+    if (st.vista === 'envivo' || vivoMuestrasActivo()) montarVivo(); // (tomando muestras: el video de esa cámara)
     else if (Object.keys(vivo.ses).length) { vivo.auto = false; pararVivo(); }
     if (st.vista === 'escanear') montarEscaner();
     else if (escaneando()) cancelarEscaneo(); // salió de la pantalla a medio escanear: no se guarda nada
@@ -5508,6 +5539,7 @@
       st.envivoDesde = HIJAS.includes(desde) || VISTAS.includes(desde) ? desde : 'inicio';
       setTimeout(() => iniciarVigilancia(true), 0);
     }
+    if (cambio && nueva === 'muestras') setTimeout(abrirVivoMuestras, 0); // el video en vivo mientras se toman
     // Al entrar a «Zona de vigilancia»: se parte de la zona guardada y se pide una foto nueva para marcarla encima
     if (cambio && nueva === 'zona') {
       camVista().zonaEdicion = null;
@@ -6119,6 +6151,7 @@
     if (document.visibilityState === 'visible') {
       volvioABlok();
       if (st.vista === 'envivo') setTimeout(() => iniciarVigilancia(true), 300); // de vuelta en BloK: se vuelven a abrir
+      if (st.vista === 'muestras') setTimeout(() => { vivo.reintentos = {}; abrirVivoMuestras(); }, 300);
     }
     // Fuera de BloK el video en vivo no se ve (y el iPhone lo congela): se cierra del todo, para volver a tocar «Ver
     // en vivo» al regresar (si quedaba en pausa, se pegaba: pedido del usuario, 2026-12-07). La grabación queda guardada.
