@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '141'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '142'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -6877,12 +6877,20 @@
     for (const m of cambios) {
       const e = m.target.nodeType === 1 ? m.target : m.target.parentElement;
       if (!e || e.closest('.vidrio-marco')) continue;
-      if (m.type === 'childList') { rehacer = true; break; }
+      // un texto que se cambió entero (textContent: «Llegando… 40 %» con cada trozo de un video, las cuentas regresivas)
+      // también es childList, pero solo de textos: se pasa el texto nuevo y listo (rehacer la copia por cada trozo hacía
+      // 60 copias enteras mientras llegaban 4 videos: el menú se trababa, usuario 2026-12-18)
+      const soloTexto = m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].every((x) => x.nodeType === 3)
+        && [...e.childNodes].every((x) => x.nodeType === 3);
+      if (m.type === 'childList' && !soloTexto) { rehacer = true; break; }
       for (const v of vidrios) {
         if (!v.copia || !v.mapa) continue;
         const k = v.mapa.get(e);
         if (!k || !k.isConnected) { rehacer = true; break; }
-        if (m.type === 'characterData') {
+        if (soloTexto) {
+          if ([...k.childNodes].some((x) => x.nodeType !== 3)) { rehacer = true; break; }
+          k.textContent = e.textContent;
+        } else if (m.type === 'characterData') {
           const t = k.childNodes[[...e.childNodes].indexOf(m.target)];
           if (t && t.nodeType === 3) t.data = m.target.data; else { rehacer = true; break; }
         } else if (!(k.tagName === 'IMG' && e.tagName !== 'IMG')) {   // (un video o un lienzo va como imagen: se queda)
@@ -6895,6 +6903,7 @@
             if (pz[10]) quitarCapa(pz, true);
           }
         }
+        if (m.type === 'attributes' && e.hasAttribute('data-progreso')) continue;   // la barrita que crece no mueve nada más
         medir = true;
       }
       if (rehacer) break;
