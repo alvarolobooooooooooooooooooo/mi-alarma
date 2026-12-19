@@ -12,7 +12,7 @@
 'use strict';
 
 (function () {
-  const VERSION = '147'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
+  const VERSION = '148'; // el mismo número que CACHE en sw.js (se suben juntos): así se sabe qué versión tiene cada teléfono
   // Servidor privado (EMQX Cloud): pide usuario (el código) y contraseña, y cada
   // casa solo puede ver sus propios mensajes.
   const SERVIDOR_POR_DEFECTO = 'wss://d0f1e1f1.ala.us-east-1.emqxsl.com:8084/mqtt';
@@ -2377,6 +2377,13 @@
     const trozos = [];
     const c = camDe(id);
     const desde = Date.now();
+    // La miniatura de «Videos» (v148): un cuadro del video en vivo a 1 s de empezar (lo mismo que se graba). Sacarla
+    // después del archivo no salía en muchos celulares (el WebM de Android ni siquiera dice cuánto dura)
+    let portada = null;
+    setTimeout(() => {
+      const v = videoDe(id);
+      if (vivo.rec === rec && v && v.videoWidth) portada = jpegDe(v, v.videoWidth, v.videoHeight).catch(() => null);
+    }, 1000);
     // Con 1080p elegido, la PC graba además el video completo de la cámara (grabacion_hd.py) y llega a «Videos» solo
     // a este celular. Lo de aquí sigue igual, por si algo falla. «sigue» cada 10 s: si se sale de la app, la PC para
     let conHd = false;
@@ -2404,7 +2411,8 @@
       const ms = Date.now() - desde;
       anotarGrabacion({ tipo: rec.mimeType || tipo, conAudio, bytes: blob.size, ms, fallo });
       if (blob.size) {
-        const g = { blob, tipo: t, ms, t: desde, cam: c ? c.id : '', nombre: nombreVideo(c, desde, t), audio: conAudio };
+        const g = { blob, tipo: t, ms, t: desde, cam: c ? c.id : '', nombre: nombreVideo(c, desde, t), audio: conAudio,
+          portada: await portada };
         if (await guardarGrabacionEnVideos(g)) {
           nota(conHd ? 'Grabación guardada en «Videos». La de 1080p llega ahí en un momento.' : 'Grabación guardada en «Videos».');
         } else {
@@ -2494,6 +2502,7 @@
       const id = `manual-${g.t.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       const meta = { id, cam: g.cam, casa: prefs.codigo, t: g.t / 1000, s: Math.round(g.ms / 100) / 10, bytes: datos.byteLength,
         manual: true, tipo: g.tipo, audio: !!g.audio, fotos: false, visto: true };
+      if (g.portada && g.portada.byteLength) meta.portada = g.portada;
       await guardarVideoLocal(meta, datos, null);
       videosLocales.set(id, meta);
       setTimeout(hacerPortadas, 500);
@@ -2696,11 +2705,15 @@
   // videos de una vez»): null = como siempre (tocar abre el video); un Set = los elegidos (tocar elige o quita)
   let seleccion = null;
   let guardandoVarios = null;      // {ids, archivos}: ya leídos, para compartirlos en el mismo toque
-  // La foto de muestra de cada video en la galería (portada): la saca este celular del video, un poco después del
-  // pitido (el video empieza 5 s antes: ahí ya se ve lo que lo activó). Se guarda con el video (meta.portada, JPEG)
+  // La foto de muestra de cada video en la galería (portada): un cuadro de un poco después del pitido (el video empieza
+  // 5 s antes: ahí ya se ve lo que lo activó). Desde la v148 viene hecha de la PC dentro del video (separarFotos); la de
+  // «Grabar» se toma del video en vivo. Se guarda con el video (meta.portada, JPEG)
   const PORTADA_S = 5.8;
+  const PORTADA_ANCHO = 480;
   const portadas = new Map();      // id → URL (blob:) de la portada, para la galería y el reproductor
-  const portadasFallidas = new Set(); // este celular no pudo sacarla: se queda la ventana oscura con el ▶
+  // id → veces que este celular no pudo sacarla (v148: una segunda vez con más tiempo, para los celulares lentos; si
+  // tampoco, se queda la ventana oscura con el ▶ hasta que se vuelva a abrir la app)
+  const portadasFallidas = new Map();
   let portadaEnCurso = false;
 
   function baseVideos() {
@@ -2766,9 +2779,17 @@
      Pedido del usuario (2026-12-11): «que cuando presione el video se abra el video y abajo la foto del sujeto, así se
      pueden guardar ambas cosas de un solo y así el video y la foto se guardan en un mismo lugar». */
   const FOTOS_UUID = 'BloK-fotos-v1\0\0\0';
+  // v148: también la miniatura de «Videos», hecha en la PC (grabacion.con_portada: la caja «BloK-portada-v1» con un
+  // JPEG). Hasta la v147 la sacaba cada celular abriendo el video escondido, y en muchos no salía (el usuario,
+  // 2026-12-18: «en diferentes celulares, y también en el mío, los videos no tienen miniatura»)
+  const PORTADA_UUID = 'BloK-portada-v1\0';
   function separarFotos(buf) {
     const u8 = new Uint8Array(buf);
     const dv = new DataView(buf);
+    const quitar = [];
+    let foto = null;
+    let cara = null;
+    let portada = null;
     let i = 0;
     while (i + 8 <= u8.length) {
       let tam = dv.getUint32(i);
@@ -2776,20 +2797,33 @@
       else if (tam === 0) tam = u8.length - i;
       if (tam < 8 || i + tam > u8.length) break;
       const tipo = String.fromCharCode(u8[i + 4], u8[i + 5], u8[i + 6], u8[i + 7]);
-      if (tipo === 'uuid' && tam >= 32 && String.fromCharCode(...u8.subarray(i + 8, i + 24)) === FOTOS_UUID) {
+      const marca = tipo === 'uuid' && tam >= 24 ? String.fromCharCode(...u8.subarray(i + 8, i + 24)) : '';
+      if (marca === FOTOS_UUID && tam >= 32) {
         const j = i + 24;
         const n = dv.getUint32(j);
-        if (j + 8 + n > i + tam) break;
-        const m = dv.getUint32(j + 4 + n);
-        if (j + 8 + n + m > i + tam) break;
-        const mp4 = new Uint8Array(u8.length - tam);
-        mp4.set(u8.subarray(0, i));
-        mp4.set(u8.subarray(i + tam), i);
-        return { mp4: mp4.buffer, foto: n ? buf.slice(j + 4, j + 4 + n) : null, cara: m ? buf.slice(j + 8 + n, j + 8 + n + m) : null };
+        const m = j + 8 + n <= i + tam ? dv.getUint32(j + 4 + n) : -1;
+        if (m >= 0 && j + 8 + n + m <= i + tam) {
+          foto = n ? buf.slice(j + 4, j + 4 + n) : null;
+          cara = m ? buf.slice(j + 8 + n, j + 8 + n + m) : null;
+          quitar.push([i, i + tam]);
+        }
+      } else if (marca === PORTADA_UUID && tam > 24) {
+        portada = buf.slice(i + 24, i + tam);
+        quitar.push([i, i + tam]);
       }
       i += tam;
     }
-    return { mp4: buf, foto: null, cara: null };
+    if (!quitar.length) return { mp4: buf, foto: null, cara: null, portada: null };
+    const mp4 = new Uint8Array(u8.length - quitar.reduce((s, [a, b]) => s + b - a, 0));
+    let o = 0;
+    let desde = 0;
+    for (const [a, b] of quitar) {
+      mp4.set(u8.subarray(desde, a), o);
+      o += a - desde;
+      desde = b;
+    }
+    mp4.set(u8.subarray(desde), o);
+    return { mp4: mp4.buffer, foto, cara, portada };
   }
 
   async function borrarVideoLocal(id) {
@@ -2958,8 +2992,9 @@
       const descifrado = await crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: todo.slice(0, 12), additionalData: new TextEncoder().encode(b.id) },
         await claveVideos(), todo.slice(12));
-      const { mp4, foto, cara } = b.hd ? { mp4: descifrado } : separarFotos(descifrado);
+      const { mp4, foto, cara, portada } = b.hd ? { mp4: descifrado } : separarFotos(descifrado);
       const meta = { id: b.id, cam: b.cam, casa: prefs.codigo, t: b.t, s: b.s, bytes: mp4.byteLength };
+      if (portada && portada.byteLength) meta.portada = portada; // hecha en la PC: ya no hay que abrir el video
       if (b.familia) meta.familia = String(b.familia).slice(0, 60);  // «Guardar los videos de la familia»
       if (b.hd) Object.assign(meta, { hd: true, de: b.de || '', manual: !!b.manual });
       else Object.assign(meta, { fotos: !!foto, cara: !!cara });
@@ -2997,9 +3032,53 @@
     });
   }
 
-  // Un cuadro del video como JPEG (ArrayBuffer). El <video> va fuera de la pantalla y sin sonido; en iPhone a veces no
-  // dibuja nada sin haber reproducido antes: se reproduce y se pausa. Si sale todo negro, no hay portada.
-  async function sacarPortada(id) {
+  // Un cuadro (de un video, una foto o el video en vivo) como JPEG de PORTADA_ANCHO de ancho (ArrayBuffer), o null si
+  // sale todo negro (el celular todavía no lo dibujó)
+  async function jpegDe(fuente, ancho, alto) {
+    if (!ancho || !alto) return null;
+    const w = Math.min(PORTADA_ANCHO, ancho);
+    const h = Math.max(2, Math.round((w * alto) / ancho));
+    const lienzo = document.createElement('canvas');
+    lienzo.width = w;
+    lienzo.height = h;
+    const g = lienzo.getContext('2d');
+    g.drawImage(fuente, 0, 0, w, h);
+    const px = g.getImageData(0, 0, w, h).data;
+    let suma = 0;
+    let n = 0;
+    for (let i = 0; i < px.length; i += 4 * 97) { suma += px[i] + px[i + 1] + px[i + 2]; n += 1; }
+    if (!n || suma / n < 6) return null;
+    const jpg = await new Promise((ok) => lienzo.toBlob(ok, 'image/jpeg', 0.75));
+    return jpg ? jpg.arrayBuffer() : null;
+  }
+
+  // La foto del intruso guardada con el video, como miniatura (si sacarla del video no se pudo: los videos que llegaron
+  // antes de la v148, en un celular lento o que no dibuja el video escondido)
+  async function portadaDeFoto(id) {
+    const f = await leerFotosVideo(id);
+    if (!f || !f.foto) return null;
+    const blob = new Blob([f.foto], { type: 'image/jpeg' });
+    if (window.createImageBitmap) {
+      const bmp = await createImageBitmap(blob);
+      try { return await jpegDe(bmp, bmp.width, bmp.height); } finally { if (bmp.close) bmp.close(); }
+    }
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return await jpegDe(img, img.naturalWidth, img.naturalHeight);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // Un cuadro del video como JPEG (ArrayBuffer): para los videos que llegaron sin la miniatura de la PC (antes de la
+  // v148). El <video> va sin sonido, de 2 px y casi transparente, pero DENTRO de la pantalla (fuera de ella, el iPhone
+  // no lo dibuja); en iPhone a veces no dibuja nada sin haber reproducido antes: se reproduce y se pausa. Si sale todo
+  // negro, no hay portada. lento: la segunda vez, con el triple de tiempo para cada paso (celulares lentos)
+  async function sacarPortada(id, lento) {
+    const x = lento ? 3 : 1;
     const datos = await leerVideoLocal(id);
     if (!datos) throw new Error('sin video');
     const m = videosLocales.get(id) || {};
@@ -3011,36 +3090,24 @@
     v.setAttribute('muted', '');
     v.setAttribute('playsinline', '');
     v.setAttribute('aria-hidden', 'true');
-    v.style.cssText = 'position:fixed;left:-10000px;top:0;width:4px;height:4px;opacity:0;pointer-events:none';
+    v.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none';
     document.body.appendChild(v);
     try {
-      const meta = evento(v, 'loadedmetadata', 8000);
+      const meta = evento(v, 'loadedmetadata', 8000 * x);
       v.src = url;
       await meta;
-      await Promise.race([v.play().then(() => v.pause()), esperar(1500)]).catch(() => {});
+      await Promise.race([v.play().then(() => v.pause()), esperar(1500 * x)]).catch(() => {});
       v.pause();
-      if (v.readyState < 2) await evento(v, 'loadeddata', 4000).catch(() => {});
+      if (v.readyState < 2) await evento(v, 'loadeddata', 4000 * x).catch(() => {});
       const d = Number.isFinite(v.duration) ? v.duration : 0;
-      const buscado = evento(v, 'seeked', 6000);
+      const buscado = evento(v, 'seeked', 6000 * x);
       // (la grabación manual no tiene los 5 s de antes del pitido: su primer segundo)
       v.currentTime = Math.max(0, Math.min(m.manual && !m.hd ? 1 : PORTADA_S, d - 0.3));
       await buscado;
-      await esperar(60);
-      const w = 480;
-      const h = Math.round((w * (v.videoHeight || 9)) / (v.videoWidth || 16));
-      const lienzo = document.createElement('canvas');
-      lienzo.width = w;
-      lienzo.height = h;
-      const g = lienzo.getContext('2d');
-      g.drawImage(v, 0, 0, w, h);
-      const px = g.getImageData(0, 0, w, h).data;
-      let suma = 0;
-      let n = 0;
-      for (let i = 0; i < px.length; i += 4 * 97) { suma += px[i] + px[i + 1] + px[i + 2]; n += 1; }
-      if (!n || suma / n < 6) throw new Error('negra');
-      const jpg = await new Promise((ok) => lienzo.toBlob(ok, 'image/jpeg', 0.75));
-      if (!jpg) throw new Error('sin jpg');
-      return await jpg.arrayBuffer();
+      await esperar(60 * x);
+      const jpg = await jpegDe(v, v.videoWidth || 16, v.videoHeight || 9);
+      if (!jpg) throw new Error('negra');
+      return jpg;
     } finally {
       v.pause();
       v.removeAttribute('src');
@@ -3050,21 +3117,28 @@
     }
   }
 
-  // De a una, sin apuro: la primera que falte de esta casa (también las de videos que llegaron antes de v102)
+  // De a una, sin apuro: la primera que falte de esta casa (desde la v148 casi todas llegan hechas de la PC: estas son
+  // las de antes y las de «Grabar» que no la tomaron). Primero las que nunca se intentaron; después, las que fallaron,
+  // otra vez con más tiempo. Si del video no sale, la foto del intruso
   async function hacerPortadas() {
     if (portadaEnCurso || !videosCargados) return;
-    const m = videosDeLaCasa().find((x) => !x.portada && !portadasFallidas.has(x.id));
+    const faltan = videosDeLaCasa().filter((x) => !x.portada && (portadasFallidas.get(x.id) || 0) < 2);
+    const m = faltan.find((x) => !portadasFallidas.has(x.id)) || faltan[0];
     if (!m) return;
     portadaEnCurso = true;
+    const veces = portadasFallidas.get(m.id) || 0;
     try {
-      m.portada = await sacarPortada(m.id);
+      let jpg = await sacarPortada(m.id, veces > 0).catch(() => null);
+      if (!jpg && m.fotos) jpg = await portadaDeFoto(m.id).catch(() => null);
+      if (!jpg) throw new Error('sin portada');
+      m.portada = jpg;
       const db = await baseVideos();
       const tx = db.transaction('meta', 'readwrite');
       tx.objectStore('meta').put(m);
       await finIdb(tx);
     } catch (e) {
-      delete m.portada;
-      portadasFallidas.add(m.id);
+      if (!m.portada || !m.portada.byteLength) delete m.portada;
+      if (!m.portada) portadasFallidas.set(m.id, veces + 1);
     }
     portadaEnCurso = false;
     if (st.vista === 'videos') render();
